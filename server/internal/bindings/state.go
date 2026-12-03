@@ -319,7 +319,8 @@ func (r *Rotator) recordBroken(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 		AppRegistrationID: &row.AppRegistrationID, KeyIDs: []uuid.UUID{missing},
 		Data: notify.BrokenBindingData{
 			OrganizationName: row.OrganizationName, TeamName: deref(row.TeamName), AppRegistrationName: row.AppRegistrationName,
-			VaultURI: row.VaultUri, KeyVaultSecretName: row.KeyVaultSecretName, MissingKeyID: missing.String(),
+			VaultURI: row.VaultUri, KeyVaultSecretName: row.KeyVaultSecretName, RegisteredVault: deref(row.RegisteredVaultName),
+			MissingKeyID:       missing.String(),
 			AppRegistrationURL: r.appRegistrationURL(row), RotationBindingURL: r.bindingURL(row),
 		},
 	})
@@ -328,14 +329,11 @@ func (r *Rotator) recordBroken(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 
 // rowDetails is a binding in a system audit entry's details.
 func rowDetails(row dbq.LockBindingForRotationRow) map[string]any {
-	d := map[string]any{
-		"appRegistrationId": row.AppRegistrationID.String(), "appRegistration": row.AppRegistrationName,
-		"vaultUri": row.VaultUri, "keyVaultSecretName": row.KeyVaultSecretName,
-	}
-	if row.TeamName != nil {
-		d["team"] = *row.TeamName
-	}
-	return d
+	return audit.BindingDetails(audit.BindingRef{
+		AppRegistrationID: row.AppRegistrationID, AppRegistration: row.AppRegistrationName,
+		VaultURI: row.VaultUri, KeyVaultSecretName: row.KeyVaultSecretName,
+		Team: row.TeamName, RegisteredVaultID: row.RegisteredVaultID, RegisteredVault: row.RegisteredVaultName,
+	})
 }
 
 // rowRelated is what an audit entry about a binding relates to: its app

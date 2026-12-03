@@ -26,9 +26,10 @@ type OwnerSource string
 const (
 	// OwnersLive means they were read from Microsoft Graph just now.
 	OwnersLive OwnerSource = "live"
-	// OwnersMirrored means the app registration was refreshed from Entra
-	// within RefreshInterval, so they're the owners Lookout mirrored, which
-	// are fresh: see OwnersForClaim.
+	// OwnersMirrored means they're the owners Lookout mirrored, which are
+	// fresh (MirroredOwnersFresh): for a single claim, because the app
+	// registration was refreshed from Entra within RefreshInterval (see
+	// OwnersForClaim); for a bulk Claim, always.
 	OwnersMirrored OwnerSource = "mirrored"
 )
 
@@ -37,6 +38,16 @@ const (
 // OwnersRefreshInterval, plus a margin for a sync that's due but hasn't run
 // yet.
 const MirroredOwnersMaxAge = OwnersRefreshInterval + 2*time.Minute
+
+// MirroredOwnersFresh reports whether an Entra tenant's mirrored Entra
+// owners are fresh enough for a claim to go by, at now: its last sync
+// succeeded, lastSyncError being nil, and read every owner within
+// MirroredOwnersMaxAge, at ownersRefreshedAt. A single claim goes by them
+// only when it can't read Entra live; a bulk Claim always does (ADR-0004's
+// amendment), and the SQL that prepares one says the same.
+func MirroredOwnersFresh(lastSyncError *string, ownersRefreshedAt *time.Time, now time.Time) bool {
+	return lastSyncError == nil && ownersRefreshedAt != nil && now.Sub(*ownersRefreshedAt) <= MirroredOwnersMaxAge
+}
 
 // ClaimOwners are an app registration's Entra owners, as a claim's
 // ownership check read them.
@@ -133,7 +144,7 @@ func (s *Service) mirroredOwners(ctx context.Context, m tenancy.Membership, row 
 		return ClaimOwners{}, fmt.Errorf("read Entra tenant: %w", err)
 	}
 	stale := &MirrorStaleError{RetryAfter: limited.RetryAfter, SyncFailed: tenant.LastSyncError != nil, MirroredAt: tenant.OwnersRefreshedAt}
-	if stale.SyncFailed || stale.MirroredAt == nil || s.Now().Sub(*stale.MirroredAt) > MirroredOwnersMaxAge {
+	if !MirroredOwnersFresh(tenant.LastSyncError, tenant.OwnersRefreshedAt, s.Now()) {
 		s.log.InfoContext(ctx, "refused a claim's ownership check: it can't read Entra now and the mirrored owners are stale",
 			"organization_id", m.OrgID, "app_registration_id", row.ID, "sync_failed", stale.SyncFailed)
 		return ClaimOwners{}, stale

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
@@ -33,15 +34,18 @@ const (
 	sampleBindingRowURL = sampleAppRegURL + "?binding=" + sampleBindingID
 	// Key IDs that look made up, so secret scanning doesn't take
 	// "Key ID: <random-looking UUID>" in a golden file for a credential.
-	sampleKeyID        = "5f0c0000-0000-4000-8000-000000000001"
-	sampleOldKeyID     = "9a8b0000-0000-4000-8000-000000000002"
-	sampleVaultURI     = "https://contoso-payments.vault.azure.net/"
-	sampleSecretName   = "payroll-client-secret"
-	sampleEntraConn    = "the Entra connection of Contoso"
-	sampleEntraConnURL = sampleBaseURL + "/o/contoso/entra-tenants/1e2d0000-0000-4000-8000-000000000005"
-	sampleMailConnURL  = sampleBaseURL + "/o/contoso/email"
-	sampleVaultConnURL = sampleBaseURL + "/o/contoso/key-vaults/connections/7c1d0000-0000-4000-8000-000000000004"
-	sampleTeamListURL  = sampleBaseURL + "/o/contoso/app-registrations?teamId=1"
+	sampleKeyID      = "5f0c0000-0000-4000-8000-000000000001"
+	sampleOldKeyID   = "9a8b0000-0000-4000-8000-000000000002"
+	sampleVaultURI   = "https://contoso-payments.vault.azure.net/"
+	sampleSecretName = "payroll-client-secret"
+	// sampleRegisteredVault is the Registered vault at sampleVaultURI, which
+	// a binding's subject names first.
+	sampleRegisteredVault = "contoso-payments-prod"
+	sampleEntraConn       = "the Entra connection of Contoso"
+	sampleEntraConnURL    = sampleBaseURL + "/o/contoso/entra-tenants/1e2d0000-0000-4000-8000-000000000005"
+	sampleMailConnURL     = sampleBaseURL + "/o/contoso/email"
+	sampleVaultConnURL    = sampleBaseURL + "/o/contoso/key-vaults/connections/7c1d0000-0000-4000-8000-000000000004"
+	sampleTeamListURL     = sampleBaseURL + "/o/contoso/app-registrations?teamId=1"
 	// sampleGraphRefused is the last error of a rotation that Microsoft
 	// Graph refused, which ends with what Graph said, as it said it.
 	sampleGraphRefused = "Microsoft Graph didn't create the client secret. Lookout tries again. " +
@@ -106,7 +110,7 @@ func samples() []sample {
 
 	rotated := RotatedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
-		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName,
+		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, RegisteredVault: sampleRegisteredVault,
 		NewKeyID: sampleKeyID, ExpiresAt: renewed, SupersededKeyID: sampleOldKeyID, SupersededExpiresAt: &expiry,
 		AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
 	}
@@ -272,7 +276,7 @@ func samples() []sample {
 	failingSoon, failingNow := at(2, 0), at(1, 0)
 	rotationFailed := RotationFailedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
-		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, Failures: 3,
+		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, RegisteredVault: sampleRegisteredVault, Failures: 3,
 		Error: "Key Vault answered HTTP 403 (Forbidden): " + sampleEntraConn + " can't set secrets in contoso-payments.\n" +
 			"Grant it the Key Vault Secrets Officer role on the vault, or add it to an access policy with Set on secrets, then force a rotation.",
 		CurrentExpiresAt: &failingSoon, AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
@@ -294,6 +298,36 @@ func samples() []sample {
 	rotationFailedUnknown := rotationFailed
 	rotationFailedUnknown.Failures, rotationFailedUnknown.CurrentExpiresAt = FailingAfter, nil
 	connRotatedMail := ConnectionRotatedData{ConnectionData: mailConn, NewKeyID: sampleKeyID, ExpiresAt: renewed}
+
+	// A transfer, as each Team's Team owners read it, and one that took
+	// nothing with it.
+	transferredTo := AppRegistrationTransferredData{
+		OrganizationName: "Contoso", AppRegistrationName: "Fabrikam Connector", FromTeam: "Platform Engineering", ToTeam: "Payments",
+		Receiving: true, TransferredBy: "Alex Morgan", Bindings: 3, Exemptions: 1, ChangedBindings: 2,
+		AppRegistrationURL: sampleAppRegURL,
+	}
+	transferredFrom := transferredTo
+	transferredFrom.Receiving = false
+	transferredBare := transferredTo
+	transferredBare.Bindings, transferredBare.Exemptions, transferredBare.ChangedBindings = 0, 0, 0
+
+	// A Transfer request, with a note and without one, and how it ends
+	// without a transfer: declined with a reason, or cancelled by Lookout.
+	transferAsked := TransferRequestSubmittedData{
+		OrganizationName: "Contoso", AppRegistrationName: "Fabrikam Connector", FromTeam: "Platform Engineering", ToTeam: "Payments",
+		RequestedBy: "Sam Rivera", Bindings: 3, Exemptions: 1,
+		Note:        "Payments runs the reconciliation job now; the platform team handed it over in October.",
+		RequestsURL: sampleBaseURL + "/o/contoso/requests",
+	}
+	transferAskedBare := transferAsked
+	transferAskedBare.Bindings, transferAskedBare.Exemptions, transferAskedBare.Note = 0, 0, ""
+	transferDeclined := TransferRequestDecidedData{
+		OrganizationName: "Contoso", AppRegistrationName: "Fabrikam Connector", FromTeam: "Platform Engineering", ToTeam: "Payments",
+		DecidedBy: "Alex Morgan", Reason: "We don't run this service.", AppRegistrationURL: sampleAppRegURL,
+	}
+	transferCancelled := transferDeclined
+	transferCancelled.Automatic, transferCancelled.DecidedBy = true, ""
+	transferCancelled.Reason = "The Payments Team was deleted."
 
 	claimDecided := ClaimRequestDecidedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Fabrikam Connector",
@@ -323,6 +357,41 @@ func samples() []sample {
 		"We'd create a Rotation binding that writes to payments-fabrikam in contoso-payments, which the job already reads.\n\n" +
 		"Our Team owners are Sam Rivera and Blake Chen, and the on-call rota covers it out of hours.\n\n" +
 		"We need it rotated into our vault before the January audit."
+
+	// A bulk Request's one email (bulk-actions.md §8.7): 26 app
+	// registrations, of which it names the first 20.
+	bulkNames := make([]string, 0, 26)
+	for i := range 26 {
+		bulkNames = append(bulkNames, "payments-batch-"+strconv.Itoa(i + 101)[1:])
+	}
+	claimsSubmitted := claimSubmitted
+	claimsSubmitted.AppRegistrationName = ""
+	claimsSubmitted.setAppRegistrations(bulkNames)
+	// A bulk Claim by the Ledger Team, which decided three of the Payments
+	// Team's pending requests: one email to Payments for the three.
+	claimsDeniedClaimed := claimDeniedAuto
+	claimsDeniedClaimed.AppRegistrationName, claimsDeniedClaimed.AppRegistrationURL = "", ""
+	claimsDeniedClaimed.DecidedBy, claimsDeniedClaimed.ClaimedBy = "Alex Morgan", "Ledger"
+	claimsDeniedClaimed.RequestsURL = sampleBaseURL + "/o/contoso/requests"
+	claimsDeniedClaimed.setAppRegistrations([]string{"Fabrikam Connector", "ledger-sync", "ledger-reports"})
+	claimsApproved := claimDecided
+	claimsApproved.AppRegistrationName, claimsApproved.AppRegistrationURL = "", ""
+	claimsApproved.RequestsURL = sampleBaseURL + "/o/contoso/requests"
+	claimsApproved.setAppRegistrations([]string{"Fabrikam Connector", "payments-batch-01"})
+	// Denied by an admin, as a bulk Deny will (slice 6): 26, of which it
+	// names the first 20.
+	claimsDenied := claimsApproved
+	claimsDenied.Approved, claimsDenied.Reason = false, claimDenied.Reason
+	claimsDenied.setAppRegistrations(bulkNames)
+	// A bulk Approve of the Ledger Team's requests, which denied two of the
+	// Payments Team's for the same app registrations: one email to
+	// Payments for the two, naming the Team approved.
+	claimsDeniedApproved := claimDeniedAuto
+	claimsDeniedApproved.AppRegistrationName, claimsDeniedApproved.AppRegistrationURL = "", ""
+	claimsDeniedApproved.DecidedBy, claimsDeniedApproved.ApprovedFor = "Alex Morgan", "Ledger"
+	claimsDeniedApproved.Reason = "An Organization admin approved the Ledger Team's claim request for this app registration."
+	claimsDeniedApproved.RequestsURL = sampleBaseURL + "/o/contoso/requests"
+	claimsDeniedApproved.setAppRegistrations([]string{"Fabrikam Connector", "ledger-sync"})
 
 	membershipSubmitted := MembershipRequestSubmittedData{
 		OrganizationName: "Contoso", TeamName: "Payments", RequestedBy: "Sam Rivera",
@@ -365,6 +434,7 @@ func samples() []sample {
 		{"rotation_failed_five_times", KindRotationFailed, rotationFailedFive},
 		{"rotation_failed_expired", KindRotationFailed, rotationFailedExpired},
 		{"rotation_failed_expiry_unknown", KindRotationFailed, rotationFailedUnknown},
+		// On an unregistered vault, its subject names the vault by its host.
 		{"broken_binding", KindBrokenBinding, BrokenBindingData{
 			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, MissingKeyID: sampleKeyID,
@@ -465,6 +535,18 @@ func samples() []sample {
 		{"claim_request_approved", KindClaimRequestDecided, claimDecided},
 		{"claim_request_denied", KindClaimRequestDecided, claimDenied},
 		{"claim_request_denied_auto", KindClaimRequestDecided, claimDeniedAuto},
+		{"claim_requests_submitted_bulk", KindClaimRequestSubmitted, claimsSubmitted},
+		{"claim_requests_denied_claimed_bulk", KindClaimRequestDecided, claimsDeniedClaimed},
+		{"claim_requests_approved_bulk", KindClaimRequestDecided, claimsApproved},
+		{"claim_requests_denied_bulk", KindClaimRequestDecided, claimsDenied},
+		{"claim_requests_denied_approved_bulk", KindClaimRequestDecided, claimsDeniedApproved},
+		{"app_registration_transferred_to", KindAppRegistrationTransferred, transferredTo},
+		{"app_registration_transferred_from", KindAppRegistrationTransferred, transferredFrom},
+		{"app_registration_transferred_bare", KindAppRegistrationTransferred, transferredBare},
+		{"transfer_request_submitted", KindTransferRequestSubmitted, transferAsked},
+		{"transfer_request_submitted_bare", KindTransferRequestSubmitted, transferAskedBare},
+		{"transfer_request_declined", KindTransferRequestDecided, transferDeclined},
+		{"transfer_request_cancelled", KindTransferRequestDecided, transferCancelled},
 		{"membership_request_submitted", KindMembershipRequestSubmitted, membershipSubmitted},
 		{"membership_request_submitted_quiet", KindMembershipRequestSubmitted, membershipSubmittedQuiet},
 		{"membership_request_approved", KindMembershipRequestDecided, membershipDecided},
@@ -658,6 +740,11 @@ func onDemandDigest() DigestData {
 // sampleReasons are the samples whose footer gives another reason than
 // their kind's usual one, so that the set shows every reason.
 var sampleReasons = map[string]Reason{
+	// A transfer's email to the giving Team's Team owners.
+	"app_registration_transferred_from": {Kind: ReasonTeamOwner, TeamName: "Platform Engineering"},
+	// A Transfer request's outcome goes to the giving Team's Team owners.
+	"transfer_request_declined":  {Kind: ReasonTeamOwner, TeamName: "Platform Engineering"},
+	"transfer_request_cancelled": {Kind: ReasonTeamOwner, TeamName: "Platform Engineering"},
 	// Sent to its sender alone, which records no reason.
 	"team_digest_on_demand_off": {},
 	// A Rotation binding's extra address.
@@ -695,7 +782,7 @@ func sampleReason(s sample) Reason {
 	case KindClaimRequestSubmitted, KindConnectionRotated, KindConnectionRotationFailed,
 		KindConnectionExpiryWarning, KindConnectionExpiryUnknown, KindCheckFailing, KindCheckRecovered:
 		return Reason{Kind: ReasonOrganizationAdmin}
-	case KindClaimRequestDecided, KindMembershipRequestSubmitted:
+	case KindClaimRequestDecided, KindMembershipRequestSubmitted, KindAppRegistrationTransferred, KindTransferRequestSubmitted:
 		return Reason{Kind: ReasonTeamOwner, TeamName: "Payments"}
 	case KindMembershipRequestDecided:
 		return Reason{Kind: ReasonRequester, TeamName: "Payments"}

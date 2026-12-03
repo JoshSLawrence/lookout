@@ -29,6 +29,9 @@ const (
 	GroupClaims           Group = "claims"
 	GroupRotation         Group = "rotation"
 	GroupCleanup          Group = "cleanup"
+	// GroupBulkActions is bulk actions starting, stopping and finishing:
+	// each object they change has its own entry, in its own group.
+	GroupBulkActions Group = "bulk_actions"
 	// GroupAuditLog is what's done with the audit log itself, such as
 	// downloading it.
 	GroupAuditLog Group = "audit_log"
@@ -150,11 +153,18 @@ var specs = []spec{
 
 	{AppRegistrationClaimed, GroupClaims, relApp | RelTeam},
 	{AppRegistrationReleased, GroupClaims, relApp | RelTeam},
+	{AppRegistrationTransferred, GroupClaims, relApp | RelTeam},
 	// A claim request's Team may since have been deleted.
 	{ClaimRequestSubmitted, GroupClaims, relApp | RelTeam},
 	{ClaimRequestApproved, GroupClaims, relApp},
 	{ClaimRequestDenied, GroupClaims, relApp},
 	{ClaimRequestCancelled, GroupClaims, relApp},
+	// A Transfer request's entries name both its Teams, recorded before
+	// either is deleted.
+	{TransferRequestSubmitted, GroupClaims, relApp | RelTeam},
+	{TransferRequestAccepted, GroupClaims, relApp | RelTeam},
+	{TransferRequestDeclined, GroupClaims, relApp | RelTeam},
+	{TransferRequestCancelled, GroupClaims, relApp | RelTeam},
 	{ExemptionSet, GroupClaims, relApp | RelTeam},
 	{ExemptionChanged, GroupClaims, relApp | RelTeam},
 	{ExemptionRemoved, GroupClaims, relApp | RelTeam},
@@ -185,12 +195,15 @@ var specs = []spec{
 	{OrphanDeleted, GroupCleanup, relApp},
 	{OrphanReported, GroupCleanup, relApp},
 	{OrphanAmbiguous, GroupCleanup, relApp},
-	// Only on a claimed app registration, so it always names its Team.
-	// They name the Team that claims the app registration, or else the one
-	// that claimed it when it was asked for, which a change that drops the
-	// claim waits for, but might not be there.
+	// Only on a claimed app registration: they name the Team that claimed
+	// it as Lookout checked, which a change made while Lookout called Entra
+	// may have released.
 	{ExpiredCleanedUp, GroupCleanup, relApp},
 	{ExpiredCleanupUnconfirmed, GroupCleanup, relApp},
+
+	{BulkActionStarted, GroupBulkActions, 0},
+	{BulkActionStopped, GroupBulkActions, 0},
+	{BulkActionFinished, GroupBulkActions, 0},
 
 	{AuditLogExported, GroupAuditLog, 0},
 }
@@ -209,7 +222,7 @@ var specByAction = func() map[Action]spec {
 // groupOrder is every group, in the order the filter lists them.
 var groupOrder = []Group{
 	GroupOrganization, GroupPlatformOperators, GroupMembership, GroupTeams, GroupMembershipRequests, GroupConnections, GroupKeyVaults, GroupSettings,
-	GroupNotifications, GroupAppRegistrations, GroupClaims, GroupRotation, GroupCleanup, GroupAuditLog,
+	GroupNotifications, GroupAppRegistrations, GroupClaims, GroupRotation, GroupCleanup, GroupBulkActions, GroupAuditLog,
 }
 
 // GroupActions is an action group and its actions.

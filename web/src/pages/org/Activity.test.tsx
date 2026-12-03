@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, AuditEntry, Team } from "../../api/client";
@@ -63,7 +64,6 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     appRegistration: app,
     note: { body: "", version: 0, updatedAt: null, updatedBy: null },
     clientSecretNotes: [],
-    clientSecretCleanups: [],
     canEditNotes: false,
     claimRequests: [],
     bindings: [],
@@ -71,6 +71,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     canExempt: false,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: true,
+    pendingTransfer: null,
     ...over,
   };
 }
@@ -102,15 +103,16 @@ const released = entry({
 /** What every page here loads for the filters. */
 function filterOptions() {
   return [
-    handlers.members({
-      members: [
-        {
-          account: blake,
-          role: "member",
-          joinedAt: "2026-11-01T00:00:00Z",
-          lastSignInAt: "2026-11-15T00:00:00Z",
-        },
-      ],
+    // The Actor filter searches; no member is loaded up front.
+    handlers.searchMembers({ accounts: [blake] }),
+    handlers.member({
+      member: {
+        account: blake,
+        role: "member",
+        joinedAt: "2026-11-01T00:00:00Z",
+        lastSignInAt: "2026-11-15T00:00:00Z",
+      },
+      teams: [],
     }),
     handlers.teams({ teams: [payments] }),
     handlers.teamsById([payments]),
@@ -123,7 +125,7 @@ function filterOptions() {
   ];
 }
 
-/** What the Team page loads besides the Team: its members, rail and tab counts. */
+/** What the Team page loads besides the Team: its members, At a glance and tab counts. */
 function teamPage(team: Team) {
   return [
     handlers.team(team),
@@ -131,20 +133,6 @@ function teamPage(team: Team) {
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
     // What the Team page counts of them: nothing.
     handlers.emptySummary(),
-    handlers.teamDigest({
-      cadence: "weekly",
-      time: "08:00",
-      weekday: "monday",
-      timeZone: "Europe/London",
-      nextDigestAt: "2026-11-23T08:00:00Z",
-      canManage: false,
-      canSendToSelf: false,
-      recipients: 3,
-      members: 3,
-      membersReceiving: 3,
-      extraAddresses: 0,
-      sendsToRecipientsLeft: null,
-    }),
   ];
 }
 
@@ -252,6 +240,45 @@ describe("a Team's Activity", () => {
       expect(box).toHaveValue("");
     },
   );
+
+  it("marks the app registration search's match, and offers the closest, unmarked, when none matches", async () => {
+    let close = false;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      // Ahead of the Team page's, so it answers the search.
+      http.get("*/api/v1/orgs/:orgSlug/app-registrations", () =>
+        HttpResponse.json(
+          close
+            ? { appRegistrations: [app], nextCursor: null, total: 0, closeMatches: true }
+            : { appRegistrations: [app], nextCursor: null, total: 1, closeMatches: false },
+        ),
+      ),
+      ...teamPage(payments),
+      ...filterOptions(),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
+    const filters = await screen.findByRole("search", {
+      name: "Filter the Activity of Payments",
+    });
+    await userEvent.click(within(filters).getByRole("button", { name: "More filters" }));
+    const box = within(filters).getByRole("combobox", { name: "App registration" });
+    expect(box).toHaveAttribute("placeholder", "Name or application ID");
+    await userEvent.type(box, "api pay");
+    const option = await within(filters).findByRole("option", { name: "Payroll API" });
+    expect([...option.querySelectorAll("mark")].map((m) => m.textContent)).toEqual(["Pay", "API"]);
+    expect(within(filters).queryByText(/These are close/)).toBeNull();
+
+    close = true;
+    await userEvent.clear(box);
+    await userEvent.type(box, "payrolk");
+    expect(
+      await within(filters).findByText("Nothing matches “payrolk” exactly. These are close."),
+    ).toBeInTheDocument();
+    const near = within(filters).getByRole("option", { name: "Payroll API" });
+    expect(near.querySelector("mark")).toBeNull();
+  });
 
   it("doesn't link an Entra tenant for a Team's members, whose page it isn't", async () => {
     const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
@@ -481,10 +508,67 @@ describe("a Team's Activity", () => {
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
     await userEvent.click(await screen.findByRole("tab", { name: "Activity" }));
-    // Organization admins can filter by who did it.
+    // Organization admins can filter by who did it, found by a Member
+    // search under More filters.
     const filters = await screen.findByRole("search", { name: "Filter the Activity of Payments" });
-    const actor = await within(filters).findByRole("combobox", { name: "Actor" });
-    expect(within(actor).getByRole("option", { name: "Blake Member" })).toBeInTheDocument();
+    await userEvent.click(within(filters).getByRole("button", { name: "More filters" }));
+    const actor = within(filters).getByRole("combobox", { name: "Actor" });
+    await userEvent.type(actor, "bla");
+    await userEvent.click(await within(filters).findByRole("option", { name: /Blake Member/ }));
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("actor")).toBe(blake.id);
+    });
+    expect(actor).toHaveValue("");
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("By Blake Member")).toBeInTheDocument();
+  });
+});
+
+describe("a Team's Activity, opened with an actor in the link", () => {
+  it("opens More filters for an Organization admin, and names the actor", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      ...teamPage({ ...payments, myRole: null, canManage: true }),
+      ...filterOptions(),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}?tab=activity&actor=${blake.id}`);
+    const filters = await screen.findByRole("search", { name: "Filter the Activity of Payments" });
+    await waitFor(() => {
+      expect(within(filters).getByRole("button", { name: "More filters" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+    });
+    expect(within(filters).getByRole("combobox", { name: "Actor" })).toBeVisible();
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("By Blake Member")).toBeInTheDocument();
+  });
+
+  it("says only that a member acted to someone who may not read members", async () => {
+    let asked = false;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...teamPage(payments),
+      ...filterOptions(),
+      http.get("*/api/v1/orgs/:orgSlug/members/:accountId", () => {
+        asked = true;
+        return HttpResponse.json(
+          { code: "organization_admin_required", message: "Only Organization admins." },
+          { status: 403 },
+        );
+      }),
+      handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity&actor=${blake.id}`);
+    const filters = await screen.findByRole("search", { name: "Filter the Activity of Payments" });
+    const chips = within(filters).getByRole("list", { name: "Filters" });
+    expect(await within(chips).findByText("By a member")).toBeInTheDocument();
+    await screen.findByRole("row", { name: /Claimed Payroll API/ });
+    expect(within(filters).queryByRole("combobox", { name: "Actor" })).toBeNull();
+    expect(asked).toBe(false);
   });
 });
 

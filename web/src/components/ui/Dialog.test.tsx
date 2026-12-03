@@ -121,11 +121,60 @@ describe("Dialog", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it("empties a search box with text on Escape, and closes on the next", async () => {
+    render(
+      <Dialog trigger={<Button>Teams</Button>} title="Teams">
+        <Input type="search" aria-label="Search Teams" defaultValue="" />
+      </Dialog>,
+    );
+    const trigger = screen.getByRole("button", { name: "Teams" });
+    await userEvent.click(trigger);
+    const search = screen.getByRole("searchbox", { name: "Search Teams" });
+    await userEvent.type(search, "pay");
+
+    // The dialog leaves that Escape to the box: a SearchBox empties itself
+    // on it, as a browser's own search input does.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Teams" })).toBeInTheDocument();
+
+    // Empty, Escape is the dialog's.
+    await userEvent.clear(search);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
   it("closes from Cancel", async () => {
     render(<ClaimDialog />);
     await userEvent.click(screen.getByRole("button", { name: "Claim" }));
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("stays above its backdrop when something moves the body's children", async () => {
+    // As a password manager's autofill button does, beside a field that has
+    // focus: it stays the body's last child by moving whatever is added
+    // after it to just before it, one at a time.
+    const button = document.createElement("div");
+    document.body.append(button);
+    const keepLast = new MutationObserver(() => {
+      const last = document.body.lastElementChild;
+      if (last !== null && last !== button) document.body.insertBefore(last, button);
+    });
+    keepLast.observe(document.body, { childList: true });
+    try {
+      render(<ClaimDialog />);
+      await userEvent.click(screen.getByRole("button", { name: "Claim" }));
+      const dialog = screen.getByRole("dialog", { name: "Claim Payroll API" });
+      // The backdrop and the dialog have the same z-index, so the later in
+      // the body is painted on top.
+      const backdrop = document.querySelector(".bg-scrim");
+      expect(backdrop).not.toBeNull();
+      expect(backdrop?.compareDocumentPosition(dialog)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    } finally {
+      keepLast.disconnect();
+      button.remove();
+    }
   });
 });
 

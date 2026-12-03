@@ -10,6 +10,16 @@ const (
 	// AppRegistrationReleased is a Team's claim on an app registration
 	// ending, and its Rotation bindings being deleted.
 	AppRegistrationReleased Action = "app_registration.released"
+	// AppRegistrationTransferred is a claim moving from one Team to
+	// another, with the app registration's Rotation bindings, exemptions
+	// and Notes (#408). Its Team is the receiving Team and its other Team
+	// the giving one (Related.OtherTeam), so it's in both Teams' Activity;
+	// details.teamId and details.team are from and to pairs.
+	// details.bindings lists each binding that moved, with the settings that
+	// changed under the receiving Team's defaults (changes), and
+	// details.ownValuesCleared how many of the bindings' own values the
+	// receiving Team's Locks cleared.
+	AppRegistrationTransferred Action = "app_registration.transferred"
 	// ClaimRequestSubmitted is a Team asking to claim an app registration.
 	ClaimRequestSubmitted Action = "claim_request.submitted"
 	// ClaimRequestApproved is an Organization admin approving one.
@@ -21,6 +31,26 @@ const (
 	// cancelling it because its Team claimed the app registration directly
 	// or was deleted.
 	ClaimRequestCancelled Action = "claim_request.cancelled"
+	// TransferRequestSubmitted is a Team owner of the Team that claims an
+	// app registration, who can't manage the receiving Team, asking it to
+	// take the app registration (#408). Like every Transfer request's
+	// entry, its Team is the receiving Team and its other Team the giving
+	// one (Related.OtherTeam), so it's in both Teams' Activity;
+	// details.teamId and details.team are from and to pairs.
+	TransferRequestSubmitted Action = "transfer_request.submitted"
+	// TransferRequestAccepted is a Team owner of the receiving Team, or an
+	// Organization admin, accepting one. The transfer it makes has its own
+	// entry (AppRegistrationTransferred), as an approved claim request's
+	// claim does.
+	TransferRequestAccepted Action = "transfer_request.accepted"
+	// TransferRequestDeclined is a Team owner of the receiving Team, or an
+	// Organization admin, declining one, with an optional reason.
+	TransferRequestDeclined Action = "transfer_request.declined"
+	// TransferRequestCancelled is its sender, a Team owner of the giving
+	// Team or an Organization admin withdrawing one, or Lookout cancelling
+	// it, automatic, with why: the app registration was released or
+	// dropped, or either Team was deleted.
+	TransferRequestCancelled Action = "transfer_request.cancelled"
 	// ExemptionSet is a Team exempting a client secret, or a whole app
 	// registration, from management (#339), with a reason.
 	// details.scope is app_registration or client_secret. It targets the
@@ -43,3 +73,12 @@ var ClaimRequestActions = []Action{ClaimRequestSubmitted, ClaimRequestApproved, 
 
 // TargetClaimRequest is a claim request, identified by its ID.
 const TargetClaimRequest = "claim_request"
+
+// TransferRequestActions are the actions on Transfer requests. A member
+// who isn't an Organization admin sees only the Transfer requests of their
+// own Teams, from or to them, and their own, and so only those entries
+// (Filter.ClaimRequestsSeenBy).
+var TransferRequestActions = []Action{TransferRequestSubmitted, TransferRequestAccepted, TransferRequestDeclined, TransferRequestCancelled}
+
+// TargetTransferRequest is a Transfer request, identified by its ID.
+const TargetTransferRequest = "transfer_request"

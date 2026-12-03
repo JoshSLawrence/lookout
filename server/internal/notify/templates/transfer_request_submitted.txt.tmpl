@@ -1,0 +1,18 @@
+{{define "title"}}The {{.FromTeam}} Team wants to transfer {{.AppRegistrationName}} to the {{.ToTeam}} Team{{end}}
+
+{{- define "body" -}}
+{{.RequestedBy}} asked the {{.ToTeam}} Team to take the app registration {{.AppRegistrationName}} from the {{.FromTeam}} Team, {{.Moved}}. A Team owner of the {{.ToTeam}} Team, or an Organization admin, accepts or declines it. Until then nothing changes.
+
+{{deflist
+  (row "From" "text" (printf "%s Team" .FromTeam))
+  (row "To" "text" (printf "%s Team" .ToTeam))
+  (row "Requested by" "text" .RequestedBy)}}
+{{- if .Note}}
+
+Note:
+{{.Note}}
+{{- end}}
+
+Open the Requests page:
+{{.RequestsURL}}
+{{- end}}

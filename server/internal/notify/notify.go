@@ -45,6 +45,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/cursor"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -74,6 +75,20 @@ const (
 	// or Lookout itself approving or denying a Membership request. It goes
 	// to the requester.
 	KindMembershipRequestDecided Kind = "membership_request_decided"
+	// KindAppRegistrationTransferred is a claimed app registration moving
+	// from one Team to another (#408). It goes to the Team owners of each
+	// Team, one event each: it's a change of who's responsible, not a
+	// client secret's event, so it's in no Opt-out group.
+	KindAppRegistrationTransferred Kind = "app_registration_transferred"
+	// KindTransferRequestSubmitted is a Team owner of the Team that claims
+	// an app registration asking another Team to take it (#408). It goes to
+	// the receiving Team's Team owners, outside every Opt-out group, as a
+	// transfer's own email does.
+	KindTransferRequestSubmitted Kind = "transfer_request_submitted"
+	// KindTransferRequestDecided is a Transfer request being declined, or
+	// cancelled by Lookout. It goes to the giving Team's Team owners. An
+	// accepted one sends KindAppRegistrationTransferred instead.
+	KindTransferRequestDecided Kind = "transfer_request_decided"
 	// KindRotated is a Rotation binding's client secret being rotated. It
 	// goes to the owning Team's members and the binding's extra
 	// recipients.
@@ -241,6 +256,11 @@ type Event struct {
 	// Record queues no delivery. Only digest-only kinds take it, and they
 	// always do.
 	DigestOnly bool
+	// BulkActionID, if set, is the bulk action whose row this event is
+	// about (bulk-actions.md §8.7). Record holds it: it queues no delivery
+	// until the bulk action ends or is stopped, when SendHeld sends its held
+	// events of one kind for the same recipients as one email.
+	BulkActionID *uuid.UUID
 }
 
 // DeliverArgs are the arguments of the job that delivers an event.
@@ -274,7 +294,7 @@ func (r *Recorder) Record(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, e Eve
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if e.DigestOnly {
+	if e.DigestOnly || ev.Held {
 		return ev.ID, nil
 	}
 	if _, err := r.jobs.InsertTx(ctx, tx, DeliverArgs{EventID: ev.ID}, nil); err != nil {
@@ -283,7 +303,14 @@ func (r *Recorder) Record(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, e Eve
 	return ev.ID, nil
 }
 
+// insertEvent writes e, held if it's a bulk action's (Event.BulkActionID)
+// and someone is emailed about it.
 func insertEvent(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event) (dbq.NotificationEvent, error) {
+	return insertEventAs(ctx, q, orgID, e, e.BulkActionID != nil && !e.DigestOnly)
+}
+
+// insertEventAs writes e, held or not.
+func insertEventAs(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event, held bool) (dbq.NotificationEvent, error) {
 	if digestOnlyKinds[e.Kind] != e.DigestOnly {
 		return dbq.NotificationEvent{}, fmt.Errorf("notification kind %q is digest-only if and only if Event.DigestOnly is set", e.Kind)
 	}
@@ -312,6 +339,8 @@ func insertEvent(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, e Event) 
 		ToTeamMembersOf:      e.TeamMembersOf,
 		AppRegistrationID:    e.AppRegistrationID,
 		KeyIds:               keyIDs,
+		BulkActionID:         e.BulkActionID,
+		Held:                 held,
 	})
 	if err != nil {
 		return dbq.NotificationEvent{}, fmt.Errorf("record the %s notification: %w", e.Kind, err)
@@ -374,20 +403,114 @@ func NewService(pool *pgxpool.Pool, deliverer *Deliverer, conns Connections) *Se
 	return &Service{pool: pool, q: dbq.New(pool), deliverer: deliverer, conns: conns, TestEmailTimeout: azure.RequestTimeout}
 }
 
-// MaxRecentDeliveries is how many deliveries the delivery log shows.
-const MaxRecentDeliveries = 100
+// Bounds on listing deliveries, as every paged list has them
+// (lists-at-scale.md §4.2).
+const (
+	// DefaultDeliveryLimit is how many deliveries the API lists when the
+	// request doesn't say.
+	DefaultDeliveryLimit = 25
+	// MaxDeliveryLimit is the most deliveries ListDeliveries returns at
+	// once.
+	MaxDeliveryLimit = 100
+)
 
-// RecentDeliveries returns the Organization's most recent deliveries,
-// newest first. Only Organization admins can read them.
-func (s *Service) RecentDeliveries(ctx context.Context, m tenancy.Membership) ([]dbq.ListRecentDeliveriesRow, error) {
+// ErrInvalidDeliveryLimit means a DeliveryFilter's Limit is out of bounds.
+var ErrInvalidDeliveryLimit = fmt.Errorf("limit must be between 1 and %d", MaxDeliveryLimit)
+
+// ErrInvalidDeliveryCursor means a DeliveryFilter's After isn't a cursor
+// ListDeliveries gave out.
+var ErrInvalidDeliveryCursor = errors.New("invalid delivery cursor")
+
+// DeliveryFilter is which page of the delivery log ListDeliveries returns.
+type DeliveryFilter struct {
+	// Limit is the most deliveries to return, from 1 to MaxDeliveryLimit.
+	Limit int
+	// After is the Next of the page before, or "" for the newest.
+	After string
+}
+
+// DeliveryList is one page of the delivery log.
+type DeliveryList struct {
+	Deliveries []dbq.ListDeliveriesRow
+	// Total is how many deliveries the Organization has, on every page.
+	Total int
+	// Next is the cursor for the next page, or "" on the last one.
+	Next string
+}
+
+// deliveryCursor is where a page of the delivery log ends: the last
+// delivery's time and ID.
+type deliveryCursor struct {
+	At time.Time `json:"a"`
+	ID uuid.UUID `json:"i"`
+}
+
+func (c deliveryCursor) encode() string { return cursor.Encode(c) }
+
+// decodeDeliveryCursor reads s, a cursor encode gave out. It reports false
+// for anything else.
+func decodeDeliveryCursor(s string) (deliveryCursor, bool) {
+	return cursor.Decode(s, func(c deliveryCursor) bool { return c.ID != uuid.Nil && !c.At.IsZero() })
+}
+
+// ListDeliveries returns a page of the Organization's deliveries, newest
+// first, as long as RetentionPeriod keeps them, with how many there are.
+// Only Organization admins can read them: anyone else gets
+// tenancy.ErrForbidden, before f is looked at. It returns
+// ErrInvalidDeliveryLimit for a limit out of bounds, and
+// ErrInvalidDeliveryCursor for an After it didn't give out.
+func (s *Service) ListDeliveries(ctx context.Context, m tenancy.Membership, f DeliveryFilter) (DeliveryList, error) {
 	if !m.IsAdmin() {
-		return nil, tenancy.ErrForbidden
+		return DeliveryList{}, tenancy.ErrForbidden
 	}
-	rows, err := s.q.ListRecentDeliveries(ctx, dbq.ListRecentDeliveriesParams{OrganizationID: m.OrgID, MaxRows: MaxRecentDeliveries})
+	if f.Limit < 1 || f.Limit > MaxDeliveryLimit {
+		return DeliveryList{}, ErrInvalidDeliveryLimit
+	}
+	// The page, and one more, which says whether there's a next page.
+	size := int32(f.Limit) + 1
+	var after *deliveryCursor
+	if f.After != "" {
+		c, ok := decodeDeliveryCursor(f.After)
+		if !ok {
+			return DeliveryList{}, ErrInvalidDeliveryCursor
+		}
+		after = &c
+	}
+	var out DeliveryList
+	// One snapshot, so the total and the page agree.
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		total, err := q.CountDeliveries(ctx, m.OrgID)
+		if err != nil {
+			return fmt.Errorf("count deliveries: %w", err)
+		}
+		out.Total = int(total)
+		if after == nil {
+			out.Deliveries, err = q.ListDeliveries(ctx, dbq.ListDeliveriesParams{OrganizationID: m.OrgID, PageSize: size})
+		} else {
+			var rows []dbq.ListDeliveriesAfterRow
+			rows, err = q.ListDeliveriesAfter(ctx, dbq.ListDeliveriesAfterParams{
+				OrganizationID: m.OrgID, AfterAt: after.At, AfterID: after.ID, PageSize: size,
+			})
+			out.Deliveries = make([]dbq.ListDeliveriesRow, len(rows))
+			for i, r := range rows {
+				out.Deliveries[i] = dbq.ListDeliveriesRow(r)
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("list deliveries: %w", err)
+		}
+		if len(out.Deliveries) > f.Limit {
+			out.Deliveries = out.Deliveries[:f.Limit]
+			last := out.Deliveries[len(out.Deliveries)-1]
+			out.Next = deliveryCursor{At: last.CreatedAt, ID: last.ID}.encode()
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("list deliveries: %w", err)
+		return DeliveryList{}, err
 	}
-	return rows, nil
+	return out, nil
 }
 
 // Errors from SendTestEmail.

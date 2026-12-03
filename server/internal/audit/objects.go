@@ -40,8 +40,8 @@ const (
 var ObjectTypes = []string{
 	TargetAppRegistration, TargetRotationBinding, TargetTeam, TargetAccount,
 	TargetEntraTenant, TargetKeyVaultConnection, TargetKeyVault, TargetMailConnection,
-	TargetClientSecret, TargetClaimRequest, TargetMembershipRequest, TargetInvitation,
-	ObjectExtraAddress, ObjectTeamSettings, TargetOrganization, TargetSubscription,
+	TargetClientSecret, TargetClaimRequest, TargetTransferRequest, TargetMembershipRequest, TargetInvitation,
+	ObjectExtraAddress, ObjectTeamSettings, TargetOrganization, TargetSubscription, TargetBulkAction,
 }
 
 // MemberObjectTypes are the kinds an Organization member who isn't an
@@ -49,16 +49,18 @@ var ObjectTypes = []string{
 // registration's page, with its client secrets, a Rotation binding's and a
 // Team's. The rest are offered as ListAuditObjects says, by the reader's
 // part in each: a claim request to its Team's members and its requester, a
+// Transfer request to either of its Teams' members and its sender, a
 // Membership request to its Team's owners and its requester, a Team's
-// settings to its members, a Team's extra address to its owners, and a
-// Subscription to the member whose it is. The kinds left out are
-// Organization admins' pages: a member's (ADR-0012), an Entra tenant's, a
-// Key Vault connection's, a Registered vault's (ADR-0013), the Mail
-// connection's, the Invitations, the Organization's settings and its
-// digest's extra addresses.
+// settings to its members, a Team's extra address to its owners, a
+// Subscription to the member whose it is, and a bulk action to the member
+// who prepared it. The kinds left out are Organization admins' pages: a
+// member's (ADR-0012), an Entra tenant's, a Key Vault connection's, a
+// Registered vault's (ADR-0013), the Mail connection's, the Invitations,
+// the Organization's settings and its digest's extra addresses.
 var MemberObjectTypes = []string{
 	TargetAppRegistration, TargetRotationBinding, TargetTeam, TargetClientSecret,
-	TargetClaimRequest, TargetMembershipRequest, ObjectTeamSettings, ObjectExtraAddress, TargetSubscription,
+	TargetClaimRequest, TargetTransferRequest, TargetMembershipRequest, ObjectTeamSettings, ObjectExtraAddress, TargetSubscription,
+	TargetBulkAction,
 }
 
 // ObjectIDKeys are the keys in an entry's details that hold the ID of an
@@ -82,6 +84,8 @@ var ObjectIDKeys = map[string]string{
 	"keyIds":              TargetClientSecret,
 	"extraAddressId":      ObjectExtraAddress,
 	"membershipRequestId": TargetMembershipRequest,
+	// An accepted Transfer request's transfer names it.
+	"transferRequestId": TargetTransferRequest,
 }
 
 // NotObjectIDKeys are the keys in an entry's details that end in "Id" but
@@ -116,6 +120,9 @@ var NotObjectIDKeys = map[string]string{
 	// case with Microsoft.
 	"graphRequestId":       "Microsoft Graph's ID for a request it answered: no page",
 	"graphClientRequestId": "Microsoft Graph's client request ID for a request it answered: no page",
+	// The bulk action that made a change (bulk-actions.md §8.8). Its own
+	// entries name it as their target, which links its result page.
+	"bulkActionId": "a bulk action, which a change's sentence doesn't name: its own entries link it",
 }
 
 // objectsOf returns the objects that entries name, as they'll be sent,
@@ -228,11 +235,13 @@ func objectsOf(ctx context.Context, db dbq.DBTX, orgID, reader uuid.UUID, entrie
 		ClientSecretAppRegistrationIds: secretApps,
 		ClientSecretKeyIds:             secretKeys,
 		ClaimRequestIds:                ids(TargetClaimRequest),
+		TransferRequestIds:             ids(TargetTransferRequest),
 		MembershipRequestIds:           ids(TargetMembershipRequest),
 		InvitationIds:                  ids(TargetInvitation),
 		ExtraAddressIds:                ids(ObjectExtraAddress),
 		TeamSettingsIds:                ids(ObjectTeamSettings),
 		SubscriptionIds:                ids(TargetSubscription),
+		BulkActionIds:                  ids(TargetBulkAction),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read which objects the audit log names exist: %w", err)

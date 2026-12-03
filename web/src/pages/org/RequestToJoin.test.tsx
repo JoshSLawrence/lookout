@@ -84,26 +84,12 @@ async function notifications() {
   return region;
 }
 
-/** What the Team page loads besides the Team: its rail and tab counts. */
+/** What the Team page loads besides the Team: At a glance and tab counts. */
 function teamPageExtras() {
   return [
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
     // What the Team page counts of them: nothing.
     handlers.emptySummary(),
-    handlers.teamDigest({
-      cadence: "weekly",
-      time: "08:00",
-      weekday: "monday",
-      timeZone: "Europe/London",
-      nextDigestAt: "2026-11-23T08:00:00Z",
-      canManage: false,
-      canSendToSelf: false,
-      recipients: 3,
-      members: 3,
-      membersReceiving: 3,
-      extraAddresses: 0,
-      sendsToRecipientsLeft: null,
-    }),
   ];
 }
 
@@ -261,6 +247,36 @@ describe("Request to join on the Teams list", () => {
     });
     expect(ask).toHaveFocus();
     expect(within(row("Payroll")).queryByText("Request pending")).toBeNull();
+    list.release();
+  });
+
+  it("narrows a row put in place as it is now, while a search is out", async () => {
+    const teams = [{ ...payroll }];
+    useTeams(teams);
+    const list = holdTeamList();
+    server.use(
+      handlers.cancelMembershipRequest(membershipRequest(payroll, "cancelled"), () => {
+        teams[0] = { ...payroll, myMembershipRequest: null };
+      }),
+    );
+    renderApp("/o/fabrikam/teams?mine=false");
+    const cancel = await screen.findByRole("button", {
+      name: "Cancel request to join the Payroll Team",
+    });
+    // Neither the list's check nor the search is answered: the row is put
+    // in place from the API's answer alone, and the search narrows the rows
+    // on screen.
+    list.hold();
+    await userEvent.click(cancel);
+    expect(await notifications()).toHaveTextContent(
+      "Cancelled your request to join the Payroll Team.",
+    );
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search Teams" }), "pay");
+    await screen.findByRole("img", { name: "Searching" });
+    expect(within(row("Payroll")).queryByText("Request pending")).toBeNull();
+    expect(
+      within(row("Payroll")).getByRole("button", { name: "Request to join the Payroll Team" }),
+    ).toBeInTheDocument();
     list.release();
   });
 

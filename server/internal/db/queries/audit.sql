@@ -1,9 +1,9 @@
 -- name: InsertAuditEntry :exec
 -- The only way rows reach audit_entries: it's append-only.
 INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id, details,
-    app_registration_id, team_id, entra_tenant_id)
+    app_registration_id, team_id, other_team_id, entra_tenant_id)
 VALUES (@organization_id, @actor_account_id, @acting_role, @action, @target_type, @target_id, @details,
-    @app_registration_id, @team_id, @entra_tenant_id);
+    @app_registration_id, @team_id, @other_team_id, @entra_tenant_id);
 
 -- name: ListPlatformAuditEntries :many
 -- One page of the platform audit log, newest first: the actions given, such
@@ -30,11 +30,14 @@ LIMIT sqlc.arg(page_size)::integer;
 -- Package audit asks an Organization admin's kinds only for one (admin).
 -- The kinds below whose reader depends on the object are checked here,
 -- against the reader's Teams, read once (mine): a claim request for its
--- Team's members and its requester, a Membership request for its Team's
+-- Team's members and its requester, a Transfer request for either of its
+-- Teams' members and its sender, a Membership request for its Team's
 -- owners and its requester, as the Requests list shows them; a Team's
 -- settings, its Defaults and its digest, for its members; a Team's extra
--- address for its owners; and a Subscription only for the member whose it
--- is. An Organization admin may open every one but another's Subscription.
+-- address for its owners; a Subscription only for the member whose it is;
+-- and a bulk action's result page, kept 30 days after it ends, for the
+-- member who prepared it, as the result page is (bulk.Service.Get). An
+-- Organization admin may open every one but another's Subscription.
 WITH mine AS (
     SELECT team_id, role
     FROM team_members
@@ -85,6 +88,12 @@ WHERE r.organization_id = sqlc.arg(organization_id)::uuid AND r.id = ANY (@claim
   AND (sqlc.arg(admin)::boolean OR r.requested_by = sqlc.arg(reader)::uuid
        OR r.team_id IN (SELECT team_id FROM mine))
 UNION ALL
+SELECT 'transfer_request', r.id::text
+FROM transfer_requests r
+WHERE r.organization_id = sqlc.arg(organization_id)::uuid AND r.id = ANY (@transfer_request_ids::uuid[])
+  AND (sqlc.arg(admin)::boolean OR r.requested_by = sqlc.arg(reader)::uuid
+       OR r.from_team_id IN (SELECT team_id FROM mine) OR r.to_team_id IN (SELECT team_id FROM mine))
+UNION ALL
 SELECT 'membership_request', r.id::text
 FROM membership_requests r
 WHERE r.organization_id = sqlc.arg(organization_id)::uuid AND r.id = ANY (@membership_request_ids::uuid[])
@@ -113,4 +122,33 @@ UNION ALL
 SELECT 'subscription', id::text
 FROM subscriptions
 WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@subscription_ids::uuid[])
-  AND account_id = sqlc.arg(reader)::uuid;
+  AND account_id = sqlc.arg(reader)::uuid
+UNION ALL
+SELECT 'bulk_action', id::text
+FROM bulk_actions
+WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = ANY (@bulk_action_ids::uuid[])
+  AND (sqlc.arg(admin)::boolean OR account_id = sqlc.arg(reader)::uuid);
+
+-- name: AuditFilterOwnedTeam :one
+-- Whether id is a Team of the Organization's, now or in its audit log, such
+-- as one since deleted: audit.Filter.RecordedParams for a download's filters.
+SELECT (EXISTS (SELECT 1 FROM teams WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = sqlc.arg(id)::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = sqlc.arg(organization_id)::uuid AND team_id = sqlc.arg(id)::uuid))::boolean AS owned;
+
+-- name: AuditFilterOwnedAppRegistration :one
+-- Whether id is an app registration of the Organization's, now or in its
+-- audit log, such as one since deleted: audit.Filter.RecordedParams for a download's filters.
+SELECT (EXISTS (SELECT 1 FROM app_registrations WHERE organization_id = sqlc.arg(organization_id)::uuid AND id = sqlc.arg(id)::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = sqlc.arg(organization_id)::uuid AND app_registration_id = sqlc.arg(id)::uuid))::boolean AS owned;
+
+-- name: AuditFilterOwnedEntraTenant :one
+-- Whether id is the tenant ID of an Entra tenant of the Organization's, now
+-- or in its audit log, such as one since deleted: audit.Filter.RecordedParams for a download's filters.
+SELECT (EXISTS (SELECT 1 FROM entra_tenants WHERE organization_id = sqlc.arg(organization_id)::uuid AND tenant_id = sqlc.arg(id)::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = sqlc.arg(organization_id)::uuid AND entra_tenant_id = sqlc.arg(id)::uuid))::boolean AS owned;
+
+-- name: AuditFilterOwnedActor :one
+-- Whether id is an Account that's a member of the Organization, or an actor
+-- in its audit log, such as a member since removed: audit.Filter.RecordedParams for a download's filters.
+SELECT (EXISTS (SELECT 1 FROM organization_members WHERE organization_id = sqlc.arg(organization_id)::uuid AND account_id = sqlc.arg(id)::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = sqlc.arg(organization_id)::uuid AND actor_account_id = sqlc.arg(id)::uuid))::boolean AS owned;

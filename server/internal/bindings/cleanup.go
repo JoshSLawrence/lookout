@@ -243,12 +243,9 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 					return fmt.Errorf("drop the deleted client secret from the mirror: %w", err)
 				}
 				res.Removed++
-				d := map[string]any{
-					"appRegistrationId": row.AppRegistrationID.String(), "appRegistration": row.AppRegistrationName,
-					"bindingId": row.ID.String(), "vaultUri": row.VaultUri, "keyVaultSecretName": row.KeyVaultSecretName,
-					"keyId": t.KeyID.String(), "forced": t.forced, "expiresAt": t.EndAt, "alreadyGone": t.alreadyGone,
-					"bindingGone": true,
-				}
+				d := rowDetails(row)
+				d["bindingId"], d["keyId"], d["forced"], d["expiresAt"] = row.ID.String(), t.KeyID.String(), t.forced, t.EndAt
+				d["alreadyGone"], d["bindingGone"] = t.alreadyGone, true
 				if t.DisplayName != nil {
 					d["clientSecret"] = *t.DisplayName
 				}
@@ -263,16 +260,10 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 			return nil
 		}
 		for _, t := range targets {
-			d := map[string]any{
-				"appRegistrationId": cur.AppRegistrationID.String(), "appRegistration": cur.AppRegistrationName,
-				"vaultUri": cur.VaultUri, "keyVaultSecretName": cur.KeyVaultSecretName,
-				"keyId": t.KeyID.String(), "forced": t.forced, "expiresAt": t.EndAt,
-			}
+			d := rowDetails(cur)
+			d["keyId"], d["forced"], d["expiresAt"] = t.KeyID.String(), t.forced, t.EndAt
 			if t.DisplayName != nil {
 				d["clientSecret"] = *t.DisplayName
-			}
-			if cur.TeamName != nil {
-				d["team"] = *cur.TeamName
 			}
 			if t.err != nil {
 				res.Failed++
@@ -451,9 +442,7 @@ type ScheduleCleanupsArgs struct{}
 func (ScheduleCleanupsArgs) Kind() string { return "schedule_cleanups" }
 
 // ScheduleCleanupsWorker queues a CleanupArgs job for each binding with a
-// superseded client secret that has expired, or that someone forced, and an
-// ExpiredCleanupArgs job for each app registration with Expired client
-// secrets queued for cleanup that no job has taken. With
+// superseded client secret that has expired, or that someone forced. With
 // Reread, it also queues a RereadArgs job for each Entra tenant with a
 // Rotation binding or an addPassword attempt that never resolved, so every
 // cleanup run re-reads their client secrets and sweeps for orphaned ones.
@@ -474,15 +463,6 @@ func (w *ScheduleCleanupsWorker) Work(ctx context.Context, _ *river.Job[Schedule
 	for _, id := range ids {
 		params = append(params, river.InsertManyParams{Args: CleanupArgs{BindingID: id}})
 	}
-	// Expired client secrets someone asked to clean up, whose job missed
-	// them (CleanUpExpiredWorker).
-	apps, err := dueExpiredCleanups(ctx, w.Queries)
-	if err != nil {
-		return err
-	}
-	for _, id := range apps {
-		params = append(params, river.InsertManyParams{Args: ExpiredCleanupArgs{AppRegistrationID: id}})
-	}
 	var tenants []uuid.UUID
 	if w.Reread {
 		if tenants, err = w.Queries.ListEntraTenantsToReread(ctx); err != nil {
@@ -500,7 +480,7 @@ func (w *ScheduleCleanupsWorker) Work(ctx context.Context, _ *river.Job[Schedule
 	if _, err := river.ClientFromContext[pgx.Tx](ctx).InsertMany(ctx, params); err != nil {
 		return fmt.Errorf("queue cleanups: %w", err)
 	}
-	w.Log.DebugContext(ctx, "queued cleanups", "bindings", len(ids), "app_registrations", len(apps), "rereads", len(tenants))
+	w.Log.DebugContext(ctx, "queued cleanups", "bindings", len(ids), "rereads", len(tenants))
 	return nil
 }
 

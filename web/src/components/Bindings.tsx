@@ -40,6 +40,7 @@ import {
   secretTitle,
   vaultUriProblem,
 } from "../bindings";
+import { bindingLabel } from "../bindingNames";
 import { blockedNote } from "../extraAddresses";
 import { keptUnregistered, keptVault, startingVault, vaultHost, vaultRequest } from "../keyVaults";
 import { describeExpiry, plural } from "../labels";
@@ -51,6 +52,7 @@ import {
   type TeamDefaults,
   type TenantPolicy,
 } from "../rotationPolicy";
+import { BindingName } from "./BindingName";
 import { NoVaultShared, VaultPicker } from "./KeyVaults";
 import { useOpen, type OpenedBy } from "./openedBy";
 import { NOTE_MAX_LENGTH } from "./NoteEditor";
@@ -295,7 +297,7 @@ export function ExtraAddressList({ binding: b }: { binding: RotationBinding }) {
   const blocked = (a: string) => b.blockedExtraRecipients.includes(a);
   return (
     <>
-      <ul aria-label={`Extra addresses of ${b.keyVaultSecretName}`} className="flex flex-col gap-1">
+      <ul aria-label={`Extra addresses of ${bindingLabel(b)}`} className="flex flex-col gap-1">
         {b.extraRecipients.map((a) => (
           <li key={a} aria-label={a} className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="[overflow-wrap:anywhere]">{a}</span>
@@ -524,9 +526,7 @@ export function ForceRotationDialog({
             ref={buttonRef}
             size={size}
             aria-label={
-              rotating
-                ? `Rotating ${b.keyVaultSecretName}`
-                : `Force rotation of ${b.keyVaultSecretName}`
+              rotating ? `Rotating ${bindingLabel(b)}` : `Force rotation of ${bindingLabel(b)}`
             }
             loading={rotating}
             loadingLabel="Rotating…"
@@ -536,8 +536,9 @@ export function ForceRotationDialog({
           </Button>
         )
       }
-      title={`Force a rotation of ${b.keyVaultSecretName}?`}
-      description={`Lookout creates a new client secret on ${app.displayName} now, writes its value to ${b.keyVaultSecretName}, and supersedes the current one, which stays valid until it expires.`}
+      title="Force a rotation"
+      subject={<BindingName binding={b} form="inline" />}
+      description={`Lookout creates a new client secret on ${app.displayName} now, writes its value to ${bindingLabel(b)}, and supersedes the current one, which stays valid until it expires.`}
       footer={
         <>
           <Cancel />
@@ -636,7 +637,7 @@ export function WriteNowDialog({
           <Button
             size={size}
             variant={waiting ? variant : undefined}
-            aria-label={`Write now to ${b.keyVaultSecretName}`}
+            aria-label={`Write now to ${bindingLabel(b)}`}
             aria-disabled={waiting ? undefined : true}
             onFocus={() => {
               setFocused(true);
@@ -837,13 +838,14 @@ export function RepairDialog({
             variant={variant}
             size={size}
             icon={Wrench}
-            aria-label={`Repair ${b.keyVaultSecretName}`}
+            aria-label={`Repair ${bindingLabel(b)}`}
           >
             Repair
           </Button>
         )
       }
-      title={`Repair ${b.keyVaultSecretName}`}
+      title="Repair the Rotation binding"
+      subject={<BindingName binding={b} form="inline" />}
       description="Its current client secret no longer exists in Entra. Rotate now, or adopt another client secret whose value the vault already holds."
     >
       <RepairForm
@@ -878,12 +880,12 @@ function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onO
     mutationFn: () => repairRotationBinding(orgSlug, app.id, b.id, clientSecretId),
     onSuccess: async () => {
       await reload();
-      onDone(`Repaired ${b.keyVaultSecretName}.`);
+      onDone(`Repaired ${bindingLabel(b)}.`);
     },
   });
   return (
     <DialogForm
-      label={`Repair ${b.keyVaultSecretName}`}
+      label={`Repair ${bindingLabel(b)}`}
       onSubmit={() => {
         if (clientSecretId) adopt.mutate();
       }}
@@ -905,7 +907,8 @@ function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onO
       <div className="rounded-md border border-border bg-surface-2 px-3 py-2.5">
         <p className="font-medium">Rotate now</p>
         <p className="text-sm text-fg-2">
-          Lookout creates a new client secret and writes it to {b.keyVaultSecretName}.
+          Lookout creates a new client secret and writes it to{" "}
+          <BindingName binding={b} form="inline" />.
         </p>
         <Button
           size="sm"
@@ -925,7 +928,7 @@ function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onO
       ) : (
         <Field
           label="Or adopt an existing client secret"
-          help={`Only if ${b.keyVaultSecretName} already holds its value: Lookout can’t check.${
+          help={`Only if ${bindingLabel(b)} already holds its value: Lookout can’t check.${
             candidates.some((s) => s.exemption && !s.exemption.inherited)
               ? " Adopting one marked exempt ends its exemption."
               : ""
@@ -986,7 +989,7 @@ export function DeleteBindingDialog({
   const navigate = useNavigate();
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  const name = b.keyVaultSecretName;
+  const name = bindingLabel(b);
   const kept = keptInEntra(b);
   const exemption = app.exemption;
   const remove = useMutation({
@@ -1155,7 +1158,7 @@ export function DeleteBindingDialog({
         </Button>
       }
       title="Delete the Rotation binding"
-      subject={<span className="[overflow-wrap:anywhere]">{name}</span>}
+      subject={<BindingName binding={b} form="inline" />}
       description={
         <>
           {first
@@ -1254,17 +1257,13 @@ export function EditBindingDialog({
       onCloseAutoFocus={onCloseAutoFocus}
       trigger={
         openedBy ? undefined : (
-          <Button
-            size={size}
-            variant="ghost"
-            icon={Pencil}
-            aria-label={`Edit ${b.keyVaultSecretName}`}
-          >
+          <Button size={size} variant="ghost" icon={Pencil} aria-label={`Edit ${bindingLabel(b)}`}>
             Edit
           </Button>
         )
       }
-      title={`Edit ${b.keyVaultSecretName}`}
+      title="Edit the Rotation binding"
+      subject={<BindingName binding={b} form="inline" />}
       description="Changes apply from its next rotation. Moving it to another vault or Key Vault secret writes there from then on, and leaves the old one as it is."
     >
       <WithDefaults defaults={defaults}>
@@ -1387,7 +1386,12 @@ function errorOf(list: string[] | undefined): ReactNode {
 
 const lockedHelp = "Locked by the Organization defaults.";
 
-/** Which vault a binding's page says it writes to, above its URI. */
+/**
+ * Which vault a binding writes to, as its page's header says it above the
+ * title, whole: its Registered vault's name, or an unregistered vault's
+ * host in mono, with an outline Pill "Unregistered vault" once its Team has
+ * a Registered vault to bind to or needs one.
+ */
 export function BindingVault({
   orgSlug,
   binding: b,
@@ -1402,7 +1406,7 @@ export function BindingVault({
   if (b.registeredVault) {
     const { id, name } = b.registeredVault;
     return (
-      <span className="block text-fg [overflow-wrap:anywhere]">
+      <span className="font-medium text-fg">
         {/* Only Organization admins may open its page. */}
         {isAdmin ? (
           <Link
@@ -1418,11 +1422,18 @@ export function BindingVault({
       </span>
     );
   }
-  if (!usesRegisteredVaults) return null;
   return (
-    <span className="mb-1 block">
-      <Pill tone="outline">Unregistered vault</Pill>
-    </span>
+    <>
+      <span className="font-mono text-fg">{vaultHost(b.vaultUri)}</span>
+      {usesRegisteredVaults && (
+        <>
+          {" "}
+          <Pill tone="outline" className="align-middle">
+            Unregistered vault
+          </Pill>
+        </>
+      )}
+    </>
   );
 }
 
@@ -1602,11 +1613,8 @@ function BindingForm({
         extraRecipients: parseRecipients(recipients),
         ...(overwrite ? { overwriteExisting: true } : {}),
       };
-      if (binding) {
-        await updateRotationBinding(orgSlug, app.id, binding.id, body);
-        return;
-      }
-      await createRotationBinding(orgSlug, app.id, {
+      if (binding) return updateRotationBinding(orgSlug, app.id, binding.id, body);
+      return createRotationBinding(orgSlug, app.id, {
         ...body,
         ...(fresh
           ? { startFrom: "new" as const, adoptCurrentValue: false }
@@ -1614,16 +1622,19 @@ function BindingForm({
         ...(note.trim() ? { note } : {}),
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       await reload();
+      // Vault first, as the API saved it: a URI typed that's a Registered
+      // vault's goes onto that vault, so the form's choice may not say it.
+      const named = bindingLabel(saved);
       onDone(
         binding
-          ? `Saved ${name.trim()}.`
+          ? `Saved ${named}.`
           : fresh
-            ? `Created ${name.trim()}. Lookout is creating its first client secret; its page says when the value is in the vault.`
+            ? `Created ${named}. Lookout is creating its first client secret; its page says when the value is in the vault.`
             : adopt
-              ? `Created ${name.trim()}, adopting the client secret as current.`
-              : `Created ${name.trim()}. Lookout rotates its client secret into the vault now; its page says when the value is written.`,
+              ? `Created ${named}, adopting the client secret as current.`
+              : `Created ${named}. Lookout rotates its client secret into the vault now; its page says when the value is written.`,
       );
     },
     onError: (error) => {
@@ -1713,7 +1724,7 @@ function BindingForm({
       )}
     </span>
   ) : undefined;
-  const label = binding ? `Edit ${binding.keyVaultSecretName}` : "Create a Rotation binding";
+  const label = binding ? `Edit ${bindingLabel(binding)}` : "Create a Rotation binding";
 
   if (nowhere) {
     return (

@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import type { RotationBinding } from "./api/client";
+import { bindingLabel } from "./bindingNames";
 import { formatTimeOfDay, rotationPhase, type RotationPhase } from "./rotation";
 import { markChangedElsewhere } from "./usePagedList";
 
@@ -36,7 +37,8 @@ export function useRotationNews(orgSlug: string, b: RotationBinding, onEnd: () =
       rotated: seen.rotatedAt !== b.lastRotatedAt,
       failed: b.consecutiveFailures > seen.failures,
     });
-    if (said !== null) setNews(`${b.keyVaultSecretName}: ${said}`);
+    // Vault first, as two rows of a table can have the same name.
+    if (said !== null) setNews(`${bindingLabel(b)}: ${said}`);
     if (over) onEnd();
   }
 

@@ -56,9 +56,16 @@ func (h *harness) seedAccount(slug, name, email, username string) uuid.UUID {
 
 func (h *harness) searchMembers(b *browser, slug, query string) []api.AccountSummary {
 	h.t.Helper()
+	return h.searchMembersWithClose(b, slug, query).Accounts
+}
+
+// searchMembersWithClose is searchMembers' whole answer: the members that
+// match, and those close to the search.
+func (h *harness) searchMembersWithClose(b *browser, slug, query string) api.MemberSearchResults {
+	h.t.Helper()
 	res := h.get(b.Client, "/api/v1/orgs/"+slug+"/member-search?"+query)
 	wantStatus(h.t, res, http.StatusOK)
-	return decode[api.MemberSearchResults](h.t, res).Accounts
+	return decode[api.MemberSearchResults](h.t, res)
 }
 
 func accountNames(accounts []api.AccountSummary) []string {
@@ -334,8 +341,89 @@ func TestMemberSearch(t *testing.T) {
 	// still send.
 	raw := newHarness(t, harnessOptions{invalidRequests: true, pool: h.pool})
 	erin := raw.browserFor(o.erin.accountID)
-	for _, query := range []string{"q=b", "q=", "", "q=" + strings.Repeat("x", 101), "q=bulk&limit=21", "q=bulk&limit=0"} {
+	for _, query := range []string{"q=b", "q=", "", "q=" + strings.Repeat("x", 201), "q=bulk&limit=21", "q=bulk&limit=0", "q=bulk&limit=x"} {
 		wantStatus(t, raw.get(erin.Client, "/api/v1/orgs/contoso/member-search?"+query), http.StatusBadRequest)
+	}
+	// 200 characters is the one search's most (lists-at-scale.md §5.2).
+	if got := h.searchMembersWithClose(o.erin, "contoso", "q="+strings.Repeat("x", 200)); len(got.Accounts)+len(got.CloseMatches) != 0 {
+		t.Errorf("a search of 200 x's found %v", got)
+	}
+	// Two characters, as the words with one space between them: "a  b"
+	// is three, and "a" with spaces around it, one.
+	wantStatus(t, h.get(o.erin.Client, "/api/v1/orgs/contoso/member-search?q="+url.QueryEscape("b   m")), http.StatusOK)
+	wantError(t, h.get(o.erin.Client, "/api/v1/orgs/contoso/member-search?q="+url.QueryEscape("\u3000b\u3000")), http.StatusBadRequest, "invalid_member_search")
+}
+
+// TestMemberSearchByTheSharedRules checks that member search matches as
+// every search does (lists-at-scale.md §5.2, §5.3): case and accents
+// ignored, every word in one of the fields, in any order; the best
+// matches first; and, with fewer than the limit, close matches after.
+func TestMemberSearchByTheSharedRules(t *testing.T) {
+	parallel(t)
+	o := newMemberDirectoryOrg(t)
+	h := o.h
+	h.seedAccount("contoso", "Zoë Müller", "zoe@fabrikam.example", "")
+	h.seedAccount("contoso", "Prepay Person", "", "")
+	h.seedAccount("contoso", "Quentin Quill", "payroll@contoso.example", "")
+	h.seedAccount("contoso", "Mobile Pay", "", "")
+	h.seedAccount("contoso", "Payton Pierce", "", "")
+	h.seedAccount("contoso", "Pay", "", "")
+	h.seedAccount("contoso", "Ana Andersson", "", "")
+	h.seedAccount("contoso", "Anders Berg", "", "")
+	h.seedAccount("contoso", "Aeoon Tester", "", "")
+
+	for _, tc := range []struct {
+		q    string
+		want []string
+	}{
+		// Accents and case, on either side.
+		{"muller", []string{"Zoë Müller"}},
+		{"MÜLLER", []string{"Zoë Müller"}},
+		{"zoë", []string{"Zoë Müller"}},
+		// Every word, in any order, in any field, however many spaces.
+		{"  muller   zoe ", []string{"Zoë Müller"}},
+		{"zoe fabrikam", []string{"Zoë Müller"}},
+		// The name is what was typed, starts with it, has a word that
+		// starts with it, contains it; then a match in another field.
+		{"pay", []string{"Pay", "Payton Pierce", "Mobile Pay", "Prepay Person", "Quentin Quill"}},
+		{"anders", []string{"Anders Berg", "Ana Andersson"}},
+	} {
+		got := h.searchMembersWithClose(o.erin, "contoso", "q="+url.QueryEscape(tc.q))
+		if names := accountNames(got.Accounts); !slices.Equal(names, tc.want) {
+			t.Errorf("search for %q = %v, want %v", tc.q, names, tc.want)
+		}
+		if slices.ContainsFunc(got.CloseMatches, func(a api.AccountSummary) bool { return slices.Contains(tc.want, a.DisplayName) }) {
+			t.Errorf("search for %q has a match among its close matches: %v", tc.q, accountNames(got.CloseMatches))
+		}
+	}
+
+	// A typo: nothing matches, and the nearest are close matches.
+	got := h.searchMembersWithClose(o.erin, "contoso", "q=andersn")
+	if len(got.Accounts) != 0 || !slices.Contains(accountNames(got.CloseMatches), "Ana Andersson") {
+		t.Errorf("search for andersn = %v, close %v; want none, and Ana Andersson close", accountNames(got.Accounts), accountNames(got.CloseMatches))
+	}
+	// They fill only what's left of the limit.
+	if got := h.searchMembersWithClose(o.erin, "contoso", "q=andersn&limit=1"); len(got.CloseMatches) != 1 {
+		t.Errorf("search for andersn with limit 1 has %d close matches, want 1", len(got.CloseMatches))
+	}
+	if got := h.searchMembersWithClose(o.erin, "contoso", "q=pay&limit=5"); len(got.Accounts) != 5 || len(got.CloseMatches) != 0 {
+		t.Errorf("search for pay with limit 5 = %v, close %v; want 5, and none close", accountNames(got.Accounts), accountNames(got.CloseMatches))
+	}
+	// None for fewer than 4 characters, counted as typed. At the pinned
+	// 0.6, a word of three letters is never near a name it isn't in, so
+	// this one has a letter that folds to two: "æon", folded "aeon", is
+	// near Aeoon Tester.
+	if got := h.searchMembersWithClose(o.erin, "contoso", "q="+url.QueryEscape("æon")); len(got.Accounts)+len(got.CloseMatches) != 0 {
+		t.Errorf("search for æon = %v, close %v; want nothing", accountNames(got.Accounts), accountNames(got.CloseMatches))
+	}
+	// Typed as four, it is.
+	if got := h.searchMembersWithClose(o.erin, "contoso", "q=aeon"); !slices.Contains(accountNames(got.CloseMatches), "Aeoon Tester") {
+		t.Errorf("search for aeon has close matches %v, want Aeoon Tester among them", accountNames(got.CloseMatches))
+	}
+	// Only the Organization's members, close matches too.
+	h.seedAccount("fabrikam", "Ana Anderssen", "", "")
+	if got := h.searchMembersWithClose(o.frank, "fabrikam", "q=andersn"); !slices.Equal(accountNames(got.CloseMatches), []string{"Ana Anderssen"}) {
+		t.Errorf("Frank's search for andersn has close matches %v, want only Fabrikam's", accountNames(got.CloseMatches))
 	}
 }
 

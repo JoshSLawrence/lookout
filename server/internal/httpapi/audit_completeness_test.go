@@ -3,12 +3,15 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -217,10 +220,18 @@ var auditRules = map[string]auditRule{
 		audit.TeamMemberAdded, audit.MembershipRequestApproved),
 	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve (own, where the persona may ask)": writes(actsAsTeamManager,
 		audit.TeamMemberAdded, audit.MembershipRequestApproved),
-	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (a member's)":                               writes(actsAsTeamManager, audit.MembershipRequestDenied),
-	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (own, where the persona may ask)":           writes(actsAsTeamManager, audit.MembershipRequestDenied),
-	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel (own, where the persona may ask)":         writes(actsAsMember, audit.MembershipRequestCancelled),
-	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release":                                             writes(actsAsTeamManager, audit.AppRegistrationReleased),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (a member's)":                       writes(actsAsTeamManager, audit.MembershipRequestDenied),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/deny (own, where the persona may ask)":   writes(actsAsTeamManager, audit.MembershipRequestDenied),
+	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/cancel (own, where the persona may ask)": writes(actsAsMember, audit.MembershipRequestCancelled),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release":                                     writes(actsAsTeamManager, audit.AppRegistrationReleased),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer":                                    writes(actsAsTeamManager, audit.AppRegistrationTransferred),
+	// A Transfer request's receiving Team's owners, or an Organization
+	// admin as one, accept or decline it; accepting transfers it too. An
+	// Organization admin cancels it as one of the giving Team's.
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept": writes(actsAsTeamManager,
+		audit.TransferRequestAccepted, audit.AppRegistrationTransferred),
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline":                                             writes(actsAsTeamManager, audit.TransferRequestDeclined),
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel":                                              writes(actsAsTeamManager, audit.TransferRequestCancelled),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests":                                      writes(actsAsTeamManager, audit.ClaimRequestSubmitted),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                            writes(actsAsTeamManager, audit.ExemptionSet),
 	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                         writes(actsAsTeamManager, audit.ExemptionRemoved),
@@ -236,10 +247,26 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now":                      writes(actsAsTeamManager, audit.WriteNowRequested),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": writes(actsAsTeamManager, audit.CleanupForced),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         writes(actsAsTeamManager, audit.BindingRepaired),
-	// Asking changes nothing in Entra: the worker's deletion is audited, as
-	// the person who asked, once it's done (#400, §8.8).
-	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired": canWrite(
-		"it queues the cleanup: each client secret the worker deletes is audited then, as the Account that asked", audit.ExpiredCleanedUp),
+	// It deletes as it answers, and audits each client secret, as the
+	// person (#400, §10.9).
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired": writes(actsAsTeamManager, audit.ExpiredCleanedUp),
+
+	// Preparing a bulk action changes nothing; starting and stopping one are
+	// audited, in the Organization role of whoever did it (§8.8). Each row's
+	// own change is audited by the worker, as the person.
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions": writesNothing(
+		"prepares a bulk action, storing its rows: nothing happens, and nothing is audited, until it starts"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions (a Team's members)": writesNothing(
+		"prepares a bulk Remove of a Team's members, storing its rows: nothing happens, and nothing is audited, until it starts"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions (the member directory)": writesNothing(
+		"prepares a bulk Remove from the Organization, storing its rows: nothing happens, and nothing is audited, until it starts"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions (the Invitations)": writesNothing(
+		"prepares a bulk Resend of Invitations, storing its rows: nothing happens, and nothing is audited, until it starts"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own)":                       writes(actsAsMember, audit.BulkActionStarted),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own Claim, for the Team)":   writes(actsAsMember, audit.BulkActionStarted),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own Request, for the Team)": writes(actsAsMember, audit.BulkActionStarted),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own Delete of a Team)":      writes(actsAsMember, audit.BulkActionStarted),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop (the Team owner's, running)":  writes(actsAsMember, audit.BulkActionStopped),
 
 	// Approving claims the app registration for the request's Team.
 	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve": writes(actsAsAdmin, audit.AppRegistrationClaimed, audit.ClaimRequestApproved),
@@ -271,7 +298,10 @@ var auditRules = map[string]auditRule{
 // auditExtras check the ones marked here; the rest name the test that
 // asserts their entries.
 var auditedElsewhere = map[audit.Action]string{
-	audit.InvitationAccepted: "auditExtras",
+	// The role matrix's transfers are by someone who manages both Teams;
+	// a Transfer request's sender can't manage the receiving Team.
+	audit.TransferRequestSubmitted: "TestTransferRequest",
+	audit.InvitationAccepted:       "auditExtras",
 	// The role matrix sets each exemption afresh; changing one needs one.
 	audit.ExemptionChanged: "TestExemptions",
 	// The role matrix's bindings have no extra addresses.
@@ -295,10 +325,11 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.ConnectionRotationFailed:       "TestEveryWorkerChangeIsAudited",
 	audit.PlatformOperatorConfigRevoked:  "signin.TestRevokeDelistedOperatorsKeepsGrants",
 	audit.CleanupFailed:                  "TestCleanupRespectsLeasesAndFailures",
-	// The worker's, as the person who asked.
-	audit.ExpiredCleanedUp: "TestCleanUpExpiredAuditsEachAsThePerson",
-	// The worker's, as the person who asked, giving up without knowing.
-	audit.ExpiredCleanupUnconfirmed: "TestCleanUpExpiredKeepsWhatItCantTell",
+	// The worker's, as the system, once a bulk action has no rows left.
+	audit.BulkActionFinished: "TestBulkCleanUpExpired",
+	// Nothing writes it since Clean up expired became synchronous; older
+	// entries keep it.
+	audit.ExpiredCleanupUnconfirmed: "TestOldUnconfirmedEntriesStillRead",
 	audit.BindingRecovered:          "TestFalseBrokenClearsItself",
 	audit.BindingPaused:             "TestDeletedInEntraPausesBindings",
 	audit.BindingResumed:            "TestDeletedInEntraPausesBindings",
@@ -821,6 +852,169 @@ func checkAuditDetailIDsArePlaced(t *testing.T, h *harness) {
 		t.Errorf("details key %q, in %v, is in neither audit.ObjectIDKeys nor audit.NotObjectIDKeys: "+
 			"add it to ObjectIDKeys if it holds the ID of an object with a page, else to NotObjectIDKeys with why", k, actions)
 	}
+}
+
+// vaultActionsSeen are the actions that checkRegisteredVaultsAreTeamDetails
+// has seen record a Rotation binding's Registered vault, in any test of this
+// package's run, so checkEveryVaultTeamDetailSeen can tell which it checked.
+var vaultActionsSeen sync.Map
+
+// checkRegisteredVaultsAreTeamDetails checks that wherever an audit entry
+// that an app registration's Activity can show records a Registered vault,
+// by name or ID (registeredVault, registeredVaultId), at any depth,
+// audit.TeamDetails leaves it out for those outside the Team (ADR-0013,
+// #398): in the entry's details, a change's from and to, or each item of a
+// list, such as the overrides a Lock cleared, which TeamDetails names as
+// "cleared.key". Like checkAuditDetailIDsArePlaced, every harness runs it as
+// the test that made it ends, over every entry that test wrote: so it
+// covers what this package's tests write, and an action they write that
+// records a vault without leaving it out fails here. Entries related to no
+// app registration are left out of no one's: only its Activity reads them
+// for those outside a Team (Filter.TeamDetailsSeenBy).
+func checkRegisteredVaultsAreTeamDetails(t *testing.T, h *harness) {
+	t.Helper()
+	// It runs as a cleanup, once the test's own context is cancelled.
+	rows, err := h.pool.Query(context.Background(),
+		`SELECT action, details FROM audit_entries WHERE app_registration_id IS NOT NULL`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Action  string
+		Details []byte
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := map[string]bool{}
+	var walk func(action, path string, v any)
+	walk = func(action, path string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				key := k
+				if path != "" {
+					key = path + "." + k
+				}
+				if k == "registeredVault" || k == "registeredVaultId" {
+					if slices.Contains(audit.TeamDetails[audit.Action(action)], key) {
+						vaultActionsSeen.Store(audit.Action(action), true)
+					} else {
+						missing[action+" "+key] = true
+					}
+				}
+				walk(action, key, x)
+			}
+		case []any:
+			// withoutKeys reaches each item of a list by the list's own key.
+			for _, x := range v {
+				walk(action, path, x)
+			}
+		}
+	}
+	for _, r := range all {
+		var details any
+		if err := json.Unmarshal(r.Details, &details); err != nil {
+			t.Fatal(err)
+		}
+		walk(r.Action, "", details)
+	}
+	vaultChecksRun.Add(1)
+	for m := range missing {
+		t.Errorf("%s records a Registered vault, which audit.TeamDetails doesn't leave out: "+
+			"add it to TeamDetails for that action, so an app registration's later Team isn't told it", m)
+	}
+}
+
+// checkBindingEntriesNameTeamAndVault checks that every audit entry that
+// names a Rotation binding, by targeting it or by its bindingId, records
+// what audit.BindingDetails gives it: its Registered vault, or nil for an
+// unregistered vault (registeredVaultId, registeredVault), and its Team's
+// name (team) wherever the entry relates to a Team. Like
+// checkRegisteredVaultsAreTeamDetails, it runs as each harness's test ends,
+// over every entry that test wrote, and checkEveryVaultTeamDetailSeen fails
+// a full run in which a binding action was never written.
+func checkBindingEntriesNameTeamAndVault(t *testing.T, h *harness) {
+	t.Helper()
+	// It runs as a cleanup, once the test's own context is cancelled.
+	rows, err := h.pool.Query(context.Background(), `SELECT action, team_id IS NOT NULL, details FROM audit_entries
+		WHERE target_type = 'rotation_binding' OR details ? 'bindingId'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Action  string
+		HasTeam bool
+		Details []byte
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := map[string]bool{}
+	for _, r := range all {
+		var d map[string]any
+		if err := json.Unmarshal(r.Details, &d); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"registeredVaultId", "registeredVault"}
+		if r.HasTeam {
+			want = append(want, "team")
+		}
+		for _, k := range want {
+			if _, ok := d[k]; !ok {
+				missing[r.Action+" "+k] = true
+			}
+		}
+	}
+	for _, m := range slices.Sorted(maps.Keys(missing)) {
+		t.Errorf("%s is missing from an entry that names a Rotation binding: build its details with audit.BindingDetails", m)
+	}
+}
+
+// vaultChecksRun counts the harnesses whose entries
+// checkRegisteredVaultsAreTeamDetails has checked, in this package's run.
+var vaultChecksRun atomic.Int64
+
+// checkEveryVaultTeamDetailSeen fails a whole run of this package's tests in
+// which an action that audit.TeamDetails leaves a Registered vault out of
+// was never seen recording one (checkRegisteredVaultsAreTeamDetails), so
+// removing the test that writes it can't leave its protection unchecked.
+//
+// It says nothing unless every test ran: none did where no harness was ever
+// checked, whatever flags did that, such as -list, which
+// internal/testshard runs to split the package between CI's shards; and
+// some only, with -run or -skip, as those shards and iterating do, or with
+// -short, which a test may skip under. -count and -shuffle run every test
+// still, so it checks those runs.
+func checkEveryVaultTeamDetailSeen() error {
+	if vaultChecksRun.Load() == 0 {
+		return nil
+	}
+	for _, name := range []string{"test.list", "test.run", "test.skip"} {
+		if f := flag.Lookup(name); f != nil && f.Value.String() != "" {
+			return nil
+		}
+	}
+	if f := flag.Lookup("test.short"); f != nil && f.Value.String() == "true" {
+		return nil
+	}
+	var unseen []string
+	for action, keys := range audit.TeamDetails {
+		records := slices.ContainsFunc(keys, func(k string) bool {
+			return strings.HasSuffix(k, "registeredVault") || strings.HasSuffix(k, "registeredVaultId")
+		})
+		if _, seen := vaultActionsSeen.Load(action); records && !seen {
+			unseen = append(unseen, string(action))
+		}
+	}
+	if len(unseen) > 0 {
+		slices.Sort(unseen)
+		return fmt.Errorf("no test of package httpapi writes %v recording a Registered vault, "+
+			"so nothing checks that audit.TeamDetails leaves it out: write one in a test", unseen)
+	}
+	return nil
 }
 
 // TestAuditRulesCoverEveryChange fails when an operation that changes

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -468,7 +469,11 @@ func TestInterruptedWaitThatCannotRemove(t *testing.T) {
 		t.Fatal(out)
 	}
 	if n := o.h.count(`SELECT count(*) FROM rotation_pending_client_secrets`); n != 1 {
-		t.Errorf("%d pending client secrets, want the one Entra wouldn't remove", n)
+		t.Fatalf("%d pending client secrets, want the one Entra wouldn't remove", n)
+	}
+	var left uuid.UUID
+	if err := o.h.pool.QueryRow(t.Context(), `SELECT key_id FROM rotation_pending_client_secrets`).Scan(&left); err != nil {
+		t.Fatal(err)
 	}
 	o.untold()
 	o.h.graph.FailNextRemovePasswords(o.contoso, 0)
@@ -481,8 +486,9 @@ func TestInterruptedWaitThatCannotRemove(t *testing.T) {
 	// The one left in Entra is marked as left by an interrupted rotation: it
 	// was interrupted in its wait, before it was sent to Key Vault. The one it
 	// replaced was current, so it isn't.
-	if m := markedOf(t, o.binding()); len(m) != 1 || m[0] == old {
-		t.Errorf("marked as left by an interrupted rotation: %v, of %v; %s was current", m, keysOf(o.binding().SupersededClientSecrets), old)
+	if m := markedOf(t, o.binding()); !slices.Equal(m, []uuid.UUID{left}) {
+		t.Errorf("marked as left by an interrupted rotation: %v, of %v; want only %s, left in Entra (%s was current)",
+			m, keysOf(o.binding().SupersededClientSecrets), left, old)
 	}
 }
 

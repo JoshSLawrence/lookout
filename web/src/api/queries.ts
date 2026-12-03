@@ -10,10 +10,20 @@ import {
   type AppRegistrationFilters,
   type AppRegistrationPage,
   type AuditPage,
+  type BulkAction,
+  type BulkActionItemPage,
+  type BulkActionItemState,
+  type BulkActionName,
+  type BulkSelection,
+  type AuditExportFormat,
   type AuditQuery,
   type CreateKeyVaultConnectionRequest,
   type CreateRotationBindingRequest,
   type DigestAudience,
+  type Invitation,
+  type InvitationList,
+  type Member,
+  type MemberList,
   type Note,
   type SetExtraAddressSettingsRequest,
   type SetOrganizationDigestRequest,
@@ -21,8 +31,15 @@ import {
   type SetTeamRotationDefaultsRequest,
   type UpdateRotationBindingRequest,
   type MailConnection,
+  type NotificationDeliveryList,
+  type RegisteredVaultBindingList,
+  type UnregisteredVaultList,
   type RegisterEntraTenantRequest,
   type RegisterKeyVaultRequest,
+  type RequestKind,
+  type RequestList,
+  type RequestListItem,
+  type RequestTab,
   type OrganizationDefaults,
   type OrphanHandling,
   type OrganizationDigestExtraVersion,
@@ -38,10 +55,12 @@ import {
   type TeamEmailReceives,
   type TeamList,
   type TeamListFilters,
+  type TeamMember,
+  type TeamMemberList,
   type TeamRole,
   type Violation,
 } from "./client";
-import { patchPagedLists, type PagedRows } from "../usePagedList";
+import { patchPagedLists, removeFromPagedLists, type PagedRows } from "../usePagedList";
 import { defaultRows } from "../useRowsAtATime";
 
 /**
@@ -198,22 +217,90 @@ export const orgQuery = (orgSlug: string) =>
       ),
   });
 
-export const membersQuery = (orgSlug: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "members"],
-    queryFn: async () =>
+/** The Members page's search, as GET .../members takes it. */
+export interface MemberFilters {
+  q?: string;
+}
+
+/**
+ * The member directory, limit at a time, for Organization admins
+ * (ADR-0012): the members that match, by name, or best match first with a
+ * search, and how many match; or, when nothing matches, the closest
+ * (closeMatches).
+ */
+export const memberListQuery = (orgSlug: string, filters: MemberFilters, limit = defaultRows) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "members", "list", filters, limit],
+    queryFn: async ({ pageParam }): Promise<MemberList> =>
       unwrap(
         "Loading members",
-        await api.GET("/api/v1/orgs/{orgSlug}/members", { params: { path: { orgSlug } } }),
-      ).members,
+        await api.GET("/api/v1/orgs/{orgSlug}/members", {
+          params: {
+            path: { orgSlug },
+            query: { ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+
+/** How many members match the search: the count alone, with no rows or close matches. */
+export const memberCountQuery = (orgSlug: string, filters: MemberFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "members", "count", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting members",
+        await api.GET("/api/v1/orgs/{orgSlug}/members", {
+          params: { path: { orgSlug }, query: { ...filters, countOnly: true } },
+        }),
+      ).total,
+  });
+
+/** How patchPagedLists finds a member in the member directory's pages. */
+const memberRows: PagedRows<MemberList, Member> = {
+  items: (page) => page.members,
+  withItems: (page, members) => ({ ...page, members }),
+  id: (member) => member.account.id,
+};
+
+/**
+ * Puts a member, as the API answered it, in place in every cached page of
+ * the member directory that has them (patchPagedLists): after a change made
+ * from the list, such as a role change, which is the person's own (own),
+ * and whenever the member's own page loads them afresh, so a change made
+ * there is in the list Back returns to (lists-at-scale.md §4.5).
+ */
+export function patchListedMember(
+  queryClient: QueryClient,
+  orgSlug: string,
+  member: Member,
+  { own }: { own: boolean },
+) {
+  patchPagedLists(queryClient, ["orgs", orgSlug, "members", "list"], member, memberRows, { own });
+}
+
+/**
+ * Takes a member the person removed from the Organization out of every
+ * cached page of the member directory at once (removeFromPagedLists), so
+ * they go though more than one page is shown.
+ */
+export function removeListedMember(queryClient: QueryClient, orgSlug: string, accountId: string) {
+  removeFromPagedLists(queryClient, ["orgs", orgSlug, "members", "list"], accountId, {
+    ...memberRows,
+    total: (page) => page.total,
+  });
+}
 
 /** The fewest characters a member search takes, not counting spaces at either end. */
 export const memberSearchMinLength = 2;
 
 /**
- * Organization members whose name, email or username contains q, at most 20:
- * how anyone, not only Organization admins, finds a member (ADR-0012).
+ * Organization members whose name, email or username has every word of q,
+ * by the one search's rules, best first, and then those close to it, at most
+ * 20 in all: how anyone, not only Organization admins, finds a member
+ * (ADR-0012).
  */
 export const memberSearchQuery = (orgSlug: string, q: string) =>
   queryOptions({
@@ -224,7 +311,7 @@ export const memberSearchQuery = (orgSlug: string, q: string) =>
         await api.GET("/api/v1/orgs/{orgSlug}/member-search", {
           params: { path: { orgSlug }, query: { q: q.trim() } },
         }),
-      ).accounts,
+      ),
     enabled: q.trim().length >= memberSearchMinLength,
   });
 
@@ -317,7 +404,9 @@ export const mySubscriptionsQuery = (orgSlug: string) =>
   });
 
 /**
- * Up to 10 app registrations whose names contain name, to choose from: with
+ * Up to 10 app registrations to choose from that match name by the one
+ * search's rules, in their display name or application (client) ID, best
+ * match first, or, when none does, the closest (closeMatches): with
  * teamId, only those that Team claims; with entraTenantId, only those in
  * that Entra tenant.
  */
@@ -351,8 +440,12 @@ export const appRegistrationSearchQuery = (
             },
           },
         }),
-      ).appRegistrations,
+      ),
     enabled: name.trim() !== "",
+    select: (page) => ({
+      appRegistrations: page.appRegistrations,
+      closeMatches: page.closeMatches === true,
+    }),
   });
 
 /** What an unsaved rule matches now. */
@@ -460,26 +553,21 @@ export const myOrgTeamsQuery = (orgSlug: string) =>
 
 /**
  * The first limit of the Organization's Teams that match q, best match
- * first (match=fuzzy), and how many match: read a page of at most
- * TEAMS_API_LIMIT at a time, up to MAX_TEAMS. An empty q lists every Team,
- * by name.
+ * first, and how many match: read a page of at most TEAMS_API_LIMIT at a
+ * time, up to MAX_TEAMS. An empty q lists every Team, by name. When
+ * nothing matches q of 4 characters or more, the closest instead
+ * (closeMatches).
  */
 export const teamSearchQuery = (orgSlug: string, q: string, limit = TEAM_SEARCH_LIMIT) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "teams", "search", q.trim(), limit],
-    queryFn: () =>
-      readTeams(
-        "Searching Teams",
-        orgSlug,
-        { ...(q.trim() ? { q: q.trim() } : {}), match: "fuzzy" },
-        limit,
-      ),
+    queryFn: () => readTeams("Searching Teams", orgSlug, q.trim() ? { q: q.trim() } : {}, limit),
   });
 
 /**
  * The Teams the signed-in Account is on that match q, best match first, up
- * to MAX_TEAMS: a Team search's for an Account that can manage only the
- * Teams it owns, which are among them.
+ * to MAX_TEAMS, or the closest when none does: a Team search's for an
+ * Account that can manage only the Teams it owns, which are among them.
  */
 export const myTeamSearchQuery = (orgSlug: string, q: string) =>
   queryOptions({
@@ -488,7 +576,6 @@ export const myTeamSearchQuery = (orgSlug: string, q: string) =>
       readTeams("Searching your Teams", orgSlug, {
         ...(q.trim() ? { q: q.trim() } : {}),
         mine: true,
-        match: "fuzzy",
       }),
   });
 
@@ -584,17 +671,98 @@ export const teamQuery = (orgSlug: string, teamId: string) =>
       ),
   });
 
-export const teamMembersQuery = (orgSlug: string, teamId: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "teams", teamId, "members"],
-    queryFn: async () =>
+/** A Team's Members tab's search, as GET .../teams/{teamId}/members takes it. */
+export interface TeamMemberFilters {
+  q?: string;
+}
+
+/**
+ * A Team's members, limit at a time, for its own members and Organization
+ * admins (ADR-0012): the Team members that match, Team owners first and
+ * then by name, or best match first with a search, and how many match; or,
+ * when nothing matches, the closest (closeMatches).
+ */
+export const teamMemberListQuery = (
+  orgSlug: string,
+  teamId: string,
+  filters: TeamMemberFilters,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId, "members", "list", filters, limit],
+    queryFn: async ({ pageParam }): Promise<TeamMemberList> =>
       unwrap(
         "Loading the Team’s members",
         await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/members", {
-          params: { path: { orgSlug, teamId } },
+          params: {
+            path: { orgSlug, teamId },
+            query: { ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
         }),
-      ).members,
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+
+/** How many of a Team's members match the search: the count alone, with no rows or close matches. */
+export const teamMemberCountQuery = (orgSlug: string, teamId: string, filters: TeamMemberFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId, "members", "count", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting the Team’s members",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/members", {
+          params: { path: { orgSlug, teamId }, query: { ...filters, countOnly: true } },
+        }),
+      ).total,
+  });
+
+/** How patchPagedLists finds a Team member in a Team's member list's pages. */
+const teamMemberRows: PagedRows<TeamMemberList, TeamMember> = {
+  items: (page) => page.members,
+  withItems: (page, members) => ({ ...page, members }),
+  id: (member) => member.account.id,
+};
+
+/**
+ * Puts a Team member, as the API answered it, in place in every cached
+ * page of the Team's member list that has them (patchPagedLists): after a
+ * change made from the list, such as a Team role change, which is the
+ * person's own (lists-at-scale.md §4.5).
+ */
+export function patchListedTeamMember(
+  queryClient: QueryClient,
+  orgSlug: string,
+  teamId: string,
+  member: TeamMember,
+) {
+  patchPagedLists(
+    queryClient,
+    ["orgs", orgSlug, "teams", teamId, "members", "list"],
+    member,
+    teamMemberRows,
+    { own: true },
+  );
+}
+
+/**
+ * Takes someone who left the Team, or was removed from it, out of every
+ * cached page of its member list at once (removeFromPagedLists), so they go
+ * though more than one page is shown.
+ */
+export function removeListedTeamMember(
+  queryClient: QueryClient,
+  orgSlug: string,
+  teamId: string,
+  accountId: string,
+) {
+  removeFromPagedLists(
+    queryClient,
+    ["orgs", orgSlug, "teams", teamId, "members", "list"],
+    accountId,
+    { ...teamMemberRows, total: (page) => page.total },
+  );
+}
 
 export async function createTeam(orgSlug: string, name: string) {
   return unwrap(
@@ -664,15 +832,79 @@ export async function removeTeamMember(
   );
 }
 
-export const invitationsQuery = (orgSlug: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "invitations"],
-    queryFn: async () =>
+/** The Invitations tab's search, as GET .../invitations takes it. */
+export interface InvitationFilters {
+  q?: string;
+}
+
+/**
+ * The Organization's Invitations, limit at a time, for Organization admins:
+ * newest first, or best match first with a search, and how many match, and
+ * are pending; or, when nothing matches, the closest (closeMatches).
+ */
+export const invitationListQuery = (
+  orgSlug: string,
+  filters: InvitationFilters,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "invitations", "list", filters, limit],
+    queryFn: async ({ pageParam }): Promise<InvitationList> =>
       unwrap(
         "Loading Invitations",
-        await api.GET("/api/v1/orgs/{orgSlug}/invitations", { params: { path: { orgSlug } } }),
-      ).invitations,
+        await api.GET("/api/v1/orgs/{orgSlug}/invitations", {
+          params: {
+            path: { orgSlug },
+            query: { ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+
+/** How many Invitations match the search, and are pending: the counts alone. */
+export const invitationCountQuery = (orgSlug: string, filters: InvitationFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "invitations", "count", filters],
+    queryFn: async () => {
+      const { total, pending } = unwrap(
+        "Counting Invitations",
+        await api.GET("/api/v1/orgs/{orgSlug}/invitations", {
+          params: { path: { orgSlug }, query: { ...filters, countOnly: true } },
+        }),
+      );
+      return { total, pending };
+    },
+  });
+
+/** How patchPagedLists finds an Invitation in the Invitations tab's pages. */
+const invitationRows: PagedRows<InvitationList, Invitation> = {
+  items: (page) => page.invitations,
+  withItems: (page, invitations) => ({ ...page, invitations }),
+  id: (invitation) => invitation.id,
+};
+
+/**
+ * Puts an Invitation, as the API answered it, in place in every cached page
+ * of the Invitations tab that has it (patchPagedLists): after Resend or
+ * Revoke, which are the person's own changes.
+ */
+export function patchListedInvitation(
+  queryClient: QueryClient,
+  orgSlug: string,
+  invitation: Invitation,
+) {
+  patchPagedLists(
+    queryClient,
+    ["orgs", orgSlug, "invitations", "list"],
+    invitation,
+    invitationRows,
+    {
+      own: true,
+    },
+  );
+}
 
 export async function createInvitation(orgSlug: string, email: string) {
   return unwrap(
@@ -742,7 +974,7 @@ export function attachmentName(header: string | null): string | undefined {
 export async function exportOrgAudit(
   orgSlug: string,
   filters: AuditQuery,
-  format: "csv" | "json",
+  format: AuditExportFormat,
 ): Promise<Download> {
   const result = await api.GET("/api/v1/orgs/{orgSlug}/audit/export", {
     params: { path: { orgSlug }, query: { ...filters, format } },
@@ -951,7 +1183,7 @@ export const registeredVaultsQuery = (orgSlug: string) =>
       ).vaults,
   });
 
-/** A Registered vault, with the Rotation bindings that write to its vault URI. */
+/** A Registered vault, with the Teams whose Rotation bindings are on it, and whose default it is. */
 export const registeredVaultQuery = (orgSlug: string, vaultId: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "key-vaults", vaultId],
@@ -962,6 +1194,33 @@ export const registeredVaultQuery = (orgSlug: string, vaultId: string) =>
           params: { path: { orgSlug, vaultId } },
         }),
       ),
+  });
+
+/**
+ * The Rotation bindings that write to a Registered vault's URI, limit at a
+ * time, for Organization admins: the unregistered first, then failing and
+ * Broken ones, then by app registration; and how many there are. It's
+ * among the Key Vaults, so whatever reloads them checks it.
+ */
+export const registeredVaultBindingsQuery = (
+  orgSlug: string,
+  vaultId: string,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "key-vaults", vaultId, "bindings", limit],
+    queryFn: async ({ pageParam }): Promise<RegisteredVaultBindingList> =>
+      unwrap(
+        "Loading the Rotation bindings",
+        await api.GET("/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", {
+          params: {
+            path: { orgSlug, vaultId },
+            query: { limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 
 /**
@@ -1009,17 +1268,26 @@ export async function updateKeyVaultSettings(orgSlug: string, body: UpdateKeyVau
   );
 }
 
-/** The unregistered vaults that Rotation bindings write to, for Organization admins. */
-export const unregisteredVaultsQuery = (orgSlug: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "key-vaults", "unregistered"],
-    queryFn: async () =>
+/**
+ * The unregistered vaults that Rotation bindings write to, limit at a time,
+ * for Organization admins: the most used first, with how many there are,
+ * and the bindings on them.
+ */
+export const unregisteredVaultsQuery = (orgSlug: string, limit = defaultRows) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "key-vaults", "unregistered", limit],
+    queryFn: async ({ pageParam }): Promise<UnregisteredVaultList> =>
       unwrap(
         "Loading the unregistered vaults",
         await api.GET("/api/v1/orgs/{orgSlug}/unregistered-vaults", {
-          params: { path: { orgSlug } },
+          params: {
+            path: { orgSlug },
+            query: { limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
         }),
       ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 
 export async function registerKeyVault(orgSlug: string, body: RegisterKeyVaultRequest) {
@@ -1454,9 +1722,9 @@ export async function forceCleanup(
 }
 
 /**
- * Asks for some of an app registration's Expired client secrets, by key ID,
- * to be deleted from Entra: the worker reads Entra live and deletes those
- * that qualify within a minute. It says which were queued and which left.
+ * Deletes some of an app registration's Expired client secrets, by key ID,
+ * from Entra, now: Lookout reads Entra live and deletes those that qualify,
+ * and says which it deleted, which it left, which failed, and why.
  */
 export async function cleanUpExpiredClientSecrets(
   orgSlug: string,
@@ -1588,6 +1856,107 @@ export async function removeExemption(
   );
 }
 
+/**
+ * What transferring an app registration to the Team teamId would do, as of
+ * now: the bindings that move, each value of theirs that changes, and those
+ * that stop it.
+ */
+export const transferPreviewQuery = (orgSlug: string, appRegistrationId: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "app-registrations", appRegistrationId, "transfer-preview", teamId],
+    queryFn: async () =>
+      unwrap(
+        "Working out the transfer",
+        await api.GET(
+          "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview",
+          {
+            params: { path: { orgSlug, appRegistrationId }, query: { teamId } },
+          },
+        ),
+      ),
+    // What it does depends on settings that change elsewhere.
+    staleTime: 0,
+  });
+
+/**
+ * Transfers an app registration as the preview whose fingerprint it names,
+ * or, for someone who can't manage the receiving Team, sends it a Transfer
+ * request with note.
+ */
+export async function transferAppRegistration(
+  orgSlug: string,
+  appRegistrationId: string,
+  teamId: string,
+  fingerprint: string,
+  note = "",
+) {
+  return unwrap(
+    "Transferring the app registration",
+    await api.POST("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", {
+      params: { path: { orgSlug, appRegistrationId } },
+      body: { teamId, fingerprint, ...(note.trim() ? { note: note.trim() } : {}) },
+    }),
+  );
+}
+
+/**
+ * What accepting a Transfer request would do, as of now, with every
+ * setting that changes under the receiving Team: for whoever may accept it.
+ */
+export const transferRequestPreviewQuery = (orgSlug: string, transferRequestId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "requests", "transfer-preview", transferRequestId],
+    queryFn: async () =>
+      unwrap(
+        "Working out the transfer",
+        await api.GET("/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview", {
+          params: { path: { orgSlug, transferRequestId } },
+        }),
+      ),
+    // What it does depends on settings that change elsewhere.
+    staleTime: 0,
+  });
+
+/** Accepts a Transfer request as the preview whose fingerprint it names. */
+export async function acceptTransferRequest(
+  orgSlug: string,
+  transferRequestId: string,
+  fingerprint: string,
+) {
+  return unwrap(
+    "Accepting the transfer",
+    await api.POST("/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept", {
+      params: { path: { orgSlug, transferRequestId } },
+      body: { fingerprint },
+    }),
+  );
+}
+
+/** Declines a Transfer request, with an optional reason. */
+export async function declineTransferRequest(
+  orgSlug: string,
+  transferRequestId: string,
+  reason: string,
+) {
+  return unwrap(
+    "Declining the transfer",
+    await api.POST("/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline", {
+      params: { path: { orgSlug, transferRequestId } },
+      body: reason.trim() ? { reason: reason.trim() } : {},
+    }),
+  );
+}
+
+/** Cancels a Transfer request. */
+export async function cancelTransferRequest(orgSlug: string, transferRequestId: string) {
+  return unwrap(
+    "Cancelling the transfer",
+    await api.POST("/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel", {
+      params: { path: { orgSlug, transferRequestId } },
+    }),
+  );
+}
+
 export async function releaseAppRegistration(orgSlug: string, appRegistrationId: string) {
   return unwrap(
     "Releasing the app registration",
@@ -1611,23 +1980,6 @@ export async function createClaimRequest(
     }),
   );
 }
-
-/**
- * Claim requests: pending ones, oldest first, or decided ones, newest
- * first. Organization admins see every one; other members their own
- * Teams'.
- */
-export const claimRequestsQuery = (orgSlug: string, status: "pending" | "decided") =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "claim-requests", status],
-    queryFn: async () =>
-      unwrap(
-        "Loading claim requests",
-        await api.GET("/api/v1/orgs/{orgSlug}/claim-requests", {
-          params: { path: { orgSlug }, query: { status, limit: 100 } },
-        }),
-      ).claimRequests,
-  });
 
 /** Approves or denies a claim request, as an Organization admin, with an optional reason. */
 export async function decideClaimRequest(
@@ -1682,23 +2034,6 @@ export async function createMembershipRequest(orgSlug: string, teamId: string, m
 }
 
 /**
- * Membership requests: pending ones, oldest first, or decided ones, newest
- * first. Organization admins see every one; other members those to join
- * the Teams they're a Team owner of, and their own.
- */
-export const membershipRequestsQuery = (orgSlug: string, status: "pending" | "decided") =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "membership-requests", status],
-    queryFn: async () =>
-      unwrap(
-        "Loading Membership requests",
-        await api.GET("/api/v1/orgs/{orgSlug}/membership-requests", {
-          params: { path: { orgSlug }, query: { status, limit: 100 } },
-        }),
-      ).membershipRequests,
-  });
-
-/**
  * Approves or denies a Membership request, as one of the Team's owners or
  * an Organization admin, with an optional reason for the requester.
  */
@@ -1735,6 +2070,85 @@ export async function cancelMembershipRequest(orgSlug: string, membershipRequest
       params: { path: { orgSlug, membershipRequestId } },
     }),
   );
+}
+
+// --- Requests ----------------------------------------------------------------
+
+/** The Requests view's filters and search, as GET .../requests takes them. */
+export interface RequestFilters {
+  kind?: RequestKind;
+  teamId?: string;
+  q?: string;
+}
+
+/**
+ * One tab of the Requests view, limit at a time: claim requests and
+ * Membership requests together, pending ones oldest first or decided ones
+ * newest first, those the Account may see that match the filters, and how
+ * many match; or, when nothing matches the search, the closest
+ * (closeMatches).
+ */
+export const requestListQuery = (
+  orgSlug: string,
+  tab: RequestTab,
+  filters: RequestFilters,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "requests", "list", tab, filters, limit],
+    queryFn: async ({ pageParam }): Promise<RequestList> =>
+      unwrap(
+        "Loading requests",
+        await api.GET("/api/v1/orgs/{orgSlug}/requests", {
+          params: {
+            path: { orgSlug },
+            query: { tab, ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+
+/**
+ * How many requests the Account may see are on each tab, for the filters
+ * and search: the tabs', the header's and the sidebar's counts, the
+ * Overview's, and, with kind membership and a Team, the Team's join line.
+ */
+export const requestCountsQuery = (orgSlug: string, filters: RequestFilters = {}) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "requests", "counts", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting requests",
+        await api.GET("/api/v1/orgs/{orgSlug}/requests/counts", {
+          params: { path: { orgSlug }, query: filters },
+        }),
+      ),
+  });
+
+/** A request's key in a list: its kind and ID, as the two kinds' IDs are apart. */
+export function requestKey(item: RequestListItem): string {
+  return `${item.kind}:${item.claimRequest?.id ?? item.membershipRequest?.id ?? item.transferRequest?.id ?? ""}`;
+}
+
+/** How removeFromPagedLists finds a request in the Requests view's pages. */
+const requestRows: PagedRows<RequestList, RequestListItem> & {
+  total: (page: RequestList) => number;
+} = {
+  items: (page) => page.requests,
+  withItems: (page, requests) => ({ ...page, requests }),
+  id: requestKey,
+  total: (page) => page.total,
+};
+
+/**
+ * Takes a request the person decided or cancelled out of every cached page
+ * of the Requests view's lists at once (removeFromPagedLists), so it goes
+ * though more than one page is shown, before they're checked.
+ */
+export function removeListedRequest(queryClient: QueryClient, orgSlug: string, key: string) {
+  removeFromPagedLists(queryClient, ["orgs", orgSlug, "requests", "list"], key, requestRows);
 }
 
 // --- Organization defaults ---------------------------------------------------
@@ -2215,16 +2629,22 @@ export async function sendTestEmail(orgSlug: string, to: string) {
   );
 }
 
-export const deliveriesQuery = (orgSlug: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "notification-deliveries"],
-    queryFn: async () =>
+/** The Organization's notification emails, limit at a time, newest first, and how many there are. */
+export const deliveriesQuery = (orgSlug: string, limit = defaultRows) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "notification-deliveries", limit],
+    queryFn: async ({ pageParam }): Promise<NotificationDeliveryList> =>
       unwrap(
         "Loading email deliveries",
         await api.GET("/api/v1/orgs/{orgSlug}/notification-deliveries", {
-          params: { path: { orgSlug } },
+          params: {
+            path: { orgSlug },
+            query: { limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
         }),
-      ).deliveries,
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 
 // --- The Platform operator console ------------------------------------------
@@ -2278,3 +2698,140 @@ export const platformAuditQuery = (limit = defaultRows) =>
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
+
+// --- Bulk actions (bulk-actions.md §8.2) ---------------------------------
+
+/**
+ * A bulk action: its status and counts, which its progress line reads.
+ * The line asks again every 2 seconds for its first minute, then every 10
+ * (§9.1): the caller sets refetchInterval.
+ */
+export const bulkActionQuery = (orgSlug: string, bulkActionId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "bulk-actions", "one", bulkActionId],
+    queryFn: async (): Promise<BulkAction> =>
+      unwrap(
+        "Loading the bulk action",
+        await api.GET("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}", {
+          params: { path: { orgSlug, bulkActionId } },
+        }),
+      ),
+  });
+
+/**
+ * The signed-in Account's own bulk actions, newest first, so a list can
+ * show the progress line of one that runs, or the result of one that has
+ * ended, after a reload (§9.1).
+ */
+export const myBulkActionsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "bulk-actions", "mine"],
+    queryFn: async (): Promise<BulkAction[]> =>
+      unwrap(
+        "Loading your bulk actions",
+        await api.GET("/api/v1/orgs/{orgSlug}/bulk-actions", {
+          params: { path: { orgSlug } },
+        }),
+      ).bulkActions,
+  });
+
+/** A bulk action's rows, a page at a time, in the list's order: those in outcome, if it's set. */
+export const bulkActionItemsQuery = (
+  orgSlug: string,
+  bulkActionId: string,
+  outcome: BulkActionItemState | undefined,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "bulk-actions", "items", bulkActionId, outcome ?? "all", limit],
+    queryFn: async ({ pageParam }): Promise<BulkActionItemPage> =>
+      unwrap(
+        "Loading the bulk action's rows",
+        await api.GET("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", {
+          params: {
+            path: { orgSlug, bulkActionId },
+            query: {
+              limit,
+              ...(outcome ? { outcome } : {}),
+              ...(pageParam ? { cursor: pageParam } : {}),
+            },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+
+/** A page of a bulk action's rows in outcome, with reason, after cursor. */
+export async function bulkActionItems(
+  orgSlug: string,
+  bulkActionId: string,
+  filter: { outcome?: BulkActionItemState; reason?: string; cursor?: string; limit?: number },
+) {
+  return unwrap(
+    "Loading the bulk action's rows",
+    await api.GET("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", {
+      params: {
+        path: { orgSlug, bulkActionId },
+        query: {
+          limit: filter.limit ?? 100,
+          ...(filter.outcome ? { outcome: filter.outcome } : {}),
+          ...(filter.reason ? { reason: filter.reason } : {}),
+          ...(filter.cursor ? { cursor: filter.cursor } : {}),
+        },
+      },
+    }),
+  );
+}
+
+/** Prepares a bulk action: the server works out and checks its rows. Nothing happens yet. */
+export async function prepareBulkAction(
+  orgSlug: string,
+  action: BulkActionName,
+  selection: BulkSelection,
+) {
+  return unwrap(
+    "Preparing the bulk action",
+    await api.POST("/api/v1/orgs/{orgSlug}/bulk-actions", {
+      params: { path: { orgSlug } },
+      body: { action, selection },
+    }),
+  );
+}
+
+/**
+ * Starts a prepared bulk action, with the phrase the person typed, if it
+ * asked for one, and what its dialog asked for: a Claim's or a Request's
+ * Team, a Request's justification, an Approve's or a Deny's reason.
+ */
+export async function startBulkAction(
+  orgSlug: string,
+  bulkActionId: string,
+  confirm?: string,
+  teamId?: string,
+  justification?: string,
+  reason?: string,
+) {
+  return unwrap(
+    "Starting the bulk action",
+    await api.POST("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", {
+      params: { path: { orgSlug, bulkActionId } },
+      body: {
+        ...(confirm === undefined ? {} : { confirm }),
+        ...(teamId === undefined ? {} : { teamId }),
+        ...(justification === undefined ? {} : { justification }),
+        ...(reason === undefined ? {} : { reason }),
+      },
+    }),
+  );
+}
+
+/** Stops a running bulk action: rows not yet started aren't, and those done stay done. */
+export async function stopBulkAction(orgSlug: string, bulkActionId: string) {
+  return unwrap(
+    "Stopping the bulk action",
+    await api.POST("/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", {
+      params: { path: { orgSlug, bulkActionId } },
+    }),
+  );
+}

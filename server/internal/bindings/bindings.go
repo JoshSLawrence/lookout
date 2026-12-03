@@ -92,7 +92,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -190,6 +189,18 @@ type Service struct {
 	// CheckTimeout bounds the Key Vault pre-check, which a person waits on:
 	// by default azure.RequestTimeout. Tests shorten it.
 	CheckTimeout time.Duration
+	// Graph is how Clean up expired reads and deletes in Entra, while the
+	// person waits (CleanUpExpired); PublicBaseURL, LOOKOUT_PUBLIC_BASE_URL,
+	// links the digest's line to the app registration.
+	Graph         azure.Graph
+	PublicBaseURL string
+	// ExpiredTimeout bounds Clean up expired's calls to Entra: by default
+	// ExpiredCleanupTimeout. Tests shorten it.
+	ExpiredTimeout time.Duration
+	// AfterExpiredRecordLocks, if set, runs inside the transaction that
+	// records what Clean up expired deleted, once it holds its locks. Tests
+	// start a change that races it there.
+	AfterExpiredRecordLocks func()
 }
 
 // New returns a Service. keys opens Entra connections' client secrets for
@@ -202,7 +213,7 @@ func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, j
 	}
 	return &Service{
 		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, jobs: jobs, recorder: notify.NewRecorder(jobs),
-		suffixes: extraSuffixes, log: log, CheckTimeout: azure.RequestTimeout,
+		suffixes: extraSuffixes, log: log, CheckTimeout: azure.RequestTimeout, ExpiredTimeout: ExpiredCleanupTimeout,
 	}
 }
 
@@ -916,10 +927,6 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		}
 		var ended map[string]any
 		if secret != nil {
-			// Managed from now on, it's no Expired client secret to clean up.
-			if err := expiredcleanup.Yield(ctx, q, app.ID, &secret.KeyID); err != nil {
-				return err
-			}
 			err = q.InsertBindingClientSecret(ctx, dbq.InsertBindingClientSecretParams{
 				BindingID: created.ID, AppRegistrationID: app.ID, KeyID: secret.KeyID, Role: roleCurrent, EndAt: secret.EndAt,
 				// Adopted: Lookout never wrote its value.
@@ -943,7 +950,10 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 				return fmt.Errorf("save the binding's Note: %w", err)
 			}
 		}
-		d := bindingDetails(app, created)
+		d, err := bindingDetails(ctx, q, m.OrgID, app, created)
+		if err != nil {
+			return err
+		}
 		d["startedFrom"] = n.startedFrom()
 		if secret != nil {
 			d["clientSecretKeyId"] = secret.KeyID.String()
@@ -954,9 +964,6 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		d["adopted"] = n.AdoptCurrentValue
 		if ended != nil {
 			d["exemptionEnded"] = ended
-		}
-		if vault.registered != nil {
-			d["registeredVaultId"], d["registeredVault"] = vault.registered.ID.String(), vault.registered.Name
 		}
 		if err := connectionDetails(ctx, q, created, d); err != nil {
 			return err
@@ -969,7 +976,11 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		}); err != nil {
 			return err
 		}
-		if err := extraaddress.RecordBindingAdditions(ctx, tx, q, s.recorder, m, access, extraBinding(app, created), c.recipients); err != nil {
+		extra, err := extraBinding(ctx, q, m.OrgID, app, created)
+		if err != nil {
+			return err
+		}
+		if err := extraaddress.RecordBindingAdditions(ctx, tx, q, s.recorder, m, access, extra, c.recipients); err != nil {
 			return err
 		}
 		if n.AdoptCurrentValue {
@@ -1088,7 +1099,10 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return fmt.Errorf("update the Rotation binding: %w", err)
 		}
-		d := bindingDetails(app, updated)
+		d, err := bindingDetails(ctx, q, m.OrgID, app, updated)
+		if err != nil {
+			return err
+		}
 		d["from"] = from
 		if d["to"], err = settingsDetails(ctx, q, m, updated); err != nil {
 			return err
@@ -1101,7 +1115,11 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		}); err != nil {
 			return err
 		}
-		if err := extraaddress.RecordBindingAdditions(ctx, tx, q, s.recorder, m, access, extraBinding(app, updated), added); err != nil {
+		extra, err := extraBinding(ctx, q, m.OrgID, app, updated)
+		if err != nil {
+			return err
+		}
+		if err := extraaddress.RecordBindingAdditions(ctx, tx, q, s.recorder, m, access, extra, added); err != nil {
 			return err
 		}
 		if !move {
@@ -1165,9 +1183,13 @@ func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, app
 		if err != nil {
 			return fmt.Errorf("ask for a rotation: %w", err)
 		}
+		d, err := bindingDetails(ctx, q, m.OrgID, app, b)
+		if err != nil {
+			return err
+		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.RotationForced,
-			TargetType: audit.TargetRotationBinding, TargetID: b.ID.String(), Details: bindingDetails(app, b),
+			TargetType: audit.TargetRotationBinding, TargetID: b.ID.String(), Details: d,
 			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
 		}); err != nil {
 			return err
@@ -1251,7 +1273,10 @@ func (s *Service) requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy
 	if n == 0 {
 		return nil
 	}
-	d := bindingDetails(app, b)
+	d, err := bindingDetails(ctx, q, m.OrgID, app, b)
+	if err != nil {
+		return err
+	}
 	d["waiting"] = waiting
 	return audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.WriteNowRequested,
@@ -1262,11 +1287,16 @@ func (s *Service) requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy
 
 // extraBinding is a Rotation binding as its extra addresses' first notices
 // and audit entries name it.
-func extraBinding(app dbq.AppRegistrationView, b dbq.RotationBinding) extraaddress.Binding {
+func extraBinding(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, app dbq.AppRegistrationView, b dbq.RotationBinding) (extraaddress.Binding, error) {
+	vault, err := registeredVaultName(ctx, q, orgID, b.RegisteredVaultID)
+	if err != nil {
+		return extraaddress.Binding{}, err
+	}
 	return extraaddress.Binding{
 		ID: b.ID, AppRegistrationID: app.ID, EntraTenantID: app.EntraTenantID,
 		AppRegistrationName: app.DisplayName, KeyVaultSecretName: b.KeyVaultSecretName,
-	}
+		VaultURI: b.VaultUri, RegisteredVaultID: b.RegisteredVaultID, RegisteredVault: vault, Team: app.TeamName,
+	}, nil
 }
 
 // Get returns one of an app registration's Rotation bindings, as
@@ -1306,18 +1336,23 @@ func (s *Service) getIn(ctx context.Context, q *dbq.Queries, m tenancy.Membershi
 // manages its Team. The change checks all of it again under the
 // Organization's lock.
 func (s *Service) checkManageable(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID) (dbq.AppRegistrationView, error) {
-	app, err := appRegistration(ctx, s.q, m, appRegistrationID)
+	return checkManageable(ctx, s.q, m, appRegistrationID)
+}
+
+// checkManageable is Service.checkManageable through q.
+func checkManageable(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID uuid.UUID) (dbq.AppRegistrationView, error) {
+	app, err := appRegistration(ctx, q, m, appRegistrationID)
 	if err != nil {
 		return dbq.AppRegistrationView{}, err
 	}
-	pol, err := s.q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
+	pol, err := q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
 	if err != nil {
 		return dbq.AppRegistrationView{}, fmt.Errorf("read the Entra tenant: %w", err)
 	}
 	if err := Rotatable(app, pol.WriteMode); err != nil {
 		return dbq.AppRegistrationView{}, err
 	}
-	team, err := s.q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: *app.TeamID})
+	team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: *app.TeamID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dbq.AppRegistrationView{}, ErrNotClaimed
 	}
@@ -1351,16 +1386,13 @@ func lockManageable(ctx context.Context, q *dbq.Queries, m tenancy.Membership, a
 // registration's, that the Account manages the Team that claims it, and
 // that the same Team still does.
 func lockClaimed(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID, teamID uuid.UUID) (tenancy.TeamAccess, dbq.AppRegistrationView, error) {
-	access, err := tenancy.LockTeam(ctx, q, m, teamID)
+	access, err := tenancy.LockTeamManager(ctx, q, m, teamID)
 	if errors.Is(err, tenancy.ErrTeamNotFound) {
 		// Deleted meanwhile, releasing its claims.
 		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, ErrNotClaimed
 	}
 	if err != nil {
 		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, err
-	}
-	if !access.CanManage() {
-		return tenancy.TeamAccess{}, dbq.AppRegistrationView{}, tenancy.ErrForbidden
 	}
 	if _, err := q.LockAppRegistrationForClaim(ctx, dbq.LockAppRegistrationForClaimParams{OrganizationID: m.OrgID, ID: appRegistrationID}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1563,18 +1595,30 @@ func appRegistration(ctx context.Context, q *dbq.Queries, m tenancy.Membership, 
 	return app, nil
 }
 
-// bindingDetails is a binding in an audit entry's details.
-func bindingDetails(app dbq.AppRegistrationView, b dbq.RotationBinding) map[string]any {
-	d := map[string]any{
-		"appRegistrationId":  app.ID.String(),
-		"appRegistration":    app.DisplayName,
-		"vaultUri":           b.VaultUri,
-		"keyVaultSecretName": b.KeyVaultSecretName,
+// bindingDetails is binding b, of app, as it's stored, in an audit entry's
+// details (audit.BindingDetails), with the Registered vault it reads.
+func bindingDetails(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, app dbq.AppRegistrationView, b dbq.RotationBinding) (map[string]any, error) {
+	vault, err := registeredVaultName(ctx, q, orgID, b.RegisteredVaultID)
+	if err != nil {
+		return nil, err
 	}
-	if app.TeamName != nil {
-		d["team"] = *app.TeamName
+	return audit.BindingDetails(audit.BindingRef{
+		AppRegistrationID: app.ID, AppRegistration: app.DisplayName, VaultURI: b.VaultUri, KeyVaultSecretName: b.KeyVaultSecretName,
+		Team: app.TeamName, RegisteredVaultID: b.RegisteredVaultID, RegisteredVault: vault,
+	}), nil
+}
+
+// registeredVaultName is the name of the Registered vault id, a binding's,
+// or nil if it's on none.
+func registeredVaultName(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, id *uuid.UUID) (*string, error) {
+	if id == nil {
+		return nil, nil
 	}
-	return d
+	v, err := q.GetRegisteredVault(ctx, dbq.GetRegisteredVaultParams{OrganizationID: orgID, ID: *id})
+	if err != nil {
+		return nil, fmt.Errorf("read the binding's Registered vault: %w", err)
+	}
+	return &v.Name, nil
 }
 
 // connectionDetails adds the connection that reaches a binding's vault to d,
@@ -1602,19 +1646,15 @@ func connectionDetails(ctx context.Context, q *dbq.Queries, b dbq.RotationBindin
 func settingsDetails(ctx context.Context, q *dbq.Queries, m tenancy.Membership, b dbq.RotationBinding) (map[string]any, error) {
 	d := map[string]any{
 		"vaultUri":           b.VaultUri,
-		"registeredVaultId":  nil,
-		"registeredVault":    nil,
 		"keyVaultSecretName": b.KeyVaultSecretName,
 		"overrides":          overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays),
 		"extraRecipients":    b.ExtraRecipients,
 	}
-	if b.RegisteredVaultID != nil {
-		v, err := q.GetRegisteredVault(ctx, dbq.GetRegisteredVaultParams{OrganizationID: m.OrgID, ID: *b.RegisteredVaultID})
-		if err != nil {
-			return nil, fmt.Errorf("read the binding's Registered vault: %w", err)
-		}
-		d["registeredVaultId"], d["registeredVault"] = v.ID.String(), v.Name
+	vault, err := registeredVaultName(ctx, q, m.OrgID, b.RegisteredVaultID)
+	if err != nil {
+		return nil, err
 	}
+	audit.BindingVaultDetails(d, b.RegisteredVaultID, vault)
 	return d, connectionDetails(ctx, q, b, d)
 }
 

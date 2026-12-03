@@ -4,8 +4,11 @@
 
 # Run from a Git hook, a throwaway repository's git would use the hook's.
 while IFS= read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars)
-# What this machine or its CI sets is nothing to these tests.
-while IFS= read -r name; do unset "$name"; done < <(compgen -A export LOOKOUT_ || true)
+# What this machine or its CI sets is nothing to these tests: a test that
+# needs one of these, such as GITHUB_RUN_ATTEMPT, sets it itself.
+for prefix in LOOKOUT_ GITHUB_ RUNNER_; do
+  while IFS= read -r name; do unset "$name"; done < <(compgen -A export "$prefix" || true)
+done
 unset CI
 
 failures=0

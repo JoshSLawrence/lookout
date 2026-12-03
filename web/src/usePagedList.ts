@@ -54,6 +54,7 @@ export {
   markChangedElsewhere,
   pagedListCheckDeadlineMs,
   patchPagedLists,
+  removeFromPagedLists,
   type PagedRows,
 } from "./pagedListChecks";
 
@@ -177,6 +178,12 @@ function showing(shown: number, total: number | undefined): string {
     : `Showing ${shown.toLocaleString()} of ${total.toLocaleString()}.`;
 }
 
+/** What the hidden status line says once Show more has added some rows, named by noun. */
+function describeFrom(noun: { one: string; many: string } = { one: "row", many: "rows" }) {
+  return (added: number, shown: number, total: number | undefined) =>
+    `${added.toLocaleString()} more ${added === 1 ? noun.one : noun.many} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`;
+}
+
 export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   table: RowsTable,
   options: (
@@ -188,17 +195,35 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     describe,
     noun,
     id: idOf,
+    key: keyOf = idOf,
+    part,
   }: {
     /** A page's rows. */
     items: (page: TPage) => TItem[];
     /** How many there are in all, from the first page. Without it, the foot counts what's shown. */
     total?: (page: TPage) => number;
-    /** What the hidden status line says once Show more has added some. */
-    describe: (added: number, shown: number, total: number | undefined) => string;
+    /**
+     * What the hidden status line says once Show more has added some: by
+     * default, from noun, "25 more Teams shown. Showing 50 of 60."
+     */
+    describe?: (added: number, shown: number, total: number | undefined) => string;
     /** What one row is, and several, for the notice that the list has changed. */
     noun?: { one: string; many: string };
     /** A row's ID, so a check knows the rows the person's own changes put in place (patchPagedLists). */
     id?: (item: TItem) => string;
+    /**
+     * What makes a row the same row on two pages, id by default. A row
+     * whose place in the order moves past the cursor between two pages,
+     * such as a binding that stops failing, comes again on the next: only
+     * its first is shown. Without either, every row is shown.
+     */
+    key?: (item: TItem) => string;
+    /**
+     * Which of a page's lists of one kind of table this is, where it has
+     * more than one, such as each tab of Requests: each keeps how many rows
+     * it showed apart. They share their rows at a time.
+     */
+    part?: string;
   },
 ): PagedList<TItem, TPage> {
   const queryClient = useQueryClient();
@@ -244,7 +269,7 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   const entry = useRouterState({ select: (s) => entryKey(s.location) });
   const idle = useRouterState({ select: (s) => s.status === "idle" });
   const pathname = useMatch({ strict: false, select: (m) => m.pathname });
-  const place = `${pathname} ${table}`;
+  const place = part === undefined ? `${pathname} ${table}` : `${pathname} ${table} ${part}`;
   // As many pages as the entry showed, exactly, while the cache still
   // holds them all; else the first, and the window at the top, if this
   // list was shown there before (lists-at-scale.md §4.5).
@@ -311,7 +336,20 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
   const [, setMarks] = useState(0);
   const checked = check?.key === key && check.loadedAt === loadedAt ? check : undefined;
 
-  const items = pages?.slice(0, shown).flatMap(itemsOf);
+  // The rows of pages, each once: a row a later page has again, as its
+  // place moved past the cursor between them, is shown where it came first.
+  const rowsOf = (some: readonly TPage[]): TItem[] => {
+    const all = some.flatMap(itemsOf);
+    if (keyOf === undefined) return all;
+    const seen = new Set<string>();
+    return all.filter((item) => {
+      const k = keyOf(item);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  };
+  const items = pages && rowsOf(pages.slice(0, shown));
   const shownCount = items?.length ?? 0;
   // The count is the server's: the check's, once there's one.
   const totalIn = (all: readonly TPage[] | undefined) => {
@@ -326,8 +364,8 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
     : ready || (loaded === shown && query.hasNextPage);
   const following = pages?.[shown];
   const next =
-    following !== undefined
-      ? itemsOf(following).length
+    pages !== undefined && following !== undefined
+      ? rowsOf(pages.slice(0, shown + 1)).length - shownCount
       : total !== undefined
         ? Math.max(1, Math.min(rows, total - shownCount))
         : rows;
@@ -351,17 +389,16 @@ export function usePagedList<TPage, TItem, TKey extends QueryKey>(
 
   /** Shows page from of all, and asks for the one after it to be fetched ahead. */
   const reveal = (from: number, all: readonly TPage[]) => {
-    const added = all[from];
-    if (added === undefined) return;
-    const count = itemsOf(added).length;
-    const after = all.slice(0, from + 1).flatMap(itemsOf).length;
+    if (all[from] === undefined) return;
+    const after = rowsOf(all.slice(0, from + 1)).length;
+    const count = after - rowsOf(all.slice(0, from)).length;
     before.current = new Set(rowsAbove(footEl.current));
     // At once, for a check that lands before React has drawn it.
     shownNow.current = from + 1;
     setState((s) => ({ ...s, shown: from + 1 }));
     setResizedTo(undefined);
     setAheadFor(key);
-    setAnnouncement(describe(count, after, totalIn(all)));
+    setAnnouncement((describe ?? describeFrom(noun))(count, after, totalIn(all)));
   };
 
   // Focus goes to the first new row once it's drawn.

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
@@ -84,12 +85,26 @@ func LockTeam(ctx context.Context, q *dbq.Queries, m Membership, teamID uuid.UUI
 	return TeamAccess{a: a}, nil
 }
 
+// LockTeamManager is LockTeam, failing with ErrForbidden unless the acting
+// Account is one of the Team's owners or an Organization admin: for a
+// change only they may make.
+func LockTeamManager(ctx context.Context, q *dbq.Queries, m Membership, teamID uuid.UUID) (TeamAccess, error) {
+	a, err := lockTeamToManage(ctx, q, m, teamID)
+	if err != nil {
+		return TeamAccess{}, err
+	}
+	return TeamAccess{a: a}, nil
+}
+
 // TeamReleaser lets go of everything a Team holds, inside the transaction
-// that deletes it, under the Organization's lock: package claims releases
-// its claimed app registrations and cancels its pending claim requests.
-// actor is who's deleting the Team.
+// that deletes it, tx, under the Organization's lock: package claims
+// releases its claimed app registrations and cancels its pending claim
+// requests and the pending Transfer requests from it or to it, emailing
+// the other Team's Team owners. m is who's deleting the Team, as actor;
+// bulkActionID, for a bulk Delete's row, the bulk action, which each audit
+// entry names.
 type TeamReleaser interface {
-	ReleaseTeam(ctx context.Context, q *dbq.Queries, actor audit.Actor, orgID, teamID uuid.UUID) error
+	ReleaseTeam(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, actor audit.Actor, teamID uuid.UUID, bulkActionID *uuid.UUID) error
 }
 
 // Option configures a Service.

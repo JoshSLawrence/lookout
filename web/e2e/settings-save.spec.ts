@@ -9,13 +9,21 @@ import { createOrganization, createTeam, csrf, orgTab, signIn, unique } from "./
 // setting changes nothing until it's saved; a page, or a tab, has one save
 // bar, there only while something isn't saved; leaving with changes unsaved
 // asks first. Each form as its slice moves onto it (#388): Defaults first,
-// then Notifications, then a Team's Defaults tab and the Mail connection.
+// then Notifications, a Team's Defaults tab and the Mail connection, a
+// Team's Notifications tab, and Email › Extra addresses.
 
 /** Signs in as an Organization admin of a new Organization, and opens its Defaults. */
 async function openDefaults(page: Page) {
   const org = unique("E2E Save");
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
+  // createOrganization opens the Overview in a page load of its own, and
+  // the tests of Back twice need two entries before the form in the app:
+  // Teams, then the Overview.
+  await orgTab(page, "Teams").click();
+  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/teams$`));
+  await orgTab(page, "Overview").click();
+  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
   await orgTab(page, "Defaults").click();
   const form = page.getByRole("form", { name: "Organization defaults" });
   await expect(form.getByRole("textbox", { name: "Rotation threshold (days)" })).toHaveValue("30");
@@ -381,8 +389,8 @@ test.describe("leaving with changes unsaved", () => {
 
     await backTwice(page, leave);
     await leave.getByRole("button", { name: "Discard changes" }).click();
-    // Two entries back: the operator console, which opened the Organization.
-    await expect(page).toHaveURL(/\/platform$/);
+    // Two entries back: Teams, from which openDefaults opened the Overview.
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/teams$`));
     await expect(page.getByRole("form", { name: "Organization defaults" })).toHaveCount(0);
     expect(await entryIndex(page)).toBe((at ?? 0) - 2);
     // Forward twice: Defaults, as saved.
@@ -480,10 +488,10 @@ test.describe("leaving with changes unsaved", () => {
     expect(await entryIndex(page)).toBe(at);
   });
 
-  test("Back during a Save waits for it, and goes without asking once everything saved", async ({
+  test("Back during a Save asks at once, saying it's saving, and goes once everything saved", async ({
     page,
   }) => {
-    const { org, form, handling, bar, leave } = await openDefaults(page);
+    const { org, handling, bar, leave } = await openDefaults(page);
     const at = await entryIndex(page);
     const entries = await page.evaluate(() => window.history.length);
     const put = await holdOrphanHandling(page);
@@ -491,9 +499,11 @@ test.describe("leaving with changes unsaved", () => {
     await bar.getByRole("button", { name: "Save" }).click();
     await expect(bar).toContainText("Saving 1 change…");
     await page.goBack();
-    // Nothing asks about changes that are saving.
-    await expect(form).toBeVisible();
-    await expect(leave).toHaveCount(0);
+    // The press is answered at once (#417): only Keep editing can be pressed.
+    await expect(leave.getByRole("status")).toHaveText("Saving your change…");
+    await expect(leave.getByRole("button", { name: "Discard changes" })).toBeDisabled();
+    await expect(leave.getByRole("button", { name: "Save and leave" })).toBeDisabled();
+    await expect(leave.getByRole("button", { name: "Keep editing" })).toBeFocused();
     put.release();
     await expectOnOverview(page, org, at, entries);
     await expect(leave).toHaveCount(0);
@@ -501,7 +511,7 @@ test.describe("leaving with changes unsaved", () => {
     await expect(handling).toHaveValue("report_only");
   });
 
-  test("Back during a Save that fails asks once it has, and Keep editing stays with the change", async ({
+  test("Back during a Save that fails says why once it has, and Keep editing stays with the change", async ({
     page,
   }) => {
     const { path, handling, bar, leave } = await openDefaults(page);
@@ -512,10 +522,12 @@ test.describe("leaving with changes unsaved", () => {
     await bar.getByRole("button", { name: "Save" }).click();
     await expect(bar).toContainText("Saving 1 change…");
     await page.goBack();
-    await expect(leave).toHaveCount(0);
+    await expect(leave.getByRole("status")).toHaveText("Saving your change…");
     put.release();
-    // It failed, so something is unsaved: now it asks.
-    await expect(leave).toBeVisible();
+    // It failed, so something is unsaved: the question stays, saying why.
+    await expect(leave.getByRole("status")).toHaveText(
+      "The Orphan handling didn’t save: Lookout couldn’t reach its database. Try again.",
+    );
     await expect(leave).toContainText("You have 1 unsaved change");
     await leave.getByRole("button", { name: "Keep editing" }).click();
     await expect(page).toHaveURL(new RegExp(`${path}$`));
@@ -523,6 +535,29 @@ test.describe("leaving with changes unsaved", () => {
     expect(await page.evaluate(() => window.history.length)).toBe(entries);
     await expect(handling).toHaveValue("report_only");
     await expect(bar.getByRole("alert")).toContainText("Nothing was saved.");
+  });
+
+  test("a Save that never answers fails after 30 seconds, and the question waiting on it says why (#417)", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const { path, handling, bar, leave } = await openDefaults(page);
+    // Held for good: the PUT never answers.
+    await holdOrphanHandling(page);
+    await handling.selectOption("report_only");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(bar).toContainText("Saving 1 change…");
+    await orgTab(page, "Teams").click();
+    await expect(leave.getByRole("status")).toHaveText("Saving your change…");
+    await page.clock.fastForward(30_000);
+    await expect(leave.getByRole("status")).toHaveText(
+      "The Orphan handling didn’t save: Lookout didn’t answer within 30 seconds, so it may not have saved. Check your connection, then save again.",
+    );
+    await leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(bar.getByRole("alert")).toContainText("Nothing was saved.");
+    await expect(handling).toHaveValue("report_only");
+    await expect(bar).toContainText("1 unsaved change");
   });
 
   test("P1: during a save from the bar, a link, then Back: Back wins once it saves", async ({
@@ -536,8 +571,8 @@ test.describe("leaving with changes unsaved", () => {
     await bar.getByRole("button", { name: "Save" }).click();
     await expect(bar).toContainText("Saving 1 change…");
     await orgTab(page, "Teams").click();
+    await expect(leave.getByRole("status")).toHaveText("Saving your change…");
     await page.goBack();
-    await expect(leave).toHaveCount(0);
     put.release();
     await expectOnOverview(page, org, at, entries);
     await expect(leave).toHaveCount(0);
@@ -556,6 +591,7 @@ test.describe("leaving with changes unsaved", () => {
     await bar.getByRole("button", { name: "Save" }).click();
     await expect(bar).toContainText("Saving 1 change…");
     await orgTab(page, "Teams").click();
+    await expect(leave).toBeVisible();
     // The save's one reload, of the overrides, waits, so Back lands after
     // the PUT has answered and before the save has ended.
     let releaseReload = () => {};
@@ -571,7 +607,6 @@ test.describe("leaving with changes unsaved", () => {
     put.release();
     await expect.poll(() => reloads).toBeGreaterThan(0);
     await page.goBack();
-    await expect(leave).toHaveCount(0);
     releaseReload();
     await expectOnOverview(page, org, at, entries);
     await page.goForward();
@@ -580,7 +615,7 @@ test.describe("leaving with changes unsaved", () => {
     await expect(handling).toHaveValue("report_only");
   });
 
-  test("P2 and P14: during a save, Back, then a link: Back wins; then Back twice and Keep editing return to the form", async ({
+  test("P14: during a save, Back goes once it saves; then Back twice and Keep editing return to the form", async ({
     page,
   }) => {
     const { org, path, handling, bar, leave } = await openDefaults(page);
@@ -592,9 +627,8 @@ test.describe("leaving with changes unsaved", () => {
     await bar.getByRole("button", { name: "Save" }).click();
     await expect(bar).toContainText("Saving 1 change…");
     await page.goBack();
-    // The browser is on the Overview's entry; the page still says Saving.
-    await expect(bar).toContainText("Saving 1 change…");
-    await orgTab(page, "Teams").click();
+    // The browser is on the Overview's entry; the question says it's saving.
+    await expect(leave.getByRole("status")).toHaveText("Saving your change…");
     put.release();
     await expectOnOverview(page, org, at, entries);
     await page.goForward();
@@ -844,6 +878,44 @@ test.describe("the bar's place", () => {
   }
 
   for (const width of [1280, 390]) {
+    test(`stays in view on a Team's Notifications tab, and covers no switch that has focus, at ${String(width)}px`, async ({
+      page,
+    }) => {
+      // Signed in at the usual width, as the sidebar is a drawer on a phone.
+      const t = await openTeamNotifications(page);
+      await page.setViewportSize({ width, height: 667 });
+      // A change at the top of the form.
+      await t.often.selectOption("daily");
+      await arrived(t.bar);
+      const stops = await scrollThrough(page, await formLabel(t.form));
+      expectInView(stops);
+      // A change to the last address, at the end of the form: its switch
+      // stays clear of the bar.
+      const last = t.addressSwitch(t.b, "Needs attention");
+      await last.scrollIntoViewIfNeeded();
+      await last.click();
+      await expect(t.bar).toContainText("2 unsaved changes");
+      await expect(last).toBeFocused();
+      const switchBox = await last.boundingBox();
+      const barBox = await t.bar.boundingBox();
+      expect((switchBox?.y ?? 0) + (switchBox?.height ?? 0)).toBeLessThanOrEqual(barBox?.y ?? 0);
+      await expect(t.bar).toBeInViewport({ ratio: 1 });
+      if (width === 390) {
+        // One row on a phone: the count, Discard and Save.
+        const rows = await t.bar.evaluate((el) =>
+          [...el.querySelectorAll("p, button")].map((c) => {
+            const r = c.getBoundingClientRect();
+            return Math.round(r.top + r.height / 2);
+          }),
+        );
+        expect(rows).toHaveLength(3);
+        for (const middle of rows) expect(Math.abs(middle - (rows[0] ?? 0))).toBeLessThanOrEqual(2);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      }
+    });
+  }
+
+  for (const width of [1280, 390]) {
     test(`stays in view while any of a form taller than the window is on screen, at ${String(width)}px`, async ({
       page,
     }) => {
@@ -1050,7 +1122,7 @@ test.describe("a Team's Defaults tab", () => {
     await expect(bar).toContainText("1 unsaved change");
   });
 
-  test("a failed reload of the Team keeps the page, with why 20px above its tabs", async ({
+  test("a failed reload of the Team keeps the page, with why under its header, 20px above At a glance", async ({
     page,
   }) => {
     const { org, teamId, threshold, bar } = await openTeamDefaults(page);
@@ -1072,11 +1144,14 @@ test.describe("a Team's Defaults tab", () => {
       .filter({ hasText: "couldn’t reach its database" });
     // It's retried first, as a 503 may pass.
     await expect(why).toBeVisible({ timeout: 20_000 });
-    const alertBottom = await why.evaluate((el) => el.getBoundingClientRect().bottom);
-    const tabsTop = await page
-      .getByRole("tablist", { name: "Team" })
-      .evaluate((el) => el.getBoundingClientRect().top);
-    expect(Math.round(tabsTop - alertBottom)).toBe(20);
+    // Why is said of the whole page, so it's under the header and before
+    // At a glance, which is before the tabs, each 20px apart.
+    const top = (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().top);
+    const bottom = (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().bottom);
+    const glance = page.getByRole("main").getByRole("region", { name: /at a glance$/ });
+    const tabs = page.getByRole("tablist", { name: "Team" });
+    expect(Math.round((await top(glance)) - (await bottom(why)))).toBe(20);
+    expect(Math.round((await top(tabs)) - (await bottom(glance)))).toBe(20);
     await expect(threshold).toHaveValue("25");
     await expect(bar).toContainText("1 unsaved change");
   });
@@ -1165,6 +1240,287 @@ test.describe("a Team's Defaults tab", () => {
     await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
+  });
+});
+
+/**
+ * Signs in as an Organization admin of a new Organization with a Mail
+ * connection, creates a Team, which makes them its Team owner, gives it
+ * two extra addresses, the first getting only the Team digest and the
+ * second nothing, and opens its Notifications tab.
+ */
+async function openTeamNotifications(page: Page) {
+  const org = unique("E2E Team notif");
+  const team = `Payments ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const headers = await csrf(page);
+  const api = `/api/v1/orgs/${org.slug}`;
+  // Extra addresses must be in the Mail connection's sender's domain.
+  const mail = await page.request.put(`${api}/mail-connection`, {
+    headers,
+    data: {
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      senderMailbox: `lookout-${org.suffix}@contoso.example`,
+      clientSecret: "fake-mode-ignores-this-value",
+    },
+  });
+  expect(mail.ok(), await mail.text()).toBe(true);
+  const created = await page.request.post(`${api}/teams`, { headers, data: { name: team } });
+  expect(created.status()).toBe(201);
+  const teamId = ((await created.json()) as { id: string }).id;
+  const addresses = [
+    `alerts-${org.suffix}@contoso.example`,
+    `oncall-${org.suffix}@contoso.example`,
+  ];
+  const ids: string[] = [];
+  for (const [i, address] of addresses.entries()) {
+    const res = await page.request.post(`${api}/teams/${teamId}/email/addresses`, {
+      headers,
+      data: { address, receives: { digest: i === 0, routine: false, attention: false } },
+    });
+    expect(res.status(), await res.text()).toBe(201);
+    ids.push(((await res.json()) as { extraAddress: { id: string } }).extraAddress.id);
+  }
+  const teamPath = `/o/${org.slug}/teams/${teamId}`;
+  await page.goto(`${teamPath}?tab=notifications`);
+  const form = page.getByRole("form", { name: `Team notifications of ${team}` });
+  const digest = form.getByRole("region", { name: "Team digest" });
+  const often = digest.getByRole("combobox", { name: /^How often/ });
+  await expect(often).toHaveValue("weekly");
+  const row = (address: string) =>
+    form.getByRole("list", { name: "Extra addresses" }).getByRole("listitem", { name: address });
+  await expect(row(addresses[1] ?? "")).toBeVisible();
+  const [a = "", b = ""] = addresses;
+  const [idA = "", idB = ""] = ids;
+  return {
+    org,
+    team,
+    teamId,
+    teamPath,
+    form,
+    digest,
+    often,
+    a,
+    b,
+    idA,
+    idB,
+    row,
+    addressSwitch: (address: string, group: string) =>
+      row(address).getByRole("switch", {
+        name: new RegExp(`^${group} to ${address.replaceAll(".", "\\.")}( not saved)?$`),
+      }),
+    bar: form.getByRole("region", { name: "Unsaved changes" }),
+    status: form.locator(':scope > p[role="status"]'),
+    leave: page.getByRole("dialog", { name: "Leave without saving?" }),
+  };
+}
+
+test.describe("a Team's Notifications tab", () => {
+  test("nothing is sent until Save, which sends the Team digest and a request for each address changed", async ({
+    page,
+  }) => {
+    const t = await openTeamNotifications(page);
+    const writes = recordWrites(page);
+    await expect(t.bar).toHaveCount(0);
+    // No Save of its own in the Team digest's card.
+    await expect(t.digest.getByRole("button", { name: /^Save/ })).toHaveCount(0);
+
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await t.addressSwitch(t.b, "Team digest").click();
+    await t.often.selectOption("daily");
+    await expect(t.bar).toContainText("3 unsaved changes");
+    await expect(t.addressSwitch(t.a, "Routine updates")).toHaveAccessibleName(
+      `Routine updates to ${t.a} not saved`,
+    );
+    await expect(t.often).toHaveAccessibleName("How often not saved");
+    await expect(t.digest).toContainText("Not saved yet.");
+
+    // Reloading drops them: the browser asks first, and nothing was sent.
+    page.once("dialog", (dialog) => {
+      expect(dialog.type()).toBe("beforeunload");
+      void dialog.accept();
+    });
+    await page.reload();
+    await expect(t.addressSwitch(t.a, "Routine updates")).not.toBeChecked();
+    await expect(t.often).toHaveValue("weekly");
+    await expect(t.bar).toHaveCount(0);
+
+    // Discard puts them back, and sends nothing.
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await t.often.selectOption("off");
+    await t.bar.getByRole("button", { name: "Discard" }).click();
+    await expect(t.status).toHaveText("Discarded 2 changes.");
+    await expect(t.addressSwitch(t.a, "Routine updates")).not.toBeChecked();
+    await expect(t.often).toHaveValue("weekly");
+    expect(writes).toEqual([]);
+
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await t.addressSwitch(t.b, "Team digest").click();
+    await t.often.selectOption("daily");
+    for (const violation of await axeInEachTheme(page, { include: "main" })) {
+      expect(violation, "axe, with the bar").toBeUndefined();
+    }
+    await t.bar.getByRole("button", { name: "Save" }).click();
+    await expect(t.status).toHaveText("Saved 3 changes.");
+    const api = `/api/v1/orgs/${t.org.slug}/teams/${t.teamId}`;
+    expect([...writes].sort()).toEqual(
+      [
+        `PUT ${api}/digest`,
+        `PATCH ${api}/email/addresses/${t.idA}`,
+        `PATCH ${api}/email/addresses/${t.idB}`,
+      ].sort(),
+    );
+    // No toast: the bar is the one place it says so.
+    await expect(page.getByText(/turned on\./)).toHaveCount(0);
+    await expect(t.bar).toHaveCount(0, { timeout: 6000 });
+
+    // #385's case, kept: two groups of one address in one Save, both kept.
+    await t.addressSwitch(t.b, "Routine updates").click();
+    await t.addressSwitch(t.b, "Needs attention").click();
+    await t.bar.getByRole("button", { name: "Save" }).click();
+    await expect(t.status).toHaveText("Saved 2 changes.");
+
+    // Saved, a reload asks nothing, and shows the new values.
+    await page.reload();
+    await expect(t.addressSwitch(t.a, "Routine updates")).toBeChecked();
+    await expect(t.addressSwitch(t.b, "Team digest")).toBeChecked();
+    await expect(t.addressSwitch(t.b, "Routine updates")).toBeChecked();
+    await expect(t.addressSwitch(t.b, "Needs attention")).toBeChecked();
+    await expect(t.row(t.b)).toContainText("Gets 3 of 3.");
+    await expect(t.often).toHaveValue("daily");
+    await expect(t.bar).toHaveCount(0);
+  });
+
+  test("a save that partly fails keeps the address that failed, and the next Save sends only it", async ({
+    page,
+  }) => {
+    const t = await openTeamNotifications(page);
+    const route = `**/api/v1/orgs/*/teams/*/email/addresses/${t.idB}`;
+    await page.route(route, async (r) => {
+      if (r.request().method() !== "PATCH") return r.fallback();
+      await r.fulfill({
+        status: 503,
+        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
+      });
+    });
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await t.addressSwitch(t.b, "Team digest").click();
+    await t.bar.getByRole("button", { name: "Save" }).click();
+    await expect(t.bar.getByRole("alert")).toHaveText(
+      `Saved 1 of 2 changes.What ${t.b} gets didn’t save: Lookout couldn’t reach its database. Try again.`,
+    );
+    await expect(t.addressSwitch(t.a, "Routine updates")).toHaveAccessibleName(
+      `Routine updates to ${t.a}`,
+    );
+    await expect(t.addressSwitch(t.b, "Team digest")).toHaveAccessibleName(
+      `Team digest to ${t.b} not saved`,
+    );
+    await expect(t.addressSwitch(t.b, "Team digest")).toBeChecked();
+    await expect(t.row(t.b).getByRole("alert")).toContainText("couldn’t reach its database");
+    await expect(t.bar).toContainText("1 unsaved change");
+
+    await page.unroute(route);
+    const writes = recordWrites(page);
+    await t.bar.getByRole("button", { name: "Save" }).click();
+    await expect(t.status).toHaveText("Saved 1 change.");
+    expect(writes).toEqual([
+      `PATCH /api/v1/orgs/${t.org.slug}/teams/${t.teamId}/email/addresses/${t.idB}`,
+    ]);
+  });
+
+  test("Add and Remove happen at once in their dialogs, and keep the other changes unsaved", async ({
+    page,
+  }) => {
+    const t = await openTeamNotifications(page);
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await t.addressSwitch(t.b, "Team digest").click();
+    await expect(t.bar).toContainText("2 unsaved changes");
+    const writes = recordWrites(page);
+
+    // Removing one takes its change with it.
+    await t.form.getByRole("button", { name: `Remove ${t.b}` }).click();
+    await page
+      .getByRole("dialog", { name: `Remove ${t.b}?` })
+      .getByRole("button", { name: `Remove ${t.b}` })
+      .click();
+    await expect(page.getByText(`Removed ${t.b}.`)).toBeVisible();
+    await expect(t.row(t.b)).toHaveCount(0);
+    await expect(t.bar).toContainText("1 unsaved change");
+
+    // Adding one saves only itself.
+    const added = `desk-${t.org.suffix}@contoso.example`;
+    await t.form.getByRole("button", { name: "Add an address" }).click();
+    const dialog = page.getByRole("dialog", {
+      name: `Add an address to the ${t.team} Team’s email`,
+    });
+    await dialog.getByRole("textbox", { name: "Email address" }).fill(added);
+    await dialog.getByRole("button", { name: "Add address" }).click();
+    await expect(page.getByText(`Added ${added}.`)).toBeVisible();
+    await expect(t.row(added)).toBeVisible();
+    await expect(t.bar).toContainText("1 unsaved change");
+    await expect(t.addressSwitch(t.a, "Routine updates")).toBeChecked();
+    const api = `/api/v1/orgs/${t.org.slug}/teams/${t.teamId}`;
+    expect(writes).toEqual([
+      `DELETE ${api}/email/addresses/${t.idB}`,
+      `POST ${api}/email/addresses`,
+    ]);
+  });
+
+  test("asks before another tab, Back, a link and Sign out", async ({ page }) => {
+    const t = await openTeamNotifications(page);
+    const members = page.getByRole("tab", { name: /^Members/ });
+    const notifications = page.getByRole("tab", { name: "Notifications" });
+    // Back is to the Members tab, an entry of the app's own.
+    await members.click();
+    await notifications.click();
+    await t.addressSwitch(t.a, "Routine updates").click();
+
+    // Another tab: the question, over Notifications, which stays.
+    await members.click();
+    await expect(t.leave).toBeVisible();
+    await expect(t.leave).toContainText(
+      `You have 1 unsaved change on the ${t.team} Team’s Notifications tab.`,
+    );
+    await t.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(notifications).toHaveAttribute("aria-selected", "true");
+    await expect(page).toHaveURL(/\?tab=notifications$/);
+    await expect(t.addressSwitch(t.a, "Routine updates")).toBeChecked();
+
+    // Back, to the Members tab: Keep editing stays, then Discard goes.
+    await page.goBack();
+    await expect(t.leave).toBeVisible();
+    await t.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(/\?tab=notifications$/);
+    await expect(t.addressSwitch(t.a, "Routine updates")).toBeChecked();
+    await members.click();
+    await t.leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(members).toHaveAttribute("aria-selected", "true");
+    await notifications.click();
+    await expect(t.addressSwitch(t.a, "Routine updates")).not.toBeChecked();
+    await expect(t.bar).toHaveCount(0);
+
+    // A link: Save and leave saves, then goes.
+    await t.addressSwitch(t.a, "Routine updates").click();
+    await orgTab(page, "Defaults").click();
+    await t.leave.getByRole("button", { name: "Save and leave" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Organization defaults" }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(t.addressSwitch(t.a, "Routine updates")).toBeChecked();
+
+    // Sign out: Keep editing stays signed in, then Discard changes signs out.
+    await t.addressSwitch(t.b, "Team digest").click();
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await t.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(t.addressSwitch(t.b, "Team digest")).toBeChecked();
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await t.leave.getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
   });
 });
@@ -1328,6 +1684,321 @@ test.describe("the Mail connection", () => {
   });
 });
 
+// Email › Extra addresses (#388, slice 5): the addresses' versions, the
+// Allowed domains, Any domain and the Notification contact are one form,
+// whose Save sends the settings if they changed, after a dry run if they
+// narrow, and a request for each address whose version did.
+
+/** The extra-address settings' version now. */
+async function settingsVersion(page: Page, api: string) {
+  const res = await page.request.get(`${api}/extra-address-settings`);
+  expect(res.ok(), await res.text()).toBe(true);
+  return ((await res.json()) as { version: number }).version;
+}
+
+/**
+ * Signs in as an Organization admin of a new Organization with a Mail
+ * connection at contoso.example, fabrikam.example allowed too, and an extra
+ * address on the Organization digest at each, and opens Extra addresses.
+ */
+async function openExtraAddresses(page: Page) {
+  const org = unique("E2E Save Extra");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const headers = await csrf(page);
+  const api = `/api/v1/orgs/${org.slug}`;
+  const mail = await page.request.put(`${api}/mail-connection`, {
+    headers,
+    data: {
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      senderMailbox: `lookout-${org.suffix}@contoso.example`,
+      clientSecret: "fake-mode-ignores-this-value",
+    },
+  });
+  expect(mail.ok(), await mail.text()).toBe(true);
+  const allow = await page.request.put(`${api}/extra-address-settings`, {
+    headers,
+    data: {
+      anyDomain: false,
+      domains: ["contoso.example", "fabrikam.example"],
+      version: await settingsVersion(page, api),
+    },
+  });
+  expect(allow.ok(), await allow.text()).toBe(true);
+  const leaders = `leaders-${org.suffix}@contoso.example`;
+  const vendor = `vendor-${org.suffix}@fabrikam.example`;
+  for (const address of [leaders, vendor]) {
+    const res = await page.request.post(`${api}/organization-digest/extra/addresses`, {
+      headers,
+      data: { address, version: "member" },
+    });
+    expect(res.status(), await res.text()).toBe(201);
+  }
+  await page.goto(`/o/${org.slug}/email/extra-addresses`);
+  const form = page.getByRole("form", { name: "Extra addresses" });
+  const digest = form.getByRole("region", { name: "Organization digest" });
+  const domains = form.getByRole("region", { name: "Allowed domains" });
+  const version = (address: string) =>
+    digest.getByRole("combobox", {
+      name: new RegExp(`^Version for ${address.replaceAll(".", "\\.")}( not saved)?$`),
+    });
+  await expect(version(vendor)).toHaveValue("member");
+  return {
+    org,
+    api,
+    form,
+    digest,
+    domains,
+    leaders,
+    vendor,
+    version,
+    anyDomain: domains.getByRole("switch", { name: /^Any domain/ }),
+    allowed: domains.getByRole("list", { name: /^Allowed domains/ }),
+    contact: form.getByRole("textbox", { name: /^Address for readers of extra addresses/ }),
+    bar: form.getByRole("region", { name: "Unsaved changes" }),
+    status: form.locator(':scope > p[role="status"]'),
+    leave: page.getByRole("dialog", { name: "Leave without saving?" }),
+  };
+}
+
+test.describe("Email › Extra addresses", () => {
+  for (const width of [1280, 390]) {
+    test(`nothing is sent until Save, which sends the settings and each version changed; Discard sends nothing, at ${String(width)}px`, async ({
+      page,
+    }) => {
+      const x = await openExtraAddresses(page);
+      await page.setViewportSize({ width, height: 760 });
+      const writes = recordWrites(page);
+      await x.version(x.leaders).selectOption("admin");
+      // The Admin version warns under the table, and nothing asks.
+      await expect(x.digest).toContainText(
+        `The Admin version names your Entra connections and their problems. Everyone who can read ${x.leaders} will see them.`,
+      );
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await x.anyDomain.click();
+      await x.contact.fill(`lookout-admins-${x.org.suffix}@contoso.example`);
+      await expect(x.bar).toContainText("3 unsaved changes");
+      await expect(x.version(x.leaders)).toHaveAccessibleName(`Version for ${x.leaders} not saved`);
+      await expect(x.anyDomain).toHaveAccessibleName("Any domain not saved");
+      expect(writes).toEqual([]);
+
+      await x.bar.getByRole("button", { name: "Discard" }).click();
+      await expect(x.status).toHaveText("Discarded 3 changes.");
+      await expect(x.version(x.leaders)).toHaveValue("member");
+      await expect(x.anyDomain).not.toBeChecked();
+      await expect(x.contact).toHaveValue("");
+      await expect(x.digest).not.toContainText("Everyone who can read");
+      expect(writes).toEqual([]);
+
+      await x.version(x.leaders).selectOption("admin");
+      await x.anyDomain.click();
+      await x.contact.fill(`lookout-admins-${x.org.suffix}@contoso.example`);
+      // The last setting, with focus, is clear of the bar.
+      const covered = await x.contact.evaluate((el) => {
+        const bar = document.querySelector("[data-save-bar]");
+        return bar ? el.getBoundingClientRect().bottom > bar.getBoundingClientRect().top : true;
+      });
+      expect(covered).toBe(false);
+      if (width === 390) {
+        // One row: the count, Discard and Save.
+        const rows = await x.bar.evaluate((el) =>
+          [...el.querySelectorAll("p, button")].map((c) => {
+            const r = c.getBoundingClientRect();
+            return Math.round(r.top + r.height / 2);
+          }),
+        );
+        expect(rows).toHaveLength(3);
+        for (const middle of rows) expect(Math.abs(middle - (rows[0] ?? 0))).toBeLessThanOrEqual(2);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      }
+      await x.bar.getByRole("button", { name: "Save" }).click();
+      await expect(x.status).toHaveText("Saved 3 changes.");
+      // Turning Any domain on narrows nothing: no dry run.
+      expect(writes.toSorted()).toEqual(
+        [
+          expect.stringMatching(/\/organization-digest\/extra\/addresses\/[0-9a-f-]+$/),
+          expect.stringMatching(/\/extra-address-settings$/),
+        ].toSorted(),
+      );
+      expect(writes).toHaveLength(2);
+      await expect(x.digest).not.toContainText("Everyone who can read");
+      await page.reload();
+      await expect(x.version(x.leaders)).toHaveValue("admin");
+      await expect(x.anyDomain).toBeChecked();
+      await expect(x.contact).toHaveValue(`lookout-admins-${x.org.suffix}@contoso.example`);
+    });
+  }
+
+  test("a Save that narrows the domains asks after its dry run; Cancel sends nothing, and Block saves every change", async ({
+    page,
+  }) => {
+    const x = await openExtraAddresses(page);
+    const settingsPuts: { dryRun?: boolean }[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "PUT" && r.url().endsWith("/extra-address-settings")) {
+        settingsPuts.push(r.postDataJSON() as { dryRun?: boolean });
+      }
+    });
+    await x.domains.getByRole("button", { name: "Remove fabrikam.example" }).click();
+    await x.version(x.leaders).selectOption("admin");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(x.bar).toContainText("2 unsaved changes");
+    const save = x.bar.getByRole("button", { name: "Save" });
+    await save.click();
+    const confirm = page.getByRole("dialog", { name: "Remove fabrikam.example?" });
+    await expect(confirm).toContainText("This blocks 1 extra address");
+    // Behind the question, nothing is being saved yet.
+    await expect(page.locator("[data-save-bar]")).toContainText("Checking 2 changes…");
+    expect(settingsPuts.map((b) => b.dryRun)).toEqual([true]);
+    for (const violation of await axeInEachTheme(page, { include: '[role="dialog"]' })) {
+      expect(violation, "axe, the question").toBeUndefined();
+    }
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirm).toHaveCount(0);
+    // Nothing was sent but the dry run, and the changes are still there.
+    await expect(save).toBeFocused();
+    await expect(x.bar).toContainText("2 unsaved changes");
+    await expect(x.version(x.leaders)).toHaveValue("admin");
+    await expect(x.allowed.getByRole("listitem")).toHaveText(["contoso.example · sender"]);
+    expect(settingsPuts.map((b) => b.dryRun)).toEqual([true]);
+
+    await save.click();
+    await confirm.getByRole("button", { name: "Block 1 extra address" }).click();
+    // The bar keeps how many the save blocked, as the API counted them.
+    await expect(x.status).toHaveText(
+      "Saved 2 changes. 1 extra address now gets nothing until its domain is allowed again.",
+    );
+    await expect(x.bar).toContainText("1 extra address now gets nothing");
+    expect(settingsPuts.map((b) => b.dryRun)).toEqual([true, true, false]);
+    const vendorRow = page.getByRole("row").filter({ hasText: x.vendor });
+    await expect(vendorRow).toContainText("Blocked: domain not allowed");
+    await expect(x.version(x.vendor)).toBeDisabled();
+    await page.reload();
+    await expect(x.version(x.leaders)).toHaveValue("admin");
+    await expect(x.allowed.getByRole("listitem")).toHaveText(["contoso.example · sender"]);
+  });
+
+  test("someone else's save first is a conflict: Discard mine and show theirs shows theirs", async ({
+    page,
+  }) => {
+    const x = await openExtraAddresses(page);
+    // Another Organization admin saves after this page opened them.
+    const put = await page.request.put(`${x.api}/extra-address-settings`, {
+      headers: await csrf(page),
+      data: {
+        anyDomain: false,
+        domains: ["contoso.example", "fabrikam.example"],
+        notificationContact: `theirs-${x.org.suffix}@contoso.example`,
+        version: await settingsVersion(page, x.api),
+      },
+    });
+    expect(put.ok(), await put.text()).toBe(true);
+    await x.anyDomain.click();
+    await x.bar.getByRole("button", { name: "Save" }).click();
+    await expect(x.bar.getByRole("alert")).toHaveText(
+      "Someone changed the Allowed domains or the Notification contact after you opened them.Your 1 change wasn’t saved. Discard yours to see theirs, then change what you still need.",
+    );
+    // What this page didn't touch is theirs already.
+    await expect(x.contact).toHaveValue(`theirs-${x.org.suffix}@contoso.example`);
+    await expect(x.anyDomain).toBeChecked();
+    await x.bar.getByRole("button", { name: "Discard mine and show theirs" }).click();
+    await expect(x.anyDomain).not.toBeChecked();
+    await expect(x.bar).toHaveCount(0);
+  });
+
+  test("the API's refusal of the Notification contact goes under it, and the bar links to it", async ({
+    page,
+  }) => {
+    const x = await openExtraAddresses(page);
+    await x.contact.fill("two@contoso.example, three@contoso.example");
+    await x.contact.press("Enter");
+    await expect(x.bar.getByRole("alert")).toHaveText(
+      "1 setting needs fixing before this can save.Address for readers of extra addresses",
+    );
+    await expect(x.contact).toHaveAttribute("aria-invalid", "true");
+    await expect(x.contact).toBeFocused();
+    for (const violation of await axeInEachTheme(page, {})) {
+      expect(violation, "axe, with the refusal").toBeUndefined();
+    }
+  });
+
+  test("with the keyboard: Enter in Add a domain adds it; Tab from the last setting reaches Discard, then Save", async ({
+    page,
+  }) => {
+    const x = await openExtraAddresses(page);
+    const writes = recordWrites(page);
+    const add = x.domains.getByRole("textbox", { name: "Add a domain" });
+    await add.fill("tailspin.example");
+    await add.press("Enter");
+    await expect(x.allowed.getByRole("listitem")).toHaveText([
+      "contoso.example · sender",
+      "fabrikam.example",
+      "tailspin.example",
+    ]);
+    await expect(x.bar).toContainText("1 unsaved change");
+    expect(writes).toEqual([]);
+    // Removing a chip gives focus to the next one's ×.
+    await x.domains.getByRole("button", { name: "Remove fabrikam.example" }).click();
+    await expect(x.domains.getByRole("button", { name: "Remove tailspin.example" })).toBeFocused();
+    await x.contact.focus();
+    await page.keyboard.press("Tab");
+    await expect(x.bar.getByRole("button", { name: "Discard" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(x.bar.getByRole("button", { name: "Save" })).toBeFocused();
+    expect(writes).toEqual([]);
+  });
+
+  test("asks before the Email page's other tab, Back, a link and Sign out; Save and leave asks what it blocks first", async ({
+    page,
+  }) => {
+    const x = await openExtraAddresses(page);
+    const email = page.getByRole("navigation", { name: "Email" });
+    const deliveries = email.getByRole("link", { name: "Deliveries" });
+    // Back is to Deliveries, an entry of the app's own.
+    await deliveries.click();
+    await email.getByRole("link", { name: "Extra addresses" }).click();
+    await x.version(x.leaders).selectOption("admin");
+
+    await deliveries.click();
+    await expect(x.leave).toContainText("You have 1 unsaved change on Extra addresses.");
+    await x.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${x.org.slug}/email/extra-addresses$`));
+    await expect(x.version(x.leaders)).toHaveValue("admin");
+
+    await page.goBack();
+    await expect(x.leave).toBeVisible();
+    await x.leave.getByRole("button", { name: "Keep editing" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${x.org.slug}/email/extra-addresses$`));
+
+    // Save and leave, narrowing the domains: the dry run's question first.
+    // Cancel there stays, with the changes; Block saves, then goes.
+    await x.domains.getByRole("button", { name: "Remove fabrikam.example" }).click();
+    await deliveries.click();
+    await x.leave.getByRole("button", { name: "Save and leave" }).click();
+    const confirm = page.getByRole("dialog", { name: "Remove fabrikam.example?" });
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(x.leave).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/o/${x.org.slug}/email/extra-addresses$`));
+    await expect(x.bar).toContainText("2 unsaved changes");
+    await deliveries.click();
+    await x.leave.getByRole("button", { name: "Save and leave" }).click();
+    await confirm.getByRole("button", { name: "Block 1 extra address" }).click();
+    await expect(page).toHaveURL(new RegExp(`/o/${x.org.slug}/email/deliveries$`));
+    await page.goBack();
+    await expect(x.version(x.leaders)).toHaveValue("admin");
+    await expect(x.allowed.getByRole("listitem")).toHaveText(["contoso.example · sender"]);
+    await expect(x.bar).toHaveCount(0);
+
+    // Discard changes, by Sign out.
+    await x.anyDomain.click();
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await x.leave.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
+  });
+});
+
 // Notifications (#388, slice 2): the Organization digest and From your Teams
 // are one form, whose Save sends the digest if it changed and a request for
 // each Team that did.
@@ -1484,7 +2155,7 @@ test.describe("Notifications", () => {
     expect(writes).toEqual([`PUT /api/v1/orgs/${n.org.slug}/teams/${b.id}/email/me`]);
   });
 
-  test("an email's stop link still saves at once, from its dialog", async ({ page }) => {
+  test("an email's stop link saves at once, from its dialog, an action", async ({ page }) => {
     const n = await openNotifications(page, 1);
     const [a] = n.teams;
     if (!a) throw new Error("a Team");
@@ -1495,11 +2166,11 @@ test.describe("Notifications", () => {
     await expect(dialog).toBeVisible();
     const writes = recordWrites(page);
     await dialog.getByRole("button", { name: "Turn off" }).click();
-    await expect(n.status).toHaveText("Saved 1 change.");
-    // From an email, a toast says what stopped, as well as the bar.
+    // From an email, a toast says what stopped; the form has nothing to save.
     await expect(
       page.getByText(`Routine updates from the ${a.name} Team turned off.`),
     ).toBeVisible();
+    await expect(n.bar).toHaveCount(0);
     expect(writes).toEqual([`PUT /api/v1/orgs/${n.org.slug}/teams/${a.id}/email/me`]);
     await expect(n.teamSwitch(a.name, "Routine updates")).toBeFocused();
     await expect(n.teamSwitch(a.name, "Routine updates")).toHaveAccessibleName(
@@ -1582,371 +2253,9 @@ test.describe("Notifications", () => {
     });
   });
 
-  /**
-   * From Teams, through a stop link, with the Team list slow: the digest
-   * changed, then "Leave without saving?" opened by Back or by a link; the
-   * Teams load, the stop link's dialog opens over the question, and Turn
-   * off is pressed there. Its PUT fails a second later, the first time
-   * only, or never answers.
-   */
-  async function turnOffOverTheQuestion(
-    page: Page,
-    {
-      by,
-      turnOff,
-      focusDiscard = false,
-    }: { by: "Back" | "a link"; turnOff: "fails" | "hangs"; focusDiscard?: boolean },
-  ) {
-    const org = unique("E2E Save Stop Over");
-    await signIn(page, /Avery Operator/);
-    await createOrganization(page, org);
-    const headers = await csrf(page);
-    const name = `Team 01 ${org.suffix.slice(-6)}`;
-    const created = await page.request.post(`/api/v1/orgs/${org.slug}/teams`, {
-      headers,
-      data: { name },
-    });
-    expect(created.status()).toBe(201);
-    const teamId = ((await created.json()) as { id: string }).id;
-    const path = `/o/${org.slug}/notifications`;
-    const teamsUrl = new RegExp(`/o/${org.slug}/teams$`);
-
-    let releaseList = () => {};
-    const listGate = new Promise<void>((resolve) => {
-      releaseList = resolve;
-    });
-    await page.route("**/api/v1/orgs/*/team-email", async (route) => {
-      await listGate;
-      return route.fallback();
-    });
-    const teamPuts: string[] = [];
-    await page.route(`**/api/v1/orgs/*/teams/${teamId}/email/me`, async (route) => {
-      if (route.request().method() !== "PUT") return route.fallback();
-      teamPuts.push(route.request().postData() ?? "");
-      if (turnOff === "hangs") return new Promise<void>(() => {});
-      if (teamPuts.length > 1) return route.fallback();
-      await new Promise((r) => setTimeout(r, 1000));
-      return route.fulfill({
-        status: 503,
-        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
-      });
-    });
-    const writes = recordWrites(page);
-
-    // From Teams, through the stop link, as a link would, in the page.
-    await orgTab(page, "Teams").click();
-    await expect(page).toHaveURL(teamsUrl);
-    await page.evaluate((to) => {
-      window.history.pushState(null, "", to);
-    }, `${path}?team=${teamId}&stop=routine`);
-    const form = page.getByRole("form", { name: "Notifications" });
-    const often = form.getByRole("combobox", { name: "How often" });
-    await often.selectOption("daily");
-    if (by === "Back") await page.goBack();
-    else await orgTab(page, "Overview").click();
-    const leave = page.getByRole("dialog", { name: "Leave without saving?" });
-    await expect(leave).toBeVisible();
-    const keep = leave.getByRole("button", { name: "Keep editing" });
-    await expect(keep).toBeFocused();
-    // Discard changes has focus as the stop link's dialog opens over it.
-    if (focusDiscard) {
-      await leave.getByRole("button", { name: "Discard changes" }).focus();
-      await expect(leave.getByRole("button", { name: "Discard changes" })).toBeFocused();
-    }
-
-    // The Teams load, and the stop link's dialog opens over the question.
-    releaseList();
-    const stop = page.getByRole("dialog", {
-      name: `Turn off Routine updates from the ${name} Team?`,
-    });
-    await stop.getByRole("button", { name: "Turn off" }).click();
-    await expect(stop).toHaveCount(0);
-    // While Turn off saves, only Keep editing can be pressed, and has focus,
-    // and the question says what's happening.
-    await expect(leave.getByRole("button", { name: "Discard changes" })).toBeDisabled();
-    await expect(leave.getByRole("button", { name: "Save and leave" })).toBeDisabled();
-    await expect(keep).toBeEnabled();
-    await expect(keep).toBeFocused();
-    await expect(leave.getByRole("status")).toHaveText("Saving your change…");
-    const routine = form
-      .getByRole("listitem", { name, exact: true })
-      .getByRole("switch", { name: `Routine updates from ${name}` });
-    return { org, path, teamsUrl, name, leave, keep, form, often, routine, teamPuts, writes };
-  }
-
-  /** Waits for Turn off to fail: the question stays, saying why, over the bar. */
-  async function turnOffFailed(
-    page: Page,
-    { leave, keep, name }: { leave: Locator; keep: Locator; name: string },
-  ) {
-    const why = `Your email from the ${name} Team didn’t save: Lookout couldn’t reach its database. Try again.`;
-    await expect(leave.getByRole("status")).toHaveText(why, { timeout: 10_000 });
-    await expect(leave.getByRole("button", { name: "Discard changes" })).toBeEnabled();
-    await expect(keep).toBeFocused();
-    await expect(page.locator('[data-save-bar] [role="alert"]')).toHaveText(
-      `${why}Your other changes aren’t saved yet.`,
-    );
-  }
-
-  for (const answer of ["Discard changes", "Save and leave"] as const) {
-    test(`a stop link's Turn off over the question on Back: ${answer} waits for its save`, async ({
-      page,
-    }) => {
-      const t = await turnOffOverTheQuestion(page, { by: "Back", turnOff: "fails" });
-      await turnOffFailed(page, t);
-      expect(t.teamPuts).toHaveLength(1);
-      await t.leave.getByRole("button", { name: answer }).click();
-      await expect(page).toHaveURL(t.teamsUrl);
-      await orgTab(page, "Notifications").click();
-      if (answer === "Discard changes") {
-        // Nothing more was sent, and nothing saved.
-        expect(t.writes.filter((w) => w.includes("organization-digest"))).toEqual([]);
-        expect(t.teamPuts).toHaveLength(1);
-        await expect(t.routine).toBeChecked();
-        await expect(t.often).toHaveValue("off");
-      } else {
-        // Both saved, then it went.
-        expect(t.writes.filter((w) => w.includes("organization-digest"))).toHaveLength(1);
-        expect(t.teamPuts).toHaveLength(2);
-        await expect(t.routine).not.toBeChecked();
-        await expect(t.often).toHaveValue("daily");
-      }
-    });
-  }
-
-  for (const answer of ["Keep editing", "Discard changes"] as const) {
-    test(`a stop link's Turn off over the question from a link: ${answer}, once it has failed`, async ({
-      page,
-    }) => {
-      const t = await turnOffOverTheQuestion(page, { by: "a link", turnOff: "fails" });
-      await turnOffFailed(page, t);
-      await t.leave.getByRole("button", { name: answer }).click();
-      if (answer === "Keep editing") {
-        await expect(t.leave).toHaveCount(0);
-        await expect(page).toHaveURL(new RegExp(`${t.path}$`));
-        await expect(t.routine).toHaveAccessibleName(`Routine updates from ${t.name} not saved`);
-        await expect(t.often).toHaveValue("daily");
-        await expect(t.form.getByRole("region", { name: "Unsaved changes" })).toContainText(
-          "2 unsaved changes",
-        );
-      } else {
-        await expect(page).toHaveURL(new RegExp(`/o/${t.org.slug}$`));
-      }
-    });
-  }
-
-  for (const turnOffFails of [true, false]) {
-    test(`Save and leave, then a stop link's Turn off over the question: it waits for both, and ${turnOffFails ? "stays when Turn off fails" : "goes once Turn off saves"}`, async ({
-      page,
-    }) => {
-      const org = unique("E2E Save Leave Stop");
-      await signIn(page, /Avery Operator/);
-      await createOrganization(page, org);
-      const headers = await csrf(page);
-      const name = `Team 01 ${org.suffix.slice(-6)}`;
-      const created = await page.request.post(`/api/v1/orgs/${org.slug}/teams`, {
-        headers,
-        data: { name },
-      });
-      expect(created.status()).toBe(201);
-      const teamId = ((await created.json()) as { id: string }).id;
-      const path = `/o/${org.slug}/notifications`;
-
-      let releaseList = () => {};
-      const listGate = new Promise<void>((resolve) => {
-        releaseList = resolve;
-      });
-      await page.route("**/api/v1/orgs/*/team-email", async (route) => {
-        await listGate;
-        return route.fallback();
-      });
-      let releaseDigest = () => {};
-      const digestGate = new Promise<void>((resolve) => {
-        releaseDigest = resolve;
-      });
-      await page.route("**/api/v1/orgs/*/organization-digest", async (route) => {
-        if (route.request().method() !== "PUT") return route.fallback();
-        await digestGate;
-        return route.fallback();
-      });
-      const teamPuts: string[] = [];
-      await page.route(`**/api/v1/orgs/*/teams/${teamId}/email/me`, async (route) => {
-        if (route.request().method() !== "PUT") return route.fallback();
-        teamPuts.push(route.request().postData() ?? "");
-        await new Promise((r) => setTimeout(r, 1500));
-        if (!turnOffFails) return route.fallback();
-        return route.fulfill({
-          status: 503,
-          json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
-        });
-      });
-
-      // From Teams, through the stop link, as a link would, in the page.
-      await orgTab(page, "Teams").click();
-      await page.evaluate((to) => {
-        window.history.pushState(null, "", to);
-      }, `${path}?team=${teamId}&stop=routine`);
-      const form = page.getByRole("form", { name: "Notifications" });
-      await form.getByRole("combobox", { name: "How often" }).selectOption("daily");
-      await orgTab(page, "Overview").click();
-      const leave = page.getByRole("dialog", { name: "Leave without saving?" });
-      await expect(leave).toBeVisible();
-      // Save and leave, the digest slow; the Teams load, and Turn off is
-      // pressed in the stop link's dialog over the question.
-      await leave.getByRole("button", { name: "Save and leave" }).click();
-      releaseList();
-      const stop = page.getByRole("dialog", {
-        name: `Turn off Routine updates from the ${name} Team?`,
-      });
-      await stop.getByRole("button", { name: "Turn off" }).click();
-      releaseDigest();
-      // The digest saves; Turn off's save is still out: the question waits.
-      await expect(leave.getByRole("status")).toHaveText("Saving your change…");
-      await expect(leave.getByRole("button", { name: "Keep editing" })).toBeFocused();
-      await expect(page).toHaveURL(new RegExp(path));
-      if (turnOffFails) {
-        await expect(leave.getByRole("status")).toHaveText(
-          `Your email from the ${name} Team didn’t save: Lookout couldn’t reach its database. Try again.`,
-          { timeout: 10_000 },
-        );
-        await expect(leave).toBeVisible();
-        await expect(page).toHaveURL(new RegExp(`${path}$`));
-        // Keep editing: the digest saved, and Turn off's change is still there.
-        await leave.getByRole("button", { name: "Keep editing" }).click();
-        await expect(leave).toHaveCount(0);
-        await expect(form.getByRole("combobox", { name: "How often" })).toHaveValue("daily");
-        await expect(
-          form
-            .getByRole("listitem", { name, exact: true })
-            .getByRole("switch", { name: `Routine updates from ${name} not saved` }),
-        ).not.toBeChecked();
-        await expect(form.getByRole("region", { name: "Unsaved changes" })).toContainText(
-          "1 unsaved change",
-        );
-      } else {
-        await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`), { timeout: 10_000 });
-        await expect(leave).toHaveCount(0);
-      }
-      expect(teamPuts).toHaveLength(1);
-    });
-  }
-
-  test("Save and leave that fails, then a stop link's Turn off over the question that saves: it closes, and the bar says the digest didn't save", async ({
+  test("a stop link's Turn off pressed during a Save waits for it, then saves alone", async ({
     page,
   }) => {
-    const org = unique("E2E Save Leave Fails");
-    await signIn(page, /Avery Operator/);
-    await createOrganization(page, org);
-    const headers = await csrf(page);
-    const name = `Team 01 ${org.suffix.slice(-6)}`;
-    const created = await page.request.post(`/api/v1/orgs/${org.slug}/teams`, {
-      headers,
-      data: { name },
-    });
-    expect(created.status()).toBe(201);
-    const teamId = ((await created.json()) as { id: string }).id;
-    const path = `/o/${org.slug}/notifications`;
-
-    let releaseList = () => {};
-    const listGate = new Promise<void>((resolve) => {
-      releaseList = resolve;
-    });
-    await page.route("**/api/v1/orgs/*/team-email", async (route) => {
-      await listGate;
-      return route.fallback();
-    });
-    let releaseDigest = () => {};
-    const digestGate = new Promise<void>((resolve) => {
-      releaseDigest = resolve;
-    });
-    await page.route("**/api/v1/orgs/*/organization-digest", async (route) => {
-      if (route.request().method() !== "PUT") return route.fallback();
-      await digestGate;
-      return route.fulfill({
-        status: 503,
-        json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
-      });
-    });
-    await page.route(`**/api/v1/orgs/*/teams/${teamId}/email/me`, async (route) => {
-      if (route.request().method() !== "PUT") return route.fallback();
-      await new Promise((r) => setTimeout(r, 1000));
-      return route.fallback();
-    });
-
-    await orgTab(page, "Teams").click();
-    await page.evaluate((to) => {
-      window.history.pushState(null, "", to);
-    }, `${path}?team=${teamId}&stop=routine`);
-    const form = page.getByRole("form", { name: "Notifications" });
-    const often = form.getByRole("combobox", { name: "How often" });
-    await often.selectOption("daily");
-    await orgTab(page, "Overview").click();
-    const leave = page.getByRole("dialog", { name: "Leave without saving?" });
-    await expect(leave).toBeVisible();
-    await leave.getByRole("button", { name: "Save and leave" }).click();
-    releaseList();
-    const stop = page.getByRole("dialog", {
-      name: `Turn off Routine updates from the ${name} Team?`,
-    });
-    await stop.getByRole("button", { name: "Turn off" }).click();
-    releaseDigest();
-    // The digest doesn't save; Turn off saves: then the question closes, and
-    // the bar says what didn't save.
-    await expect(leave).toHaveCount(0, { timeout: 10_000 });
-    await expect(page).toHaveURL(new RegExp(`${path}$`));
-    const bar = form.getByRole("region", { name: "Unsaved changes" });
-    await expect(bar.getByRole("alert")).toHaveText(
-      "The Organization digest didn’t save: Lookout couldn’t reach its database. Try again.Your changes are still here.",
-    );
-    await expect(often).toHaveValue("daily");
-    await expect(
-      form
-        .getByRole("listitem", { name, exact: true })
-        .getByRole("switch", { name: `Routine updates from ${name}` }),
-    ).not.toBeChecked();
-    // Focus is back in the form, on the setting that last had it.
-    await expect(form.locator(":focus")).toHaveCount(1);
-  });
-
-  test("a stop link's Turn off over the question, with Discard changes focused: focus, and Tab, stay in the question", async ({
-    page,
-  }) => {
-    const t = await turnOffOverTheQuestion(page, {
-      by: "a link",
-      turnOff: "hangs",
-      focusDiscard: true,
-    });
-    // Discard changes is disabled while Turn off saves: Keep editing has focus.
-    await expect(t.keep).toBeFocused();
-    for (let i = 0; i < 3; i++) {
-      await page.keyboard.press("Tab");
-      await expect(t.leave.locator(":focus")).toHaveCount(1);
-    }
-    await page.keyboard.press("Shift+Tab");
-    await expect(t.leave.locator(":focus")).toHaveCount(1);
-  });
-
-  test("a stop link's Turn off over the question that never answers: Keep editing still gets out", async ({
-    page,
-  }) => {
-    const t = await turnOffOverTheQuestion(page, { by: "a link", turnOff: "hangs" });
-    await t.keep.click();
-    await expect(t.leave).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`${t.path}$`));
-    await expect(t.form.getByRole("region", { name: "Unsaved changes" })).toContainText(
-      "Saving 1 change…",
-    );
-  });
-
-  /**
-   * The stop link's page, its Teams held, with the digest changed and
-   * saving, held; then, in order, Turn off and a link to Teams, either way
-   * round. Turn off's PUT fails, or not, a second after it's sent.
-   */
-  async function turnOffAndALink(
-    page: Page,
-    { linkFirst, turnOffFails }: { linkFirst: boolean; turnOffFails: boolean },
-  ) {
     const n = await openNotifications(page, 1);
     const [a] = n.teams;
     if (!a) throw new Error("a Team");
@@ -1967,73 +2276,78 @@ test.describe("Notifications", () => {
       await digestGate;
       return route.fallback();
     });
-    const teamPuts: string[] = [];
+    await page.goto(`${n.path}?team=${a.id}&stop=routine`);
+    await n.often.selectOption("daily");
+    const writes = recordWrites(page);
+    await n.bar.getByRole("button", { name: "Save" }).click();
+    await expect(n.bar).toContainText("Saving 1 change…");
+    // The Teams load while the digest saves, and the stop link's dialog opens.
+    releaseList();
+    const dialog = page.getByRole("dialog", {
+      name: `Turn off Routine updates from the ${a.name} Team?`,
+    });
+    // By a name it has in both states: while it waits, its accessible name
+    // is "Turning off…", and its text holds both labels, one hidden.
+    const turnOff = dialog.getByRole("button", { name: /^Turn(ing)? off/ });
+    await expect(turnOff).toHaveAccessibleName("Turn off");
+    await turnOff.click();
+    // It waits for the digest's save, which is held, saying so, with
+    // nothing else to press.
+    await expect(turnOff).toHaveAccessibleName("Turning off…");
+    await expect(turnOff).toHaveAttribute("aria-busy", "true");
+    await expect(turnOff).toContainText("Turning off…");
+    await expect(dialog.getByRole("button", { name: "Keep getting them" })).toBeDisabled();
+    await page.waitForTimeout(300);
+    expect(writes).toEqual([`PUT /api/v1/orgs/${n.org.slug}/organization-digest`]);
+    releaseDigest();
+    await expect(
+      page.getByText(`Routine updates from the ${a.name} Team turned off.`),
+    ).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toEqual([
+      `PUT /api/v1/orgs/${n.org.slug}/organization-digest`,
+      `PUT /api/v1/orgs/${n.org.slug}/teams/${a.id}/email/me`,
+    ]);
+    await expect(n.teamSwitch(a.name, "Routine updates")).not.toBeChecked();
+    await expect(n.teamSwitch(a.name, "Routine updates")).toBeFocused();
+    // Nothing unsaved: leaving doesn't ask.
+    await orgTab(page, "Teams").click();
+    await expect(page).toHaveURL(new RegExp(`/o/${n.org.slug}/teams$`));
+    await page.goBack();
+    await expect(n.often).toHaveValue("daily");
+    await expect(n.teamSwitch(a.name, "Routine updates")).not.toBeChecked();
+  });
+
+  test("a stop link's Turn off that fails says why in its dialog, and changes nothing", async ({
+    page,
+  }) => {
+    const n = await openNotifications(page, 1);
+    const [a] = n.teams;
+    if (!a) throw new Error("a Team");
     await page.route(`**/api/v1/orgs/*/teams/${a.id}/email/me`, async (route) => {
       if (route.request().method() !== "PUT") return route.fallback();
-      teamPuts.push(route.request().postData() ?? "");
-      await new Promise((r) => setTimeout(r, 1000));
-      if (!turnOffFails) return route.fallback();
       return route.fulfill({
         status: 503,
         json: { code: "internal", message: "Lookout couldn’t reach its database. Try again." },
       });
     });
     await page.goto(`${n.path}?team=${a.id}&stop=routine`);
-    await n.often.selectOption("daily");
-    await n.bar.getByRole("button", { name: "Save" }).click();
-    await expect(n.bar).toContainText("Saving 1 change");
     const dialog = page.getByRole("dialog", {
       name: `Turn off Routine updates from the ${a.name} Team?`,
     });
-    // The link waits on the digest's save, as does the page behind it.
-    if (linkFirst) await orgTab(page, "Teams").click();
-    releaseList();
     await dialog.getByRole("button", { name: "Turn off" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Lookout couldn’t reach its database. Try again.",
+    );
+    await expect(dialog.getByRole("button", { name: "Turn off" })).toBeFocused();
+    await dialog.getByRole("button", { name: "Keep getting them" }).click();
     await expect(dialog).toHaveCount(0);
-    if (!linkFirst) await orgTab(page, "Teams").click();
-    releaseDigest();
-    return { n, a, teamPuts };
-  }
-
-  for (const linkFirst of [false, true]) {
-    const order = linkFirst
-      ? "a link during a save, then Turn off"
-      : "Turn off during a save, then a link";
-    test(`${order}: it waits for both, and asks when Turn off fails`, async ({ page }) => {
-      const { n, a, teamPuts } = await turnOffAndALink(page, { linkFirst, turnOffFails: true });
-      // The digest saves, then Turn off's own save fails: the link waits for
-      // both, then asks, as Turn off's change isn't saved.
-      await expect(n.leave).toBeVisible({ timeout: 10_000 });
-      expect(teamPuts).toHaveLength(1);
-      await n.leave.getByRole("button", { name: "Keep editing" }).click();
-      await expect(page).toHaveURL(new RegExp(`${n.path}$`));
-      await expect(n.bar.getByRole("alert")).toHaveText(
-        `Your email from the ${a.name} Team didn’t save: Lookout couldn’t reach its database. Try again.Your changes are still here.`,
-      );
-      await expect(n.teamSwitch(a.name, "Routine updates")).toHaveAccessibleName(
-        `Routine updates from ${a.name} not saved`,
-      );
-      await expect(
-        page.getByText(`Routine updates from the ${a.name} Team turned off.`),
-      ).toHaveCount(0);
-    });
-
-    test(`${order}: it waits for both, then goes without asking when Turn off saves`, async ({
-      page,
-    }) => {
-      const { n, a, teamPuts } = await turnOffAndALink(page, { linkFirst, turnOffFails: false });
-      await expect(page).toHaveURL(new RegExp(`/o/${n.org.slug}/teams$`), { timeout: 10_000 });
-      await expect(n.leave).toHaveCount(0);
-      expect(teamPuts).toHaveLength(1);
-      // Saved before the page went, and said so.
-      await expect(
-        page.getByText(`Routine updates from the ${a.name} Team turned off.`),
-      ).toBeVisible();
-      await page.goBack();
-      await expect(n.teamSwitch(a.name, "Routine updates")).not.toBeChecked();
-      await expect(n.often).toHaveValue("daily");
-    });
-  }
+    await expect(n.teamSwitch(a.name, "Routine updates")).toBeChecked();
+    await expect(n.bar).toHaveCount(0);
+    await expect(page.getByText(`Routine updates from the ${a.name} Team turned off.`)).toHaveCount(
+      0,
+    );
+  });
 
   test("leaving asks: a link, Back, and Sign out", async ({ page }) => {
     const n = await openNotifications(page);

@@ -1,0 +1,15 @@
+{{define "preheader"}}Accept or decline on the Requests page · {{.FromTeam}} Team to {{.ToTeam}} Team · {{.AppRegistrationName}}.{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "accent" "Transfer pending") (printf "%s Team · %s" .ToTeam .AppRegistrationName))}}
+{{template "title" (printf "The %s Team wants to transfer %s to the %s Team" .FromTeam .AppRegistrationName .ToTeam)}}
+{{template "lede" (rich (printf "%s asked the %s Team to take the app registration " .RequestedBy .ToTeam) (strong .AppRegistrationName) (printf " from the %s Team, %s. A Team owner of the %s Team, or an Organization admin, accepts or declines it. Until then nothing changes." .FromTeam .Moved .ToTeam))}}
+{{template "deftable" (deftable "Transfer request"
+  (row "From" "text" (printf "%s Team" .FromTeam))
+  (row "To" "text" (printf "%s Team" .ToTeam))
+  (row "Requested by" "text" .RequestedBy))}}
+{{- if .Note}}
+{{template "callout" (callout "neutral" "Note" .Note)}}
+{{- end}}
+{{template "button" (button "Open the Requests page" .RequestsURL)}}
+{{- end}}

@@ -1,5 +1,7 @@
 package audit
 
+import "github.com/google/uuid"
+
 // Actions on Rotation bindings, and on the app registration defaults there
 // were until migration 00062. A binding's entries target the binding; an
 // app registration default's target its app registration. None records a client secret's value: Lookout never
@@ -122,6 +124,53 @@ const (
 // for it.
 const TargetRotationBinding = "rotation_binding"
 
+// BindingRef is a Rotation binding as an audit entry's details name it.
+type BindingRef struct {
+	AppRegistrationID  uuid.UUID
+	AppRegistration    string
+	VaultURI           string
+	KeyVaultSecretName string
+	// Team is the name of the Team that claims its app registration, if one
+	// does.
+	Team *string
+	// RegisteredVaultID and RegisteredVault are the Registered vault it's
+	// on, if it's on one.
+	RegisteredVaultID *uuid.UUID
+	RegisteredVault   *string
+}
+
+// BindingDetails are the details every entry that names a Rotation binding
+// starts with, for an action to add its own to: its app registration, its
+// vault URI and Key Vault secret's name, the Team that claims it, as team,
+// and the Registered vault it's on, as registeredVaultId and
+// registeredVault, or nil for both on an unregistered vault. A Key Vault
+// secret's name is unique only within its vault, so its sentence names the
+// binding vault first (#398), by this name or else by its vaultUri's host.
+// Only the binding's Team and Organization admins see its Registered vault
+// (TeamDetails); entries written before #398 have neither.
+func BindingDetails(b BindingRef) map[string]any {
+	d := map[string]any{
+		"appRegistrationId": b.AppRegistrationID.String(), "appRegistration": b.AppRegistration,
+		"vaultUri": b.VaultURI, "keyVaultSecretName": b.KeyVaultSecretName,
+	}
+	if b.Team != nil {
+		d["team"] = *b.Team
+	}
+	BindingVaultDetails(d, b.RegisteredVaultID, b.RegisteredVault)
+	return d
+}
+
+// BindingVaultDetails adds the Registered vault a binding is on, id and
+// name, to d, as BindingDetails does: registeredVaultId and
+// registeredVault, or nil for both on an unregistered vault. A change's
+// from and to record it so too.
+func BindingVaultDetails(d map[string]any, id *uuid.UUID, name *string) {
+	d["registeredVaultId"], d["registeredVault"] = nil, nil
+	if id != nil && name != nil {
+		d["registeredVaultId"], d["registeredVault"] = id.String(), *name
+	}
+}
+
 // TeamDetails are the details of entries that only the members of the Team
 // each is related to, and Organization admins, see, by action: which
 // Registered vault a Rotation binding is on, and what would tell that it's
@@ -131,17 +180,45 @@ const TargetRotationBinding = "rotation_binding"
 // A rotation's error names the vault, and so is left out whatever the vault
 // is. rotationQueued would show a move onto, or off, a Registered vault at
 // the vault URI the binding had, where nothing else differs.
+//
+// Every entry that names a binding records its Registered vault, as its
+// sentence names the binding vault first (#398), with BindingDetails: those
+// outside its Team get its vault URI's host instead. A Lock's entry on an
+// app registration records each override it cleared, with its binding's.
 var TeamDetails = map[Action][]string{
-	BindingCreated: {"registeredVaultId", "registeredVault"},
+	BindingCreated: vaultKeys,
 	// Whether it wrote its Key Vault secret since it was created or moved,
 	// as a move clears it: so would a move onto a Registered vault at the
 	// vault URI it had, as rotationQueued does.
 	BindingDeleted: {"registeredVaultId", "registeredVault", "keyVaultSecretWritten"},
 	BindingUpdated: {
+		"registeredVaultId", "registeredVault",
 		"from.registeredVaultId", "from.registeredVault", "to.registeredVaultId", "to.registeredVault", "rotationQueued",
 	},
-	RotationFailed: {"error"},
+	RotationFailed:                  {"registeredVaultId", "registeredVault", "error"},
+	RotationRefused:                 vaultKeys,
+	BindingRotated:                  vaultKeys,
+	RotationForced:                  vaultKeys,
+	WriteNowRequested:               vaultKeys,
+	BindingExtraAddressAdded:        vaultKeys,
+	BindingBroken:                   vaultKeys,
+	BindingRecovered:                vaultKeys,
+	BindingRepaired:                 vaultKeys,
+	BindingPaused:                   vaultKeys,
+	BindingResumed:                  vaultKeys,
+	CleanupForced:                   vaultKeys,
+	ClientSecretCleanedUp:           vaultKeys,
+	CleanupFailed:                   vaultKeys,
+	NoteEdited:                      vaultKeys,
+	AppRegistrationOverridesCleared: {"cleared.registeredVaultId", "cleared.registeredVault"},
+	// A transfer's entry is its two Teams': each binding's Registered
+	// vault, and whether it's shared with the receiving Team, which would
+	// tell that it's on one.
+	AppRegistrationTransferred: {"bindings.registeredVaultId", "bindings.registeredVault", "bindings.vaultShared"},
 }
+
+// vaultKeys are the details that name the Registered vault a binding is on.
+var vaultKeys = []string{"registeredVaultId", "registeredVault"}
 
 // AdminDetails are the details of entries that only Organization admins see,
 // by action: the connection that reaches a Rotation binding's vault, of either
@@ -153,5 +230,8 @@ var AdminDetails = map[Action][]string{
 	BindingUpdated: {
 		"from.vaultConnectionKind", "from.vaultConnectionId", "from.vaultConnectionEntraTenantId", "from.vaultConnection",
 		"to.vaultConnectionKind", "to.vaultConnectionId", "to.vaultConnectionEntraTenantId", "to.vaultConnection",
+	},
+	AppRegistrationTransferred: {
+		"bindings.vaultConnectionKind", "bindings.vaultConnectionId", "bindings.vaultConnectionEntraTenantId", "bindings.vaultConnection",
 	},
 }

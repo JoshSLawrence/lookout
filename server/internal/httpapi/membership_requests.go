@@ -40,7 +40,7 @@ func (s *Server) ListMembershipRequests(ctx context.Context, req api.ListMembers
 	if err != nil {
 		return nil, err
 	}
-	o := tenancy.MembershipRequestListOptions{Pending: true, Limit: 100, TeamID: req.Params.TeamId}
+	o := tenancy.MembershipRequestListOptions{Pending: true, Limit: tenancy.DefaultRequestLimit, TeamID: req.Params.TeamId}
 	if st := req.Params.Status; st != nil {
 		if !st.Valid() {
 			return badRequest("status must be pending or decided."), nil
@@ -50,8 +50,8 @@ func (s *Server) ListMembershipRequests(ctx context.Context, req api.ListMembers
 	if req.Params.Limit != nil {
 		o.Limit = *req.Params.Limit
 	}
-	if o.Limit < 1 || o.Limit > tenancy.MaxMembershipRequests {
-		return badRequest(fmt.Sprintf("limit must be between 1 and %d.", tenancy.MaxMembershipRequests)), nil
+	if o.Limit < 1 || o.Limit > tenancy.MaxRequestLimit {
+		return badRequest(fmt.Sprintf("limit must be between 1 and %d.", tenancy.MaxRequestLimit)), nil
 	}
 	rows, err := s.Tenancy.ListMembershipRequests(ctx, m, o)
 	if err != nil {

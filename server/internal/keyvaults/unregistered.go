@@ -23,9 +23,6 @@ import (
 // was made from.
 var ErrSettingsChanged = errors.New("the setting for unregistered vaults changed meanwhile")
 
-// MaxUnregistered is how many unregistered vaults Unregistered lists.
-const MaxUnregistered = 200
-
 // What organizations.unregistered_vaults holds.
 const (
 	unregisteredAllowed = "allowed"
@@ -264,31 +261,58 @@ type RegisteredName struct {
 	Name string
 }
 
-// UnregisteredVaults are the unregistered vaults in use.
+// UnregisteredVaults is a page of the unregistered vaults in use.
 type UnregisteredVaults struct {
-	// Vaults are up to MaxUnregistered of them, the most used first.
+	// Vaults are a page of them, the most used first, then by vault URI.
 	Vaults []UnregisteredVault
-	// Total counts them all, and TotalBindings the Rotation bindings on
-	// them.
+	// Total counts them all, on every page, and TotalBindings the Rotation
+	// bindings on them.
 	Total, TotalBindings int64
+	// Next is the cursor for the next page, or "" on the last one.
+	Next string
 }
 
-// Unregistered returns the unregistered vaults that the Organization's
-// Rotation bindings write to. Only Organization admins may list them.
-func (s *Service) Unregistered(ctx context.Context, m tenancy.Membership) (UnregisteredVaults, error) {
+// Unregistered returns a page of the unregistered vaults that the
+// Organization's Rotation bindings write to. Only Organization admins may
+// list them: anyone else gets tenancy.ErrForbidden, before p is looked at.
+// It returns ErrInvalidLimit for a limit out of bounds, and
+// ErrInvalidCursor for an After it didn't give out.
+func (s *Service) Unregistered(ctx context.Context, m tenancy.Membership, p Page) (UnregisteredVaults, error) {
 	if !m.IsAdmin() {
 		return UnregisteredVaults{}, tenancy.ErrForbidden
 	}
+	size, err := p.size()
+	if err != nil {
+		return UnregisteredVaults{}, err
+	}
+	params := dbq.ListUnregisteredVaultsParams{OrganizationID: m.OrgID, PageSize: size}
+	if p.After != "" {
+		c, ok := decodeCursor[unregisteredCursor](p.After, unregisteredListKey(m.OrgID))
+		if !ok || c.URI == "" {
+			return UnregisteredVaults{}, ErrInvalidCursor
+		}
+		params.AfterUri, params.AfterBindings = &c.URI, &c.Bindings
+	}
 	var out UnregisteredVaults
-	err := s.inSnapshot(ctx, func(q *dbq.Queries) error {
-		rows, err := q.ListUnregisteredVaults(ctx, dbq.ListUnregisteredVaultsParams{OrganizationID: m.OrgID, PageSize: MaxUnregistered})
+	err = s.inSnapshot(ctx, func(q *dbq.Queries) error {
+		counts, err := q.CountUnregisteredVaults(ctx, m.OrgID)
+		if err != nil {
+			return fmt.Errorf("count the unregistered vaults in use: %w", err)
+		}
+		out.Total, out.TotalBindings = counts.Vaults, counts.Bindings
+		rows, err := q.ListUnregisteredVaults(ctx, params)
 		if err != nil {
 			return fmt.Errorf("list the unregistered vaults in use: %w", err)
 		}
+		if len(rows) > p.Limit {
+			rows = rows[:p.Limit]
+			last := rows[len(rows)-1]
+			out.Next = encodeCursor(unregisteredCursor{List: unregisteredListKey(m.OrgID), Bindings: last.Bindings, URI: last.VaultUri})
+		}
+		out.Vaults = make([]UnregisteredVault, len(rows))
 		if len(rows) == 0 {
 			return nil
 		}
-		out.Vaults, out.Total, out.TotalBindings = make([]UnregisteredVault, len(rows)), rows[0].Total, rows[0].TotalBindings
 		uris := make([]string, len(rows))
 		at := make(map[string]*UnregisteredVault, len(rows))
 		for i, r := range rows {
@@ -321,5 +345,8 @@ func (s *Service) Unregistered(ctx context.Context, m tenancy.Membership) (Unreg
 		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return UnregisteredVaults{}, err
+	}
+	return out, nil
 }

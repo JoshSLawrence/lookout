@@ -157,28 +157,28 @@ test("an Organization admin adds extra addresses to the Organization digest, whi
     }
   });
 
-  await test.step("switching to the Admin version asks first, with the warning; back to Member doesn't", async () => {
+  await test.step("the Admin version warns under the table, and the page's one Save sends both versions", async () => {
     await page.goto(`/o/${org.slug}/email/extra-addresses`);
+    const settings = page.getByRole("form", { name: "Extra addresses" });
+    const bar = settings.getByRole("region", { name: "Unsaved changes" });
     const toMember = card.getByRole("combobox", { name: `Version for ${identity}` });
     await toMember.selectOption("member");
-    await expect(page.getByText(`${identity} gets the Member version.`)).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
     const toAdmin = card.getByRole("combobox", { name: `Version for ${leaders}` });
     await toAdmin.selectOption("admin");
-    const confirm = page.getByRole("dialog", { name: `Send ${leaders} the Admin version?` });
-    await expect(confirm).toContainText(
-      "The Admin version names your Entra connections and their problems. Everyone who can read this mailbox will see it.",
-    );
-    expect(await axeViolations(page, '[role="dialog"]')).toEqual([]);
-    await confirm.getByRole("button", { name: "Cancel" }).click();
-    await expect(confirm).toHaveCount(0);
-    await expect(toAdmin).toHaveValue("member");
-    await expect(toAdmin).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const warning = `The Admin version names your Entra connections and their problems. Everyone who can read ${leaders} will see them.`;
+    await expect(card).toContainText(warning);
+    await expect(
+      card.getByRole("combobox", { name: `Version for ${leaders} not saved` }),
+    ).toHaveAccessibleDescription(warning);
+    await expect(bar).toContainText("2 unsaved changes");
+    expect(await axeViolations(page, "main")).toEqual([]);
 
-    await toAdmin.selectOption("admin");
-    await confirm.getByRole("button", { name: "Use the Admin version" }).click();
-    await expect(page.getByText(`${leaders} gets the Admin version.`)).toBeVisible();
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(settings.locator(':scope > p[role="status"]')).toHaveText("Saved 2 changes.");
+    await expect(card).not.toContainText("Everyone who can read");
     await page.reload();
     await expect(card.getByRole("combobox", { name: `Version for ${leaders}` })).toHaveValue(
       "admin",

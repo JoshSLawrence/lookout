@@ -1,0 +1,17 @@
+{{define "title"}}{{.AppRegistrationName}} now belongs to the {{.ToTeam}} Team{{end}}
+
+{{- define "body" -}}
+{{.TransferredBy}} transferred the app registration {{.AppRegistrationName}} from the {{.FromTeam}} Team to the {{.ToTeam}} Team, {{.Moved}}. Nothing changed in Entra or Key Vault. {{.Manages}}
+{{- if .Changed}}
+
+{{.Changed}}
+{{- end}}
+
+{{deflist
+  (row "From" "text" (printf "%s Team" .FromTeam))
+  (row "To" "text" (printf "%s Team" .ToTeam))
+  (row "Transferred by" "text" .TransferredBy)}}
+
+Open the app registration:
+{{.AppRegistrationURL}}
+{{- end}}

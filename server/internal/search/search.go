@@ -27,6 +27,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
 
 const (
@@ -91,6 +93,35 @@ func (q Query) Text() string { return strings.Join(q.words, " ") }
 // matches: once CloseMatchMinLength characters were typed (§5.2).
 func (q Query) CloseMatches() bool {
 	return utf8.RuneCountInString(q.Text()) >= CloseMatchMinLength
+}
+
+// TrigramMinLength is how many characters a word needs before a trigram
+// index can narrow a search for it: LIKE '%ab%' has no trigram of its
+// own, so the index would return every row.
+const TrigramMinLength = 3
+
+// Narrows reports whether a trigram index on search_text can narrow Match:
+// whether some word has a run of TrigramMinLength letters or digits or
+// more. pg_trgm takes trigrams only from such runs, so a word such as
+// "..." or three combining accents, however long, gives it none. A list
+// searched for words with no such run reads its own rows, such as an
+// Organization's, rather than the index's, which would be every row of
+// the table. It counts characters as typed, so a word that folds longer,
+// such as "æb", is taken as short, which is only slower.
+func (q Query) Narrows() bool {
+	for _, w := range q.words {
+		run := 0
+		for _, r := range w {
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+				run = 0
+				continue
+			}
+			if run++; run >= TrigramMinLength {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // contains is a LIKE pattern, in SQL, that matches a text containing arg,
@@ -201,8 +232,7 @@ func (q Query) closeMatch(searchText, name string, args pgx.NamedArgs) (cond, ne
 // does, so a server, database or role that sets another can't change which
 // rows are close matches.
 func PinCloseMatchThreshold(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('pg_trgm.word_similarity_threshold', $1, true)",
-		strconv.FormatFloat(CloseMatchThreshold, 'f', -1, 64))
+	err := dbq.New(tx).PinCloseMatchThreshold(ctx, strconv.FormatFloat(CloseMatchThreshold, 'f', -1, 64))
 	if err != nil {
 		return fmt.Errorf("set the close-match threshold: check that the database has the pg_trgm extension (docs/self-hosting.md, \"Upgrading to the search extensions\"): %w", err)
 	}

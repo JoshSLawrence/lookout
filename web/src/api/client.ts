@@ -12,6 +12,7 @@ export type MyOrganization = Schemas["MyOrganization"];
 export type Member = Schemas["Member"];
 export type AccountSummary = Schemas["AccountSummary"];
 export type Invitation = Schemas["Invitation"];
+export type InvitationList = Schemas["InvitationList"];
 export type MyInvitation = Schemas["MyInvitation"];
 export type MyTeam = Schemas["MyTeam"];
 export type PlatformOperator = Schemas["PlatformOperator"];
@@ -24,6 +25,10 @@ export type AuditQuery = Omit<
   NonNullable<paths["/api/v1/orgs/{orgSlug}/audit"]["get"]["parameters"]["query"]>,
   "cursor" | "limit"
 >;
+/** A download's file format, as GET .../audit/export takes it. */
+export type AuditExportFormat = NonNullable<
+  paths["/api/v1/orgs/{orgSlug}/audit/export"]["get"]["parameters"]["query"]
+>["format"];
 export type EntraTenant = Schemas["EntraTenant"];
 export type RegisterEntraTenantRequest = Schemas["RegisterEntraTenantRequest"];
 export type UpdateEntraTenantRequest = Schemas["UpdateEntraTenantRequest"];
@@ -38,6 +43,7 @@ export type TeamKeyVaultList = Schemas["TeamKeyVaultList"];
 export type KeyVaultSettings = Schemas["KeyVaultSettings"];
 export type UpdateKeyVaultSettingsRequest = Schemas["UpdateKeyVaultSettingsRequest"];
 export type UnregisteredVault = Schemas["UnregisteredVault"];
+export type RegisteredVaultBindingList = Schemas["RegisteredVaultBindingList"];
 export type UnregisteredVaultList = Schemas["UnregisteredVaultList"];
 export type RegisterKeyVaultRequest = Schemas["RegisterKeyVaultRequest"];
 export type UpdateRegisteredVaultRequest = Schemas["UpdateRegisteredVaultRequest"];
@@ -62,9 +68,18 @@ export type Management = Schemas["Management"];
 export type ConnectionCounts = Schemas["ConnectionCounts"];
 export type ConnectionAttention = Schemas["ConnectionAttention"];
 export type ClientSecret = Schemas["ClientSecret"];
-/** A cleanup of one of an app registration's Expired client secrets, queued or failed. */
-export type ClientSecretCleanup = Schemas["ClientSecretCleanup"];
-export type ExpiredCleanupQueued = Schemas["ExpiredCleanupQueued"];
+/** What a Clean up expired did: what it deleted, left and couldn't delete, and why. */
+export type ExpiredCleanupResult = Schemas["ExpiredCleanupResult"];
+export type BulkAction = Schemas["BulkAction"];
+export type BulkActionName = Schemas["BulkActionName"];
+export type BulkActionItem = Schemas["BulkActionItem"];
+export type BulkActionItemPage = Schemas["BulkActionItemPage"];
+export type BulkActionItemState = Schemas["BulkActionItemState"];
+export type BulkActionSkip = Schemas["BulkActionSkip"];
+export type BulkSelection = Schemas["BulkSelection"];
+export type AppRegistrationListQuery = Schemas["AppRegistrationListQuery"];
+/** The Requests view's tab, filters and search, as a bulk action's selection of all that match. */
+export type RequestListQuery = Schemas["RequestListQuery"];
 export type Exemption = Schemas["Exemption"];
 export type ClientSecretExemption = Schemas["ClientSecretExemption"];
 export type Certificate = Schemas["Certificate"];
@@ -75,6 +90,7 @@ export type AppRegistrationFilters = Omit<
   "cursor" | "limit"
 >;
 export type MemberDetail = Schemas["MemberDetail"];
+export type MemberList = Schemas["MemberList"];
 export type Team = Schemas["Team"];
 export type TeamList = Schemas["TeamList"];
 /** What GET .../teams takes, but for the page: its search, match and toggle. */
@@ -84,6 +100,7 @@ export type TeamListFilters = Omit<
 >;
 export type TeamRole = Schemas["TeamRole"];
 export type TeamMember = Schemas["TeamMember"];
+export type TeamMemberList = Schemas["TeamMemberList"];
 export type OwnershipTransfer = Schemas["OwnershipTransfer"];
 export type OrganizationDefaults = Schemas["OrganizationDefaults"];
 /** What Lookout does with an orphaned client secret it finds. */
@@ -101,10 +118,20 @@ export type MailConnection = Schemas["MailConnection"];
 export type ClientSecretUnreadable = Schemas["ClientSecretUnreadable"];
 export type SetMailConnectionRequest = Schemas["SetMailConnectionRequest"];
 export type NotificationDelivery = Schemas["NotificationDelivery"];
+export type NotificationDeliveryList = Schemas["NotificationDeliveryList"];
 export type ClaimRequest = Schemas["ClaimRequest"];
 export type MembershipRequest = Schemas["MembershipRequest"];
+export type RequestListItem = Schemas["RequestListItem"];
+export type RequestList = Schemas["RequestList"];
+export type RequestCounts = Schemas["RequestCounts"];
+export type RequestTab = Schemas["RequestTab"];
+export type RequestKind = Schemas["RequestKind"];
 export type ClaimResult = Schemas["ClaimResult"];
 export type ReleaseResult = Schemas["ReleaseResult"];
+export type TransferPreview = Schemas["TransferPreview"];
+export type TransferBinding = Schemas["TransferBinding"];
+export type TransferValueChange = Schemas["TransferValueChange"];
+export type TransferRequest = Schemas["TransferRequest"];
 export type RotationBinding = Schemas["RotationBinding"];
 export type ManagedClientSecret = Schemas["ManagedClientSecret"];
 export type BindingOverrides = Schemas["BindingOverrides"];
@@ -157,6 +184,21 @@ export class ApiError extends Error {
   }
 }
 
+/** Whether error is the API's 404: what was asked for isn't there, or isn't the reader's. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+/**
+ * Whether a detail page shows why q failed in place of itself: when
+ * nothing has loaded, or what had is gone (a 404). A reload that fails for
+ * a moment otherwise leaves the page, and any dialog open on it, as it was,
+ * with why under its header.
+ */
+export function loadFailed(q: { data: unknown; error: Error | null }): boolean {
+  return q.error !== null && (q.data === undefined || isNotFound(q.error));
+}
+
 /**
  * Thrown when the API answers 422: the values break one or more rules. Each
  * violation names its field and rule, and says how to fix it.
@@ -192,11 +234,12 @@ export function setCsrfToken(token: string | undefined) {
 
 const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
+// Through api, so typed: csrfMiddleware, its only middleware, passes a GET
+// straight on, so fetching the token can't call it back.
 async function fetchCsrfToken(): Promise<string | undefined> {
-  const response = await globalThis.fetch(new URL("/api/v1/me", window.location.origin));
-  if (!response.ok) return undefined;
-  const me = (await response.json()) as Me;
-  csrfToken = me.csrfToken;
+  const { data } = await api.GET("/api/v1/me");
+  if (!data) return undefined;
+  csrfToken = data.csrfToken;
   return csrfToken;
 }
 

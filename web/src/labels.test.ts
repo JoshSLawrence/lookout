@@ -1131,3 +1131,213 @@ describe("list sync labels", () => {
     );
   });
 });
+
+describe("bulk action labels", () => {
+  const bulk = (action: string, details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-30T09:30:00Z",
+    action,
+    actor: {
+      type: "account",
+      account: { id: "a0a0a0a0-0000-4000-8000-000000000001", displayName: "Avery Admin" },
+    },
+    actingRole: "organization_admin",
+    target: { type: "bulk_action", id: "b0b0b0b0-0000-4000-8000-000000000001" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: null,
+    entraTenantId: null,
+    details,
+  });
+  const cleanup = "app_registrations.clean_up_expired";
+
+  it("names the group and its actions", () => {
+    expect(auditGroupLabel("bulk_actions")).toBe("Bulk actions");
+    expect(auditActionLabel("bulk_action.started")).toBe("Bulk action started");
+    expect(auditActionLabel("bulk_action.stopped")).toBe("Bulk action stopped");
+    expect(auditActionLabel("bulk_action.finished")).toBe("Bulk action finished");
+  });
+
+  it("says what it does and how many rows, as its result line will", () => {
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", {
+          action: cleanup,
+          rows: 596,
+          skipped: 290,
+          clientSecrets: 668,
+        }),
+      ),
+    ).toBe("Started cleaning up expired client secrets on 596 app registrations, skipping 290");
+    expect(
+      describeAuditEntry(bulk("bulk_action.started", { action: cleanup, rows: 1, skipped: 0 })),
+    ).toBe("Started cleaning up expired client secrets on 1 app registration");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", { action: cleanup, done: 412, notStarted: 184, failed: 0 }),
+      ),
+    ).toBe(
+      "Stopped cleaning up expired client secrets: 412 app registrations done, 184 not started",
+    );
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", {
+          action: cleanup,
+          done: 593,
+          failed: 3,
+          clientSecretsDeleted: 1012,
+        }),
+      ),
+    ).toBe("Cleaned up 1,012 expired client secrets on 593 app registrations; 3 failed");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", {
+          action: cleanup,
+          done: 2,
+          failed: 0,
+          clientSecretsDeleted: 3,
+        }),
+      ),
+    ).toBe("Cleaned up 3 expired client secrets on 2 app registrations");
+  });
+
+  it("says a bulk Claim's Team, and its rows as app registrations", () => {
+    const claim = "app_registrations.claim";
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", { action: claim, rows: 42, skipped: 3, team: "Payments" }),
+      ),
+    ).toBe("Started claiming 42 app registrations for the Payments Team, skipping 3");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", {
+          action: claim,
+          done: 12,
+          notStarted: 30,
+          failed: 0,
+          team: "Payments",
+        }),
+      ),
+    ).toBe("Stopped claiming for the Payments Team: 12 app registrations claimed, 30 not started");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: claim, done: 1, failed: 2, team: "Payments" }),
+      ),
+    ).toBe("Claimed 1 app registration for the Payments Team; 2 failed");
+  });
+
+  it("says a bulk Request's Team, and its rows as app registrations", () => {
+    const request = "app_registrations.request";
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", { action: request, rows: 6, skipped: 1, team: "Payments" }),
+      ),
+    ).toBe("Started requesting 6 app registrations for the Payments Team, skipping 1");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", {
+          action: request,
+          done: 2,
+          notStarted: 4,
+          failed: 0,
+          team: "Payments",
+        }),
+      ),
+    ).toBe(
+      "Stopped requesting for the Payments Team: 2 app registrations requested, 4 not started",
+    );
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: request, done: 6, failed: 0, team: "Payments" }),
+      ),
+    ).toBe("Requested 6 app registrations for the Payments Team");
+  });
+
+  it("says a bulk Approve, Deny or Cancel's rows as requests", () => {
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", { action: "requests.approve", rows: 40, skipped: 2 }),
+      ),
+    ).toBe("Started approving 40 requests, skipping 2");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", { action: "requests.deny", done: 1, notStarted: 4, failed: 0 }),
+      ),
+    ).toBe("Stopped denying requests: 1 request denied, 4 not started");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: "requests.cancel", done: 5, failed: 1 }),
+      ),
+    ).toBe("Cancelled 5 requests; 1 failed");
+  });
+
+  it("says a bulk Delete's rows as Teams", () => {
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", { action: "teams.delete", rows: 3, skipped: 1 }),
+      ),
+    ).toBe("Started deleting 3 Teams, skipping 1");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", { action: "teams.delete", rows: 1, skipped: 0 }),
+      ),
+    ).toBe("Started deleting 1 Team");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", { action: "teams.delete", done: 1, notStarted: 2, failed: 0 }),
+      ),
+    ).toBe("Stopped deleting Teams: 1 Team deleted, 2 not started");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: "teams.delete", done: 3, failed: 1 }),
+      ),
+    ).toBe("Deleted 3 Teams; 1 failed");
+  });
+
+  it("says a bulk Remove's Team or the Organization, and a Revoke's or a Resend's Invitations", () => {
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", {
+          action: "team_members.remove",
+          rows: 12,
+          skipped: 1,
+          team: "Payments",
+        }),
+      ),
+    ).toBe("Started removing 12 members from the Payments Team, skipping 1");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", {
+          action: "team_members.remove",
+          done: 3,
+          notStarted: 4,
+          failed: 0,
+          team: "Payments",
+        }),
+      ),
+    ).toBe("Stopped removing members from the Payments Team: 3 members removed, 4 not started");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: "members.remove", done: 1, failed: 2 }),
+      ),
+    ).toBe("Removed 1 member from the Organization; 2 failed");
+    expect(
+      describeAuditEntry(bulk("bulk_action.started", { action: "invitations.revoke", rows: 8 })),
+    ).toBe("Started revoking 8 Invitations");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", {
+          action: "invitations.resend",
+          done: 1,
+          notStarted: 2,
+          failed: 0,
+        }),
+      ),
+    ).toBe("Stopped resending Invitations: 1 Invitation resent, 2 not started");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.finished", { action: "invitations.resend", done: 8, failed: 0 }),
+      ),
+    ).toBe("Resent 8 Invitations");
+  });
+});

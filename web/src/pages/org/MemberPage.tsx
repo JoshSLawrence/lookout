@@ -1,16 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
-  ApiError,
   type AccountSummary,
   type MemberDetail,
   type OwnershipTransfer,
+  isNotFound,
+  loadFailed,
 } from "../../api/client";
 import {
   memberQuery,
-  orgQuery,
+  patchListedMember,
   previewOwnershipTransfer,
   removeMember,
   transferOwnership,
@@ -39,7 +40,8 @@ import {
 } from "../../components/ui";
 import { MemberSearch } from "../../components/MemberSearch";
 import { describeTransferTeam, roleLabel, teamRoleLabel } from "../../labels";
-import { AdminsOnly } from "./MembersPage";
+import { AdminsOnly } from "./AdminGate";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -53,12 +55,19 @@ export function MemberPage() {
   if (accountId === undefined) {
     throw new Error("MemberPage is only for /o/$orgSlug/members/$accountId");
   }
-  const org = useQuery(orgQuery(orgSlug));
-  const isAdmin = org.data?.role === "admin";
+  const isAdmin = useOrg().role === "admin";
   // A member's page is for Organization admins (ADR-0012).
   const detail = useQuery({ ...memberQuery(orgSlug, accountId), enabled: isAdmin });
+  // Whatever changes them here is in the member directory Back returns to:
+  // as they're loaded afresh, not from a cache that may be older than the
+  // list's (lists-at-scale.md §4.5).
+  const queryClient = useQueryClient();
+  const loaded = detail.isFetchedAfterMount && !detail.isRefetchError ? detail.data : undefined;
+  useEffect(() => {
+    if (loaded) patchListedMember(queryClient, orgSlug, loaded.member, { own: false });
+  }, [queryClient, orgSlug, loaded]);
 
-  if (org.data && !isAdmin) return <AdminsOnly title="Member" />;
+  if (!isAdmin) return <AdminsOnly title="Member" />;
   if (detail.isPending) {
     return (
       <main className={`${pageWidth} py-8`}>
@@ -66,11 +75,14 @@ export function MemberPage() {
       </main>
     );
   }
-  if (detail.isError) {
-    const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+  // A reload that fails for a moment leaves the page, and any dialog open on
+  // it, as it was.
+  if (loadFailed(detail) || detail.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
-        <PageHeader title={notFound ? "Member not found" : "Couldn’t load the member"} />
+        <PageHeader
+          title={isNotFound(detail.error) ? "Member not found" : "Couldn’t load the member"}
+        />
         <ErrorAlert error={detail.error} />
       </main>
     );
@@ -103,17 +115,21 @@ export function MemberPage() {
           </>
         }
         actions={
-          isAdmin && (
-            <RemoveDialog
-              orgSlug={orgSlug}
-              detail={detail.data}
-              exclude={exclude}
-              key={`remove-${accountId}`}
-            />
-          )
+          <RemoveDialog
+            orgSlug={orgSlug}
+            detail={detail.data}
+            exclude={exclude}
+            key={`remove-${accountId}`}
+          />
         }
       />
 
+      {/* A reload that keeps failing: what's shown is what last loaded. */}
+      {detail.error && (
+        <div className="mb-5">
+          <ErrorAlert error={detail.error} />
+        </div>
+      )}
       <Section title="Teams" className="mt-0">
         {teams.length === 0 ? (
           <EmptyState title="Not on any Team">
@@ -146,16 +162,14 @@ export function MemberPage() {
         )}
       </Section>
 
-      {isAdmin && (
-        <div className="mt-7">
-          <TransferSection
-            orgSlug={orgSlug}
-            detail={detail.data}
-            exclude={exclude}
-            key={`transfer-${accountId}`}
-          />
-        </div>
-      )}
+      <div className="mt-7">
+        <TransferSection
+          orgSlug={orgSlug}
+          detail={detail.data}
+          exclude={exclude}
+          key={`transfer-${accountId}`}
+        />
+      </div>
     </main>
   );
 }

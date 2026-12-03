@@ -230,7 +230,7 @@ func TestPageObjectsTakeOneQuery(t *testing.T) {
 			},
 		})
 		// And the kinds named by target, by an Account.
-		for _, typ := range []string{audit.TargetClaimRequest, audit.TargetInvitation, audit.TargetSubscription, audit.TargetOrganization} {
+		for _, typ := range []string{audit.TargetClaimRequest, audit.TargetInvitation, audit.TargetSubscription, audit.TargetBulkAction, audit.TargetOrganization} {
 			id := uuid.NewString()
 			if typ == audit.TargetOrganization {
 				id = s.org.String()
@@ -340,6 +340,7 @@ func TestPageObjectsOfEveryKind(t *testing.T) {
 			}}
 		}},
 		{"claim_request", our.claims[0], their.claims[0], uuid.New(), byTarget(audit.TargetClaimRequest)},
+		{"transfer_request", our.transfers[0], their.transfers[0], uuid.New(), byTarget(audit.TargetTransferRequest)},
 		{"membership_request", our.memberships[0], their.memberships[0], uuid.New(), byTarget(audit.TargetMembershipRequest)},
 		{"invitation", our.invitations[0], their.invitations[0], uuid.New(), byTarget(audit.TargetInvitation)},
 		{"extra_address", our.teamExtras[0], their.teamExtras[0], uuid.New(), byDetail("extraAddressId")},
@@ -348,6 +349,8 @@ func TestPageObjectsOfEveryKind(t *testing.T) {
 		// A Team's settings are named by the Team.
 		{"team_settings", our.teams[0], their.teams[0], uuid.New(), byDetail("teamId")},
 		{"subscription", our.subscriptions[0], their.subscriptions[0], uuid.New(), byTarget(audit.TargetSubscription)},
+		// A bulk action, which the reader prepared; one purged is gone.
+		{"bulk_action", our.bulkActions[0], their.bulkActions[0], uuid.New(), byTarget(audit.TargetBulkAction)},
 	}
 	// Every kind has a case, but the Organization's settings, which
 	// TestPageObjectsOfferTheOrganization covers.
@@ -539,7 +542,8 @@ func TestPageObjectsOfferADeletedTeamsRequests(t *testing.T) {
 // The kinds whose reader depends on the object are offered as the
 // Requests list, a Team's tabs and the Notifications page show them: to a
 // member who isn't an Organization admin, a claim request of one of their
-// Teams, or their own; a Membership request to join a Team they own, or
+// Teams, or their own; a Transfer request from or to one of their Teams, or
+// their own; a Membership request to join a Team they own, or
 // their own; the settings of their own Teams, and not another's; the extra
 // addresses of the Teams they own; and their own Subscription. Never an
 // Invitation, the Organization's settings, its digest's extra addresses or
@@ -557,6 +561,8 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 	owner, reader, admin := rows.members[0], rows.members[1], rows.members[2]
 	onTeam, owned, otherTeam := rows.teams[0], rows.teams[1], rows.teams[2]
 	readerClaim, readerRequest, readerSubscription, adminSubscription := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	readerBulkAction := uuid.New()
+	readerTransfer, toReaderTeam := uuid.New(), uuid.New()
 	for _, step := range []struct {
 		sql  string
 		args []any
@@ -570,8 +576,18 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			VALUES ($1, $2, $3, $4, 'Other', $5, 'Mine', 'denied', now())`, []any{readerClaim, org, rows.apps[2], otherTeam, reader}},
 		{`INSERT INTO membership_requests (id, organization_id, team_id, team_name, requested_by) VALUES ($1, $2, $3, 'Other', $4)`,
 			[]any{readerRequest, org, otherTeam, reader}},
+		// A Transfer request they sent, from the Team they're not on, and
+		// one from that Team to the Team they're on.
+		{`INSERT INTO transfer_requests (id, organization_id, app_registration_id, from_team_id, from_team_name, to_team_id,
+				to_team_name, requested_by, status, decided_at)
+			VALUES ($1, $3, $4, $5, 'Other', NULL, 'Elsewhere', $6, 'cancelled', now()),
+				($2, $3, $4, $5, 'Other', $7, 'Ours', $8, 'declined', now())`,
+			[]any{readerTransfer, toReaderTeam, org, rows.apps[2], otherTeam, reader, onTeam, owner}},
 		{`INSERT INTO subscriptions (id, organization_id, account_id, event_kinds) VALUES ($1, $3, $4, ARRAY['rotated']), ($2, $3, $5, ARRAY['rotated'])`,
 			[]any{readerSubscription, adminSubscription, org, reader, admin}},
+		{`INSERT INTO bulk_actions (id, organization_id, account_id, action, selection, expired_before, status, started_at, ended_at)
+			VALUES ($1, $2, $3, 'app_registrations.clean_up_expired', '{}', now(), 'finished', now(), now())`,
+			[]any{readerBulkAction, org, reader}},
 	} {
 		if _, err := d.Owner.Exec(ctx, step.sql, step.args...); err != nil {
 			t.Fatalf("%s: %v", step.sql, err)
@@ -590,9 +606,11 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 	}
 	targets := map[string][]uuid.UUID{
 		audit.TargetClaimRequest:      append(slices.Clone(rows.claims), readerClaim),
+		audit.TargetTransferRequest:   append(slices.Clone(rows.transfers), readerTransfer, toReaderTeam),
 		audit.TargetMembershipRequest: append(slices.Clone(rows.memberships), readerRequest),
 		audit.TargetSubscription:      append(slices.Clone(rows.subscriptions), readerSubscription, adminSubscription),
 		audit.TargetInvitation:        rows.invitations,
+		audit.TargetBulkAction:        append(slices.Clone(rows.bulkActions), readerBulkAction),
 		audit.TargetOrganization:      {org},
 	}
 	for typ, ids := range targets {
@@ -646,6 +664,9 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			"client_secret":    sorted(rows.secrets[0]),
 			// On their Team, of the Team they own, and their own to another.
 			"claim_request": sorted(rows.claims[0], rows.claims[1], readerClaim),
+			// From either of their Teams, to one of them, and their own;
+			// not the other Team's to elsewhere.
+			"transfer_request": sorted(rows.transfers[0], rows.transfers[1], readerTransfer, toReaderTeam),
 			// Of the Team they own, and their own; not of the Team they're
 			// only a Team member of.
 			"membership_request": sorted(rows.memberships[1], readerRequest),
@@ -654,6 +675,8 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			// The Team they own's only.
 			"extra_address": sorted(rows.teamExtras[1]),
 			"subscription":  sorted(readerSubscription),
+			// The one they prepared, and not another member's.
+			"bulk_action": sorted(readerBulkAction),
 		})
 	})
 	t.Run("an Organization admin on no Team", func(t *testing.T) {
@@ -664,6 +687,7 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			"entra_tenant":       sorted(rows.tenants[0]),
 			"client_secret":      sorted(rows.secrets[0]),
 			"claim_request":      sorted(append(slices.Clone(rows.claims), readerClaim)...),
+			"transfer_request":   sorted(append(slices.Clone(rows.transfers), readerTransfer, toReaderTeam)...),
 			"membership_request": sorted(append(slices.Clone(rows.memberships), readerRequest)...),
 			"team_settings":      sorted(rows.teams...),
 			"extra_address":      sorted(append(slices.Clone(rows.teamExtras), rows.orgExtras...)...),
@@ -671,6 +695,8 @@ func TestPageObjectsFollowTheReader(t *testing.T) {
 			"organization":       sorted(org),
 			// Their own, and not another member's.
 			"subscription": sorted(adminSubscription),
+			// Everyone's, as the result page is.
+			"bulk_action": sorted(append(slices.Clone(rows.bulkActions), readerBulkAction)...),
 		})
 	})
 }

@@ -63,11 +63,14 @@ func (q *Queries) GetNoteForUpdate(ctx context.Context, arg GetNoteForUpdatePara
 const getNoteTarget = `-- name: GetNoteTarget :one
 SELECT a.display_name AS app_registration_name, s.display_name AS client_secret_name, s.key_id AS client_secret_key_id,
     b.vault_uri AS binding_vault_uri, b.key_vault_secret_name AS binding_key_vault_secret_name,
-    a.entra_tenant_id, c.team_id
+    v.id AS binding_registered_vault_id, v.name AS binding_registered_vault_name,
+    a.entra_tenant_id, c.team_id, tm.name AS team_name
 FROM app_registrations a
 LEFT JOIN claims c ON c.app_registration_id = a.id
+LEFT JOIN teams tm ON tm.id = c.team_id
 LEFT JOIN client_secrets s ON s.app_registration_id = a.id AND s.id = $1::uuid
 LEFT JOIN rotation_bindings b ON b.app_registration_id = a.id AND b.id = $2::uuid
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
 WHERE a.organization_id = $3 AND a.id = $4
   AND ($1::uuid IS NULL OR s.id IS NOT NULL)
   AND ($2::uuid IS NULL OR b.id IS NOT NULL)
@@ -81,20 +84,24 @@ type GetNoteTargetParams struct {
 }
 
 type GetNoteTargetRow struct {
-	AppRegistrationName       string
-	ClientSecretName          *string
-	ClientSecretKeyID         *uuid.UUID
-	BindingVaultUri           *string
-	BindingKeyVaultSecretName *string
-	EntraTenantID             uuid.UUID
-	TeamID                    *uuid.UUID
+	AppRegistrationName        string
+	ClientSecretName           *string
+	ClientSecretKeyID          *uuid.UUID
+	BindingVaultUri            *string
+	BindingKeyVaultSecretName  *string
+	BindingRegisteredVaultID   *uuid.UUID
+	BindingRegisteredVaultName *string
+	EntraTenantID              uuid.UUID
+	TeamID                     *uuid.UUID
+	TeamName                   *string
 }
 
 // The app registration, or one of its client secrets or Rotation
 // bindings, that a Note is on, named as the audit log records it. No row
 // means the Organization has no such app registration, client secret or
-// binding. team_id is the Team that claims the app registration, if one
-// does.
+// binding. team_id and team_name are the Team that claims the app
+// registration, if one does. A binding is named by its vault too: its
+// Registered vault, if it's on one, and its vault URI.
 func (q *Queries) GetNoteTarget(ctx context.Context, arg GetNoteTargetParams) (GetNoteTargetRow, error) {
 	row := q.db.QueryRow(ctx, getNoteTarget,
 		arg.ClientSecretID,
@@ -109,8 +116,11 @@ func (q *Queries) GetNoteTarget(ctx context.Context, arg GetNoteTargetParams) (G
 		&i.ClientSecretKeyID,
 		&i.BindingVaultUri,
 		&i.BindingKeyVaultSecretName,
+		&i.BindingRegisteredVaultID,
+		&i.BindingRegisteredVaultName,
 		&i.EntraTenantID,
 		&i.TeamID,
+		&i.TeamName,
 	)
 	return i, err
 }

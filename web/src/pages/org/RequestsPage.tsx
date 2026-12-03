@@ -1,17 +1,33 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Check, CheckCheck, Inbox, SearchX, Send, X } from "lucide-react";
-import { Fragment, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import type { RequestList, RequestListItem } from "../../api/client";
 import {
   cancelClaimRequest,
   cancelMembershipRequest,
-  claimRequestsQuery,
+  cancelTransferRequest,
+  declineTransferRequest,
   decideClaimRequest,
   decideMembershipRequest,
-  membershipRequestsQuery,
+  removeListedRequest,
+  requestCountsQuery,
+  requestKey,
+  requestListQuery,
+  teamQuery,
+  type RequestFilters,
 } from "../../api/queries";
-import { JUSTIFICATION_MAX_LENGTH } from "../../components/Claims";
+import {
+  approveRequests,
+  cancelRequests,
+  denyRequests,
+  requestsMatchWhat,
+} from "../../bulkActions";
+import { BulkLines } from "../../components/BulkActions";
+import { useBulkSelection } from "../../components/BulkSelection";
+import { CloseMatchesNote, SearchedListStatus } from "../../components/SearchedList";
+import { AcceptTransferDialog, JUSTIFICATION_MAX_LENGTH } from "../../components/Claims";
 import {
   ActionGroup,
   Button,
@@ -23,11 +39,16 @@ import {
   ErrorAlert,
   Expander,
   Field,
-  ListStatus,
+  Highlight,
+  ListBody,
+  ListFoot,
+  Name,
   PageHeader,
+  SearchBox,
   Section,
   Pill,
-  SkeletonRows,
+  SelectCell,
+  SelectionBar,
   Table,
   Tabs,
   Textarea,
@@ -41,37 +62,50 @@ import {
   useToast,
   type Column,
   type PillTone,
+  type TableSelection,
 } from "../../components/ui";
 import { controlMotion } from "../../components/ui/styles";
-import { claimRequestStatusLabel } from "../../labels";
+import { requestStatusLabel } from "../../labels";
 import {
-  filterRequests,
-  mergeRequests,
-  partitionRequests,
+  requestItem,
   requestKindLabel,
   requestKindPlural,
   requestName,
+  requestSearchFields,
+  requestTeam,
   requestText,
+  requestTextName,
   requesterName,
-  toDecideCount,
   validateRequestsSearch,
   type RequestItem,
   type RequestKind,
   type RequestsSearch,
   type RequestsTab,
 } from "../../requests";
+import { cutToMaxLength } from "../../search";
 import { useEntryOpen } from "../../useEntryOpen";
+import { usePagedList, type PagedList } from "../../usePagedList";
+import { useSearchedList } from "../../useSearchedList";
 import { useReplaceSearch } from "../../useUrlSearch";
+import { trimmedSearch } from "../../useUrlSearchBox";
+import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useUrlTab } from "../../useUrlTab";
+import { type Selection } from "../../useSelection";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
 
-const kindTones: Record<RequestKind, PillTone> = { claim: "info", membership: "neutral" };
+const kindTones: Record<RequestKind, PillTone> = {
+  claim: "info",
+  membership: "neutral",
+  transfer: "accent",
+};
 
 const outcomeTones: Record<RequestItem["request"]["status"], PillTone> = {
   pending: "warning",
   approved: "success",
+  accepted: "success",
   denied: "danger",
+  declined: "danger",
   cancelled: "neutral",
 };
 
@@ -84,17 +118,25 @@ const actionsColumn: Column = {
 
 /**
  * A table of requests: those to decide, your own, your Teams' others
- * (beside your own, on Yours), or the decided ones.
+ * (beside your own, on Yours), or the decided ones. Each is its own list,
+ * as the API pages it.
  */
 type Variant = RequestsTab | "teams";
 
 /** Narrower than this, a table keeps only the Request column and what it can't do without. */
 const NARROW_WIDTH = 640;
 
+/**
+ * The Request column takes the spare width, as it holds the name
+ * (direction.md, Names): every other column is as wide as its content, and
+ * Requested by 170px, its name two lines at most.
+ */
+const requestColumn: Column = { label: "Request", className: "w-full" };
+
 const wideColumns: Record<Variant, Column[]> = {
-  decide: [expanderColumn, "Request", "Requested by", "Submitted", actionsColumn],
-  yours: [expanderColumn, "Request", "Status", "Submitted", actionsColumn],
-  teams: [expanderColumn, "Request", "Requested by", "Submitted"],
+  decide: [expanderColumn, requestColumn, "Requested by", "Submitted", actionsColumn],
+  yours: [expanderColumn, requestColumn, "Status", "Submitted", actionsColumn],
+  teams: [expanderColumn, requestColumn, "Requested by", "Submitted"],
   decided: ["Request", "Outcome", "Decided", "Reason"],
 };
 
@@ -114,73 +156,96 @@ const tableLabels: Record<Variant, string> = {
   decided: "Decided requests",
 };
 
-/** After a Request changes, reload what shows Requests, Teams and claims. */
+/** Each list's count in GET requests/counts. */
+const countOf = {
+  decide: "toDecide",
+  yours: "yours",
+  teams: "teams",
+  decided: "decided",
+} as const satisfies Record<Variant, string>;
+
+/**
+ * After a Request changes, take it out of the lists at once, however many
+ * pages they show, then reload what shows Requests, Teams and claims: the
+ * lists that page are checked, not loaded again whole (lists-at-scale.md
+ * §4.5). Without a request, as after a refusal, only the reload.
+ */
 function useReloadRequests(orgSlug: string) {
   const queryClient = useQueryClient();
-  return async () => {
+  return async (changed?: RequestItem) => {
+    if (changed) removeListedRequest(queryClient, orgSlug, `${changed.kind}:${changed.request.id}`);
     await Promise.all(
-      ["claim-requests", "membership-requests", "teams", "app-registrations"].map((key) =>
+      ["requests", "teams", "app-registrations"].map((key) =>
         queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, key] }),
       ),
     );
   };
 }
 
+/** The filters and search as the API takes them, leaving out those not set. */
+function filtersOf({ kind, teamId, q }: RequestsSearch): RequestFilters {
+  return {
+    ...(kind === undefined ? {} : { kind }),
+    ...(teamId === undefined ? {} : { teamId }),
+    ...(q === undefined ? {} : { q }),
+  };
+}
+
 /**
  * The Requests view, for every Organization member: the pending Claim
- * requests and Membership requests they may decide, the ones they or
- * their Teams submitted, and the decided ones. It merges the two kinds'
- * lists; the API says which ones the Account may approve, deny or cancel.
- * The tab and filters live in the URL, so the Team page can link straight
- * to the requests to join one Team.
+ * requests, Membership requests and Transfer requests they may decide,
+ * the ones they or their Teams submitted, and the decided ones. The API
+ * lists every kind
+ * together, a tab at a time, a page at a time, and counts each tab; it
+ * says which ones the Account may approve, deny or cancel. The tab, the
+ * filters and the search live in the URL, so the Team page can link
+ * straight to the requests to join one Team (lists-at-scale.md §6.4).
  */
 export function RequestsPage() {
   const orgSlug = useOrgSlug();
   const search = validateRequestsSearch(useSearch({ strict: false }));
   // The open tab lives in the URL, and a tab opens an entry; the filters
-  // are the page's, and stay as each tab opens.
+  // and the search are the page's, and stay as each tab opens.
   const [tab, openTab] = useUrlTab(search.tab, "decide", {
     kind: search.kind,
     teamId: search.teamId,
+    q: search.q,
   });
   const replaceSearch = useReplaceSearch();
   // A filter changes the entry it's on, and leaves the page where it is.
-  const setFilters = (next: Omit<RequestsSearch, "tab">) => {
+  const setFilters = (next: Pick<RequestsSearch, "kind" | "teamId">) => {
     void replaceSearch((prev) => ({ ...prev, kind: next.kind, teamId: next.teamId }), {
       keepScroll: true,
     });
   };
+  const box = useSearchBox({
+    search: search.q,
+    onSearch: (q) => {
+      void replaceSearch((prev) => ({ ...prev, q }), { keepScroll: true });
+    },
+  });
+  const searchInput = useRef<HTMLInputElement>(null);
+  // What's typed, as it's searched for.
+  const typed = trimmedSearch(cutToMaxLength(box.text));
+  const filters = filtersOf(search);
+  const unsearched = filtersOf({ ...search, q: undefined });
 
-  const claimPending = useQuery(claimRequestsQuery(orgSlug, "pending"));
-  const claimDecided = useQuery(claimRequestsQuery(orgSlug, "decided"));
-  const membershipPending = useQuery(membershipRequestsQuery(orgSlug, "pending"));
-  const membershipDecided = useQuery(membershipRequestsQuery(orgSlug, "decided"));
-
-  const all = partitionRequests(
-    mergeRequests(claimPending.data ?? [], membershipPending.data ?? []),
-    mergeRequests(claimDecided.data ?? [], membershipDecided.data ?? []),
-  );
-  const shown = {
-    decide: filterRequests(all.decide, search),
-    yours: filterRequests(all.yours, search),
-    teams: filterRequests(all.teams, search),
-    decided: filterRequests(all.decided, search),
-  };
-  const pendingLoading = claimPending.isPending || membershipPending.isPending;
-  const decidedLoading = claimDecided.isPending || membershipDecided.isPending;
-  const pendingError = claimPending.error ?? membershipPending.error;
-  const decidedError = claimDecided.error ?? membershipDecided.error;
-  const toDecide = toDecideCount(claimPending.data, membershipPending.data);
-  const teamName =
-    search.teamId === undefined
-      ? undefined
-      : ([...all.decide, ...all.yours, ...all.teams, ...all.decided].find(
-          (r) => r.request.team.id === search.teamId,
-        )?.request.team.name ?? "A Team");
-  const filtered = search.kind !== undefined || search.teamId !== undefined;
-  const clearFilters = () => {
-    setFilters({});
-  };
+  // Each tab's count, for the filters and the search; the header's, for
+  // none; and, while there's a search, each tab's for the filters alone,
+  // which a search is of. With nothing set, they're one request.
+  const counts = useQuery(requestCountsQuery(orgSlug, filters));
+  const all = useQuery(requestCountsQuery(orgSlug));
+  const whole = useQuery({
+    ...requestCountsQuery(orgSlug, unsearched),
+    enabled: search.q !== undefined || typed !== undefined,
+  });
+  const toDecide = all.data?.toDecide ?? 0;
+  // The Team a link filters by, named as it's called now.
+  const team = useQuery({
+    ...teamQuery(orgSlug, search.teamId ?? ""),
+    enabled: search.teamId !== undefined,
+  });
+  const teamName = search.teamId === undefined ? undefined : (team.data?.name ?? "A Team");
   // One dialog for the page rather than one per row, so it outlasts the
   // row it decides, which leaves the table once decided.
   const [deciding, setDeciding] = useState<{ item: RequestItem; decision: Decision } | null>(null);
@@ -189,58 +254,31 @@ export function RequestsPage() {
     setDeciding({ item, decision });
     setDialogOpen(true);
   };
+  // A panel loads once it's first opened, then keeps its state.
+  const [opened, setOpened] = useState<ReadonlySet<RequestsTab>>(() => new Set([tab]));
+  if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
 
-  const panel = (t: RequestsTab, loading: boolean, error: Error | null) => (
-    <>
-      <ErrorAlert error={error} />
-      <ListStatus
-        count={loading ? undefined : shown[t].length}
-        noun="request"
-        qualifiers={[search.kind !== undefined && requestKindPlural[search.kind], teamName]}
+  const panel = (t: RequestsTab) =>
+    opened.has(t) && (
+      <RequestsPanel
+        orgSlug={orgSlug}
+        tab={t}
+        search={search}
+        filters={filters}
+        typed={typed}
+        box={box}
+        searchInput={searchInput}
+        teamName={teamName}
+        wholeCount={search.q === undefined ? undefined : whole.data?.[countOf[t]]}
+        searchingCount={(search.q === undefined ? counts.data : whole.data)?.[countOf[t]]}
+        onClearFilters={() => {
+          setFilters({});
+        }}
+        onDecide={onDecide}
       />
-      {loading ? (
-        <>
-          <p className="sr-only">Loading requests…</p>
-          <Table head={wideColumns[t]}>
-            <SkeletonRows columns={wideColumns[t].length} />
-          </Table>
-        </>
-      ) : shown[t].length === 0 ? (
-        filtered ? (
-          <EmptyState
-            icon={SearchX}
-            title="No requests match these filters"
-            action={
-              <Button variant="primary" size="sm" onClick={clearFilters}>
-                Clear filters
-              </Button>
-            }
-          >
-            Clear them to see every request on this tab.
-          </EmptyState>
-        ) : (
-          <NothingYet orgSlug={orgSlug} tab={t} />
-        )
-      ) : (
-        <RequestsTable orgSlug={orgSlug} variant={t} requests={shown[t]} onDecide={onDecide} />
-      )}
-      {/* Beside your own, your Teams' other pending requests, which only
-          their submitters can cancel. */}
-      {t === "yours" && !loading && shown.teams.length > 0 && (
-        <Section
-          title="Your Teams’ pending requests"
-          description="Requests your Teams’ other members submitted, waiting for a decision. Only whoever submitted one can cancel it."
-        >
-          <RequestsTable
-            orgSlug={orgSlug}
-            variant="teams"
-            requests={shown.teams}
-            onDecide={onDecide}
-          />
-        </Section>
-      )}
-    </>
-  );
+    );
+  const tabCount = (t: RequestsTab) =>
+    counts.data === undefined ? {} : { count: counts.data[countOf[t]] };
 
   return (
     <main className={`${pageWidth} py-8`}>
@@ -249,11 +287,19 @@ export function RequestsPage() {
         pills={
           toDecide > 0 && (
             <Pill tone="warning" dot>
-              {toDecide} to decide
+              {toDecide.toLocaleString()} to decide
             </Pill>
           )
         }
-        description="Claim requests for app registrations a Team isn’t an Entra owner of, and Membership requests from people who want to join a Team. You see what you can decide, what you submitted, and what’s been decided."
+        description="Requests to claim or transfer an app registration, or to join a Team."
+      />
+      <SearchBox
+        box={box}
+        label="Search requests"
+        placeholder="Search requests…"
+        searching={typed !== undefined && typed !== search.q}
+        inputRef={searchInput}
+        className="mb-3"
       />
       <Filters
         search={search}
@@ -262,6 +308,8 @@ export function RequestsPage() {
           setFilters({ kind: next.kind, teamId: next.teamId });
         }}
       />
+      <ErrorAlert error={counts.error} />
+      <BulkLines orgSlug={orgSlug} of="requests" />
       <Tabs
         label="Requests"
         value={tab}
@@ -269,44 +317,285 @@ export function RequestsPage() {
           openTab(v as RequestsTab);
         }}
         tabs={[
-          {
-            value: "decide",
-            label: "To decide",
-            ...(pendingLoading ? {} : { count: shown.decide.length }),
-            content: panel("decide", pendingLoading, pendingError),
-          },
-          {
-            value: "yours",
-            label: "Yours",
-            ...(pendingLoading ? {} : { count: shown.yours.length }),
-            content: panel("yours", pendingLoading, pendingError),
-          },
-          {
-            value: "decided",
-            label: "Decided",
-            content: panel("decided", decidedLoading, decidedError),
-          },
+          { value: "decide", label: "To decide", ...tabCount("decide"), content: panel("decide") },
+          { value: "yours", label: "Yours", ...tabCount("yours"), content: panel("yours") },
+          { value: "decided", label: "Decided", ...tabCount("decided"), content: panel("decided") },
         ]}
       />
-      {deciding && (
-        <DecideDialog
-          // A fresh reason and error for each request and decision.
-          key={`${deciding.item.request.id}:${deciding.decision}`}
-          orgSlug={orgSlug}
-          item={deciding.item}
-          decision={deciding.decision}
-          open={dialogOpen}
-          onOpenChange={setDialogOpen}
-        />
-      )}
+      {deciding &&
+        (deciding.item.kind === "transfer" && deciding.decision === "approve" ? (
+          <AcceptTransferDialog
+            key={`${deciding.item.request.id}:accept`}
+            orgSlug={orgSlug}
+            request={deciding.item.request}
+            open={dialogOpen}
+            onOpenChange={setDialogOpen}
+          />
+        ) : (
+          <DecideDialog
+            // A fresh reason and error for each request and decision.
+            key={`${deciding.item.request.id}:${deciding.decision}`}
+            orgSlug={orgSlug}
+            item={deciding.item}
+            decision={deciding.decision}
+            open={dialogOpen}
+            onOpenChange={setDialogOpen}
+          />
+        ))}
     </main>
   );
 }
 
+/** One of the view's lists, a page at a time, as the API lists it. */
+function useRequestList(
+  orgSlug: string,
+  list: Variant,
+  filters: RequestFilters,
+): PagedList<RequestListItem, RequestList> {
+  return usePagedList("requests", (rows) => requestListQuery(orgSlug, list, filters, rows), {
+    items: (p) => p.requests,
+    total: (p) => p.total,
+    noun: { one: "request", many: "requests" },
+    id: requestKey,
+    // Each tab, and Your Teams' section, keeps how many it showed apart.
+    part: list,
+  });
+}
+
+/** A list's rows, as they're to be drawn while a search is out (useSearchedList). */
+function useShownRequests(
+  paged: PagedList<RequestListItem, RequestList>,
+  q: string | undefined,
+  typed: string | undefined,
+) {
+  return useSearchedList(paged, {
+    q,
+    typed,
+    fields: (r) => requestSearchFields(requestItem(r)),
+  });
+}
+
 /**
- * The kind filter, as a row of chips, All, Claim requests and Membership
- * requests, and the Team filter, when a link set one, as a chip that
- * removes it.
+ * One tab: its status line, which counts the whole tab, the table, a page
+ * at a time, and its foot. Yours has your Teams' other pending requests
+ * beside your own, as a list of their own.
+ */
+function RequestsPanel({
+  orgSlug,
+  tab,
+  search,
+  filters,
+  typed,
+  box,
+  searchInput,
+  teamName,
+  wholeCount,
+  searchingCount,
+  onClearFilters,
+  onDecide,
+}: {
+  orgSlug: string;
+  tab: RequestsTab;
+  search: RequestsSearch;
+  filters: RequestFilters;
+  /** What's typed, as it's searched for. */
+  typed: string | undefined;
+  box: SearchBoxState;
+  searchInput: RefObject<HTMLInputElement | null>;
+  teamName: string | undefined;
+  /** With a search, how many are on the tab without it, once known. */
+  wholeCount: number | undefined;
+  /** What the status line counts while a search is out. */
+  searchingCount: number | undefined;
+  onClearFilters: () => void;
+  onDecide: (item: RequestItem, decision: Decision) => void;
+}) {
+  const q = search.q;
+  const paged = useRequestList(orgSlug, tab, filters);
+  const shown = useShownRequests(paged, q, typed);
+  const list = paged.query;
+  const total = paged.foot.total;
+  const qualifiers = [search.kind !== undefined && requestKindPlural[search.kind], teamName];
+  const filtered = search.kind !== undefined || search.teamId !== undefined;
+  const items = shown.items;
+  const root = useRef<HTMLDivElement>(null);
+
+  // Selection (bulk-actions.md §4, §5, slice 6), on To decide and Yours:
+  // any change to the tab's query, its page size included, starts afresh.
+  const selectable = tab === "decide" || tab === "yours";
+  // An action is there only if it applies to a selected row; with all
+  // that match, every row on the tab is one the person may decide, or
+  // cancel, as the tab is those (§3).
+  const bulk = useBulkSelection<RequestListItem>({
+    orgSlug,
+    queryKey: requestListQuery(orgSlug, tab, filters, paged.foot.rows).queryKey,
+    rows: selectable ? items : [],
+    id: requestKey,
+    // A request's key is its kind and ID; the API takes the ID.
+    sendId: (key) => key.slice(key.indexOf(":") + 1),
+    total,
+    what: requestsMatchWhat(search),
+    plural: "requests",
+    actions: (tab === "decide" ? [approveRequests, denyRequests] : [cancelRequests]).map((a) => ({
+      ...a,
+      applies: (r: RequestListItem) => a.applies(requestItem(r)),
+    })),
+    query: (except) => ({ requestQuery: { tab, ...filters }, except }),
+    afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
+  });
+  const selection = bulk.selection;
+  const status = (covered: boolean) => (
+    <SearchedListStatus
+      list={shown}
+      paged={paged}
+      noun="request"
+      whole={wholeCount}
+      searchingCount={searchingCount}
+      qualifiers={qualifiers}
+      covered={covered}
+    />
+  );
+  const head = selectable
+    ? [{ label: "Select", hidden: true, className: "w-10" }, ...wideColumns[tab]]
+    : wideColumns[tab];
+
+  return (
+    <div ref={root}>
+      <ErrorAlert error={list.error} />
+      {selectable ? (
+        <SelectionBar
+          status={status}
+          words={bulk.words}
+          label="Actions for the selected requests"
+          actions={bulk.barActions}
+          onSelectAll={selection.selectAllMatching}
+          onClear={selection.clear}
+        />
+      ) : (
+        <div className="mb-2.5">{status(false)}</div>
+      )}
+      {bulk.dialog}
+      <ListBody
+        rows={items}
+        failed={list.isError}
+        head={head}
+        label={tableLabels[tab]}
+        loading="Loading requests…"
+        empty={
+          !shown.narrowed &&
+          (q !== undefined ? (
+            <EmptyState
+              icon={SearchX}
+              title={`No request matches “${q}”`}
+              action={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    // Its button goes with the message: focus goes back to the box, as from the ✕.
+                    box.clear();
+                    searchInput.current?.focus();
+                  }}
+                >
+                  Clear search
+                </Button>
+              }
+            >
+              The search looks at who asked, the Team and the app registration.
+            </EmptyState>
+          ) : filtered ? (
+            <EmptyState
+              icon={SearchX}
+              title="No requests match these filters"
+              action={
+                <Button variant="primary" size="sm" onClick={onClearFilters}>
+                  Clear filters
+                </Button>
+              }
+            >
+              Clear them to see every request on this tab.
+            </EmptyState>
+          ) : (
+            <NothingYet orgSlug={orgSlug} tab={tab} />
+          ))
+        }
+      >
+        {(items) => (
+          <>
+            <CloseMatchesNote list={shown} />
+            <RequestsTable
+              orgSlug={orgSlug}
+              variant={tab}
+              requests={items}
+              mark={shown.mark}
+              onDecide={onDecide}
+              selection={selectable ? selection : undefined}
+            />
+          </>
+        )}
+      </ListBody>
+      {!shown.narrowed && <ListFoot foot={paged.foot} />}
+      {/* Beside your own, your Teams' other pending requests, which only
+          their submitters can cancel, but a Transfer request, which the
+          giving Team's owners can too. */}
+      {tab === "yours" && (
+        <TeamsRequests
+          orgSlug={orgSlug}
+          filters={filters}
+          q={q}
+          typed={typed}
+          onDecide={onDecide}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Under Yours, your Teams' other pending requests, which you may see but
+ * neither decide nor cancel, but a Transfer request from a Team you own,
+ * which you may cancel: a list of their own, paged the same way, and only
+ * there when it has any.
+ */
+function TeamsRequests({
+  orgSlug,
+  filters,
+  q,
+  typed,
+  onDecide,
+}: {
+  orgSlug: string;
+  filters: RequestFilters;
+  q: string | undefined;
+  typed: string | undefined;
+  onDecide: (item: RequestItem, decision: Decision) => void;
+}) {
+  const paged = useRequestList(orgSlug, "teams", filters);
+  const shown = useShownRequests(paged, q, typed);
+  if (shown.items === undefined || shown.items.length === 0) return null;
+  return (
+    <Section
+      title="Your Teams’ pending requests"
+      description="Requests your Teams’ other members submitted, waiting for a decision. Only whoever submitted one can cancel it, or, for a Transfer request, a Team owner of the Team it’s from."
+    >
+      <ErrorAlert error={paged.query.error} />
+      <CloseMatchesNote list={shown} />
+      <RequestsTable
+        orgSlug={orgSlug}
+        variant="teams"
+        requests={shown.items}
+        mark={shown.mark}
+        onDecide={onDecide}
+      />
+      {!shown.narrowed && <ListFoot foot={paged.foot} />}
+    </Section>
+  );
+}
+
+/**
+ * The kind filter, as a row of chips, All, Claim requests, Membership
+ * requests and Transfer requests, and the Team filter, when a link set
+ * one, as a chip that removes it.
  */
 function Filters({
   search,
@@ -321,6 +610,7 @@ function Filters({
     { kind: undefined, label: "All" },
     { kind: "claim", label: requestKindPlural.claim },
     { kind: "membership", label: requestKindPlural.membership },
+    { kind: "transfer", label: requestKindPlural.transfer },
   ];
   return (
     <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -423,13 +713,19 @@ function RequestsTable({
   orgSlug,
   variant,
   requests,
+  mark,
   onDecide,
+  selection,
 }: {
   orgSlug: string;
   variant: Variant;
-  requests: RequestItem[];
+  requests: RequestListItem[];
+  /** What to mark in each row, as what was searched for. */
+  mark: string | undefined;
   /** Opens the dialog that approves or denies it. */
   onDecide: (item: RequestItem, decision: Decision) => void;
+  /** The tab's selection, on To decide and Yours: each row then starts with its box (bulk-actions.md §5). */
+  selection?: Selection;
 }) {
   const toast = useToast();
   const reload = useReloadRequests(orgSlug);
@@ -437,19 +733,56 @@ function RequestsTable({
   const width = useWidth(root);
   // Unmeasured, such as in a hidden tab, assume room for every column.
   const narrow = width > 0 && width < NARROW_WIDTH;
-  const head = (narrow ? narrowColumns : wideColumns)[variant];
+  // Your Teams' others have no actions, but for a Transfer request from a
+  // Team you own, which its Team owners may cancel (#408).
+  const teamsCancel = variant === "teams" && requests.some((r) => requestItem(r).request.canCancel);
+  const columns = (narrow ? narrowColumns : wideColumns)[variant];
+  const head = teamsCancel && !narrow ? [...columns, actionsColumn] : columns;
   const cancel = useMutation({
     mutationFn: (item: RequestItem): Promise<unknown> =>
       item.kind === "claim"
         ? cancelClaimRequest(orgSlug, item.request.id)
-        : cancelMembershipRequest(orgSlug, item.request.id),
+        : item.kind === "transfer"
+          ? cancelTransferRequest(orgSlug, item.request.id)
+          : cancelMembershipRequest(orgSlug, item.request.id),
     onSuccess: async (_, item) => {
       toast.show({ title: `Cancelled ${requestName(item)}.` });
-      await reload();
+      await reload(item);
     },
-    onError: reload,
+    onError: () => reload(),
   });
   const actions = (item: RequestItem): ReactNode => {
+    if (variant === "decide" && item.kind === "transfer") {
+      // An offer, accepted or declined, as an Invitation is (#408).
+      return (
+        <ActionGroup>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={Check}
+            aria-label={`Accept ${requestName(item)}`}
+            aria-haspopup="dialog"
+            onClick={() => {
+              onDecide(item, "approve");
+            }}
+          >
+            Accept…
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            icon={X}
+            aria-label={`Decline ${requestName(item)}`}
+            aria-haspopup="dialog"
+            onClick={() => {
+              onDecide(item, "deny");
+            }}
+          >
+            Decline…
+          </Button>
+        </ActionGroup>
+      );
+    }
     if (variant === "decide") {
       return (
         <ActionGroup>
@@ -478,7 +811,7 @@ function RequestsTable({
         </ActionGroup>
       );
     }
-    if (variant === "yours" && item.request.canCancel) {
+    if ((variant === "yours" || variant === "teams") && item.request.canCancel) {
       return (
         <ConfirmDialog
           size="sm"
@@ -490,7 +823,9 @@ function RequestsTable({
           description={
             item.kind === "claim"
               ? "Organization admins won’t decide it any more. The Team can request the app registration again later."
-              : "The Team’s owners won’t decide it any more. You can ask to join again later."
+              : item.kind === "transfer"
+                ? `The ${item.request.toTeam.name} Team’s owners won’t decide it any more, and the ${item.request.fromTeam.name} Team keeps the app registration. You can transfer it again later.`
+                : "The Team’s owners won’t decide it any more. You can ask to join again later."
           }
           disabled={cancel.isPending}
           onConfirm={() => {
@@ -504,22 +839,50 @@ function RequestsTable({
   return (
     <div ref={root}>
       <ErrorAlert error={cancel.error} />
-      <Table head={head} label={tableLabels[variant]} className={cx(cancel.error && "mt-3")}>
-        {requests.map((item) =>
-          variant === "decided" ? (
-            <DecidedRow key={item.request.id} orgSlug={orgSlug} item={item} narrow={narrow} />
+      <Table
+        head={head}
+        label={tableLabels[variant]}
+        className={cx(cancel.error && "mt-3")}
+        selection={
+          selection &&
+          ({
+            head: selection.head,
+            label: `Select all ${requests.length.toLocaleString()} shown`,
+            onToggle: selection.toggleShown,
+          } satisfies TableSelection)
+        }
+      >
+        {requests.map((listed) => {
+          const item = requestItem(listed);
+          return variant === "decided" ? (
+            <DecidedRow
+              key={requestKey(listed)}
+              orgSlug={orgSlug}
+              item={item}
+              narrow={narrow}
+              mark={mark}
+            />
           ) : (
             <PendingRow
-              key={item.request.id}
+              key={requestKey(listed)}
               orgSlug={orgSlug}
               item={item}
               variant={variant}
               narrow={narrow}
-              columns={head.length}
+              mark={mark}
+              columns={head.length + (selection ? 1 : 0)}
+              actionsCell={variant !== "teams" || teamsCancel}
               actions={actions(item)}
+              selected={selection?.isSelected(requestKey(listed))}
+              onSelect={
+                selection &&
+                ((on, shift) => {
+                  selection.toggle(requestKey(listed), on, shift);
+                })
+              }
             />
-          ),
-        )}
+          );
+        })}
       </Table>
     </div>
   );
@@ -527,51 +890,85 @@ function RequestsTable({
 
 /**
  * What a Request asks, which leads every row: the app registration or
- * person, its kind, then the Team. On a phone, what the row has no column
- * for goes under it.
+ * person, a Name of two lines at most, and under it, on one line, its kind's
+ * Pill and the Team, one line, cut, as the Team's page has it whole
+ * (direction.md, Names). On a phone, what the row has no column for goes
+ * under them.
  */
 function RequestCell({
   orgSlug,
   item,
+  mark,
+  narrow = false,
   children,
 }: {
   orgSlug: string;
   item: RequestItem;
+  /** What to mark, as what was searched for. */
+  mark: string | undefined;
+  /** Whether the table is under 640px wide, as on a phone. */
+  narrow?: boolean;
   children?: ReactNode;
 }) {
-  const team = item.request.team;
-  const teamText =
-    team.id === null ? (
-      team.name
+  const teamLink = (team: { id: string | null; name: string }) => {
+    const name = <Highlight text={team.name} query={mark ?? ""} />;
+    return team.id === null ? (
+      <span>{name}</span>
     ) : (
       <Link
         to="/o/$orgSlug/teams/$teamId"
         params={{ orgSlug, teamId: team.id }}
         className={dataLinkStyles}
       >
-        {team.name}
+        {name}
       </Link>
     );
+  };
+  const teamText = teamLink(requestTeam(item));
   return (
-    <Cell className="min-w-44">
-      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        {item.kind === "claim" ? (
+    // At least 176px, or 136px under 640px, where Decided's Reason needs
+    // 128px of a 320px phone's, so the table can't squeeze it to a few
+    // characters; and breaking anywhere, so a name with no spaces can't
+    // widen it.
+    <Cell className={narrow ? "min-w-34" : "min-w-44"}>
+      <Name anywhere>
+        {item.kind !== "membership" ? (
           <Link
             to="/o/$orgSlug/app-registrations/$appRegistrationId"
             params={{ orgSlug, appRegistrationId: item.request.appRegistration.id }}
             className={cx("font-medium", dataLinkStyles)}
           >
-            {item.request.appRegistration.displayName}
+            <Highlight text={item.request.appRegistration.displayName} query={mark ?? ""} />
           </Link>
         ) : (
-          <span className="font-medium">{capitalize(requesterName(item))}</span>
+          <span className="font-medium">
+            <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} />
+          </span>
         )}
+      </Name>
+      {/* The Team follows the Pill on its line when it fits whole, and
+          otherwise takes the next, cut. The line is as wide as the cell
+          and adds nothing to the column's width: a Team's whole name, on
+          one line, would otherwise widen it. */}
+      <span className="mt-0.5 flex w-0 min-w-full flex-wrap items-center gap-x-2 gap-y-0.5">
         <Pill tone={kindTones[item.kind]}>{requestKindLabel[item.kind]}</Pill>
-      </span>
-      <span className="mt-0.5 block text-xs text-fg-2">
-        <span aria-hidden>→ </span>
-        <span className="sr-only">{item.kind === "claim" ? "for " : "to join "}</span>
-        {teamText}
+        <span className="flex min-w-0 items-baseline gap-1 text-xs text-fg-2">
+          {item.kind === "transfer" && (
+            <>
+              <span className="sr-only">from </span>
+              <Name lines={1} anywhere>
+                {teamLink(item.request.fromTeam)}
+              </Name>
+            </>
+          )}
+          <span aria-hidden>→</span>
+          <span className="sr-only">
+            {item.kind === "claim" ? "for " : item.kind === "transfer" ? "to " : "to join "}
+          </span>
+          <Name lines={1} anywhere>
+            {teamText}
+          </Name>
+        </span>
       </span>
       {children}
     </Cell>
@@ -582,11 +979,28 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Who asked and when, as one line, for a phone's Request cell. */
-function Submitted({ item }: { item: RequestItem }) {
+/**
+ * Who asked, "by Blake Owner", under a decided claim's Request cell: two
+ * lines at most, as every name on Requests is, breaking anywhere so a name
+ * with no spaces can't widen the table. A no-break space after "by", as
+ * after who decided, so "by" isn't a line of its own.
+ */
+function RequestedBy({ item, mark }: { item: RequestItem; mark: string | undefined }) {
   return (
-    <span className="mt-1 block text-xs text-fg-2">
-      {capitalize(requesterName(item))} · <Time at={item.request.createdAt} />
+    <Name anywhere className="mt-1 text-xs text-fg-2">
+      by{"\u00a0"}
+      <Highlight text={requesterName(item)} query={mark ?? ""} />
+    </Name>
+  );
+}
+
+/** Who asked and when, as one line, for a phone's Request cell. */
+function Submitted({ item, mark }: { item: RequestItem; mark: string | undefined }) {
+  return (
+    // A name with no spaces breaks rather than widening the table.
+    <span className="mt-1 block text-xs text-fg-2 [overflow-wrap:anywhere]">
+      <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} /> ·{" "}
+      <Time at={item.request.createdAt} />
     </span>
   );
 }
@@ -597,16 +1011,27 @@ function PendingRow({
   item,
   variant,
   narrow,
+  mark,
   columns,
   actions,
+  actionsCell,
+  selected = false,
+  onSelect,
 }: {
   orgSlug: string;
   item: RequestItem;
   variant: "decide" | "yours" | "teams";
   narrow: boolean;
+  mark: string | undefined;
   /** How many columns the table has, for the expanded row to span. */
   columns: number;
   actions: ReactNode;
+  /** Whether the table has an actions column. */
+  actionsCell: boolean;
+  /** Whether it's ticked, in a table with selection. */
+  selected?: boolean;
+  /** Ticks or unticks it, in a table with selection; shift, with Shift held, the rows between. */
+  onSelect?: (on: boolean, shift: boolean) => void;
 }) {
   // Kept with the history entry, so Back opens it again.
   const [open, setOpen] = useEntryOpen(`request ${item.request.id}`);
@@ -619,35 +1044,48 @@ function PendingRow({
   );
   return (
     <Fragment>
-      <tr>
+      <tr data-selected={selected || undefined}>
+        {onSelect && (
+          <SelectCell
+            checked={selected}
+            label={`Select ${requestName(item)}`}
+            onChange={onSelect}
+            top={narrow}
+          />
+        )}
         <Cell className={cx("w-9 pr-0", narrow && "align-top")}>
           <Expander
             expanded={open}
             onToggle={() => {
               setOpen(!open);
             }}
-            label={`the ${item.kind === "claim" ? "justification" : "message"} of ${requestName(item)}`}
+            label={`the ${requestTextName(item).toLowerCase()} of ${requestName(item)}`}
             controls={open ? detailId : undefined}
           />
         </Cell>
         {narrow ? (
-          <RequestCell orgSlug={orgSlug} item={item}>
+          <RequestCell orgSlug={orgSlug} item={item} mark={mark} narrow>
             {variant === "yours" && <span className="mt-1.5 block">{pending}</span>}
-            <Submitted item={item} />
+            <Submitted item={item} mark={mark} />
             {actions && <div className="mt-2">{actions}</div>}
           </RequestCell>
         ) : (
           <>
-            <RequestCell orgSlug={orgSlug} item={item} />
+            <RequestCell orgSlug={orgSlug} item={item} mark={mark} />
             {variant === "yours" ? (
               <Cell>{pending}</Cell>
             ) : (
-              <Cell className="whitespace-nowrap">{capitalize(requesterName(item))}</Cell>
+              <Cell>
+                {/* 170px, two lines at most, as the Request column takes the rest. */}
+                <Name anywhere className="min-w-37.5">
+                  <Highlight text={capitalize(requesterName(item))} query={mark ?? ""} />
+                </Name>
+              </Cell>
             )}
             <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
               <Time at={item.request.createdAt} />
             </Cell>
-            {variant !== "teams" && (
+            {actionsCell && (
               <Cell actions className={stickyActions}>
                 {actions}
               </Cell>
@@ -658,12 +1096,25 @@ function PendingRow({
       {open && (
         <tr id={detailId}>
           <td colSpan={columns} className="bg-surface-2 py-3 pr-4 pl-12">
-            <p className="text-xs font-medium text-fg-3">
-              {item.kind === "claim" ? "Justification" : "Message"}
-            </p>
-            <p className="mt-1 max-w-[70ch] whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {text ?? <span className="text-fg-2">They didn’t write a message.</span>}
-            </p>
+            {/* Who asked, whole, as the row cuts it at two lines
+                (direction.md, Names), then what they wrote. Not on Yours,
+                where it's always you. */}
+            <dl className="max-w-[70ch] [overflow-wrap:anywhere]">
+              {variant !== "yours" && (
+                <>
+                  <dt className="mb-1 text-xs font-medium text-fg-3">Requested by</dt>
+                  <dd className="mb-3">{capitalize(requesterName(item))}</dd>
+                </>
+              )}
+              <dt className="text-xs font-medium text-fg-3">{requestTextName(item)}</dt>
+              <dd className="mt-1 whitespace-pre-wrap">
+                {text ?? (
+                  <span className="text-fg-2">
+                    They didn’t write a {requestTextName(item).toLowerCase()}.
+                  </span>
+                )}
+              </dd>
+            </dl>
           </td>
         </tr>
       )}
@@ -676,38 +1127,62 @@ function DecidedRow({
   orgSlug,
   item,
   narrow,
+  mark,
 }: {
   orgSlug: string;
   item: RequestItem;
   narrow: boolean;
+  mark: string | undefined;
 }) {
   const r = item.request;
   const outcome = (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       <Pill tone={outcomeTones[r.status]} dot>
-        {claimRequestStatusLabel[r.status]}
+        {requestStatusLabel[r.status]}
       </Pill>
       {r.automatic && <Pill tone="outline">Automatic</Pill>}
     </span>
   );
+  // The time on one line; who decided under it, two lines at most and
+  // breaking anywhere, so a long name can't widen the table.
   const decided = (
     <>
-      {r.decidedAt && <Time at={r.decidedAt} />}
-      {r.decidedBy && <span className="block text-xs">by {r.decidedBy.displayName}</span>}
+      {r.decidedAt && (
+        <span className="block whitespace-nowrap">
+          <Time at={r.decidedAt} />
+        </span>
+      )}
+      {r.decidedBy && (
+        // 170px at least where it's a column, as Requested by. A no-break
+        // space after "by", so a name with no spaces starts on its line
+        // and has both lines, rather than "by" a line of its own.
+        <Name anywhere className={narrow ? undefined : "min-w-37.5 text-xs"}>
+          by{"\u00a0"}
+          {r.decidedBy.displayName}
+        </Name>
+      )}
     </>
   );
+  // Who asked for a claim, as a pending row says it, so a search that
+  // matched their name shows it. A Membership request's Request cell names
+  // them already.
+  const requester = item.kind === "claim" && <RequestedBy item={item} mark={mark} />;
   return (
     <tr>
       {narrow ? (
-        <RequestCell orgSlug={orgSlug} item={item}>
+        <RequestCell orgSlug={orgSlug} item={item} mark={mark} narrow>
+          {requester}
           <span className="mt-1.5 block">{outcome}</span>
+          {/* Who decided is a Name that breaks anywhere. */}
           <span className="mt-1 block text-xs text-fg-2">{decided}</span>
         </RequestCell>
       ) : (
         <>
-          <RequestCell orgSlug={orgSlug} item={item} />
+          <RequestCell orgSlug={orgSlug} item={item} mark={mark}>
+            {requester}
+          </RequestCell>
           <Cell>{outcome}</Cell>
-          <Cell className="whitespace-nowrap text-fg-2 tabular-nums">{decided}</Cell>
+          <Cell className="text-fg-2 tabular-nums">{decided}</Cell>
         </>
       )}
       <Cell className={cx("text-fg-2", narrow ? "min-w-32 align-top" : "min-w-48")}>
@@ -717,9 +1192,13 @@ function DecidedRow({
   );
 }
 
-/** What approving or denying does, in one paragraph. */
+/** What approving or denying, or declining, does, in one paragraph. */
 function consequence(item: RequestItem, decision: Decision): string {
   const reason = "with your reason if you give one";
+  if (item.kind === "transfer") {
+    const from = item.request.fromTeam.name;
+    return `Nothing changes: the ${from} Team keeps ${item.request.appRegistration.displayName}. Its Team owners are emailed that it was declined, ${reason}.`;
+  }
   if (item.kind === "claim") {
     const team = item.request.team.name;
     const app = item.request.appRegistration.displayName;
@@ -735,6 +1214,7 @@ function consequence(item: RequestItem, decision: Decision): string {
 
 /** The toast once a Request is decided. */
 function decidedTitle(item: RequestItem, decision: Decision): string {
+  if (item.kind === "transfer") return `Declined ${requestName(item)}.`;
   if (decision === "deny") return `Denied ${requestName(item)}.`;
   return item.kind === "claim"
     ? `Approved: the ${item.request.team.name} Team claims ${item.request.appRegistration.displayName}.`
@@ -768,7 +1248,9 @@ function DecideDialog({
     mutationFn: (): Promise<unknown> =>
       item.kind === "claim"
         ? decideClaimRequest(orgSlug, item.request.id, decision, reason)
-        : decideMembershipRequest(orgSlug, item.request.id, decision, reason),
+        : item.kind === "transfer"
+          ? declineTransferRequest(orgSlug, item.request.id, reason)
+          : decideMembershipRequest(orgSlug, item.request.id, decision, reason),
     onSuccess: async () => {
       toast.show({ title: decidedTitle(item, decision) });
       // The row and its buttons leave the table, so focus goes to the
@@ -776,14 +1258,16 @@ function DecideDialog({
       decidedFocus.current = document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])");
       setReason("");
       onOpenChange(false);
-      await reload();
+      await reload(item);
     },
     // It may have been decided or cancelled meanwhile, or the Account may
     // no longer decide it: the lists show what's true now.
-    onError: reload,
+    onError: () => reload(),
   });
   const text = requestText(item);
   const approve = decision === "approve";
+  // A Transfer request is declined, not denied (#408).
+  const verb = item.kind === "transfer" ? "Decline" : approve ? "Approve" : "Deny";
   return (
     <Dialog
       open={open}
@@ -802,7 +1286,7 @@ function DecideDialog({
           target.focus({ preventScroll: true });
         }
       }}
-      title={`${approve ? "Approve" : "Deny"} ${requestName(item)}?`}
+      title={`${verb} ${requestName(item)}?`}
       description={consequence(item, decision)}
       footer={
         <>
@@ -814,9 +1298,9 @@ function DecideDialog({
             form={formId}
             variant={approve ? "primary" : "danger-solid"}
             loading={decide.isPending}
-            loadingLabel={approve ? "Approving…" : "Denying…"}
+            loadingLabel={{ Decline: "Declining…", Approve: "Approving…", Deny: "Denying…" }[verb]}
           >
-            {approve ? "Approve" : "Deny"}
+            {verb}
           </Button>
         </>
       }
@@ -831,14 +1315,16 @@ function DecideDialog({
       >
         <figure>
           <figcaption className="text-xs font-medium text-fg-2">
-            {item.kind === "claim" ? "Justification" : "Message"} from {requesterName(item)}
+            {requestTextName(item)} from {requesterName(item)}
           </figcaption>
           {text ? (
             <blockquote className="mt-1 max-h-48 overflow-y-auto border-l-2 border-border-strong pl-3 whitespace-pre-wrap text-fg-2 [overflow-wrap:anywhere]">
               {text}
             </blockquote>
           ) : (
-            <p className="mt-1 text-fg-2">They didn’t write a message.</p>
+            <p className="mt-1 text-fg-2">
+              They didn’t write a {requestTextName(item).toLowerCase()}.
+            </p>
           )}
         </figure>
         <Field label="Reason (optional)">

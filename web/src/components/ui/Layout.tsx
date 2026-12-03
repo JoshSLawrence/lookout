@@ -10,9 +10,24 @@ import { cx, pageWidth } from "./styles";
  * page's one action group on the right. On a phone the actions wrap under
  * the title, with the primary stretched. Leading, such as a person's
  * Avatar, sits before the title and description, centred beside them.
+ *
+ * The title wraps and is never cut. `identifier` is for a title that's an
+ * identifier with no spaces, such as a Key Vault secret's name, which can be
+ * 127 characters: it breaks anywhere, and is 18px rather than 22px under
+ * 640px, so on a phone it takes fewer lines.
+ *
+ * `above` is a 13px line over the title, inside the same heading, for what
+ * the object is in where its own name isn't enough to tell it apart: a
+ * Rotation binding's Key Vault, "Key Vault contoso-prod" (direction.md §3,
+ * Detail page layout). It wraps and is never cut, as the title isn't, and a
+ * screen reader hears it first, as part of the heading. The title's pills
+ * then follow the title's last line, about 10px after it, as a word would,
+ * and go on a line of their own only when that line has no room for them.
  */
 export function PageHeader({
   title,
+  identifier = false,
+  above,
   pills,
   description,
   actions,
@@ -20,6 +35,8 @@ export function PageHeader({
   className,
 }: {
   title: ReactNode;
+  identifier?: boolean;
+  above?: ReactNode;
   pills?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -28,10 +45,47 @@ export function PageHeader({
 }) {
   const heading = (
     <>
-      <div className="flex flex-wrap items-center gap-2.5">
-        <h1 className="text-title">{title}</h1>
-        {pills}
-      </div>
+      {above === undefined ? (
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1
+            className={cx(
+              "text-title",
+              identifier && "min-w-0 [overflow-wrap:anywhere] max-[640px]:text-lg/6",
+            )}
+          >
+            {title}
+          </h1>
+          {pills}
+        </div>
+      ) : (
+        // The heading is inline, so its pills follow the title's last line
+        // as a word would, and go under it only when that line is full.
+        <div
+          className={cx(
+            "text-title",
+            identifier && "[overflow-wrap:anywhere] max-[640px]:text-lg/6",
+          )}
+        >
+          <h1 className="inline">
+            <span className="mb-0.5 block text-[13px]/[19px] font-normal tracking-normal text-fg-3 [overflow-wrap:anywhere]">
+              {above}
+            </span>
+            {/* A space where the line ends, so the heading's name doesn't
+                run the two together where the line isn't a block. */}{" "}
+            {title}
+          </h1>
+          {pills !== undefined && (
+            <>
+              {/* A space 4px wider than a space is the 10px gap after the
+                  title; it collapses where the pills start a line. */}
+              <span className="[word-spacing:4px]"> </span>
+              <span className="inline-flex flex-wrap items-center gap-2.5 align-middle">
+                {pills}
+              </span>
+            </>
+          )}
+        </div>
+      )}
       {description !== undefined && <p className="mt-1.5 max-w-[70ch] text-fg-2">{description}</p>}
     </>
   );
@@ -48,7 +102,12 @@ export function PageHeader({
       )}
       {actions !== undefined && (
         // A TabbedPage's slot, while no tab fills it, takes no room on a phone.
-        <div className="flex flex-wrap items-center gap-2 has-[>[data-action-slot]:only-child:empty]:hidden max-[860px]:w-full max-[860px]:[&_[data-variant=primary]]:flex-1">
+        // Under 860px the primary takes a line of its own, at the full
+        // width, and the rest follow it in their order. The red ghost that
+        // removes the object, last of several, goes to the right end of its
+        // line, so where it wraps it isn't under another red ghost, such as
+        // Leave Team… over Delete Team….
+        <div className="flex flex-wrap items-center gap-2 has-[>[data-action-slot]:only-child:empty]:hidden max-[860px]:w-full max-[860px]:[&_[data-variant=primary]]:basis-full max-[860px]:[&>[data-variant=danger]:last-child:not(:first-child)]:ml-auto">
           {actions}
         </div>
       )}

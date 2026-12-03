@@ -14,10 +14,12 @@ import {
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
+import { BindingName } from "../components/BindingName";
 import { PaletteToggle, ThemeToggle } from "../components/ThemeToggle";
 import {
   ActionGroup,
   Avatar,
+  Breadcrumb,
   Button,
   Callout,
   Card,
@@ -41,6 +43,7 @@ import {
   Expander,
   Field,
   Input,
+  ListBody,
   ListStatus,
   Loading,
   Name,
@@ -66,6 +69,7 @@ import {
   Tooltip,
   cx,
   dataLinkStyles,
+  type Crumb,
   linkStyles,
   moreStyles,
   pillLinkStyles,
@@ -74,6 +78,7 @@ import {
   type ButtonSize,
   type ButtonVariant,
   type CalloutTone,
+  type Column,
   type PillTone,
   PageErrorContext,
 } from "../components/ui";
@@ -87,11 +92,13 @@ import type {
 } from "../api/client";
 import { ManagementPill, PopoverButton } from "../components/AppRegistrationParts";
 import { WhatCell, WhenCell, WhoCell } from "../components/AuditTable";
+import { CountButton, ListDialog } from "../components/ListDialog";
 import { AppExemptionCallout, ExemptionLine } from "../components/Exemptions";
 import { BrandMark } from "../components/BrandMark";
 import { SampleTeamPicker } from "./ComboboxDemos";
 import { ListFoots } from "./ListFootDemos";
 import { Highlights, SearchBoxes } from "./SearchDemos";
+import { Selections } from "./SelectionDemos";
 import { SavingSettings } from "./SavingSettingsDemo";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { PalettePicker } from "../components/PalettePicker";
@@ -130,9 +137,12 @@ export function ComponentGallery() {
       <Buttons />
       <Links />
       <Names />
+      <Breadcrumbs />
       <Pills />
       <Tables />
       <ListFoots />
+      <ListBodies />
+      <Selections />
       <SearchBoxes />
       <Highlights />
       <Fields />
@@ -374,9 +384,7 @@ function Names() {
         </div>
       </div>
       <div className="mt-4">
-        <span className="text-xs text-fg-3">
-          One line, at most 96px, as the App registration lists’ Team
-        </span>
+        <span className="text-xs text-fg-3">One line, in a box at most 96px wide</span>
         <div data-testid="names-one-line" className="mt-1.5">
           <Name lines={1} className="w-max max-w-24">
             <a href="#names" className={dataLinkStyles}>
@@ -431,6 +439,171 @@ function Names() {
           </Table>
         </div>
       </div>
+      <BindingNames />
+    </Section>
+  );
+}
+
+/** Rotation bindings that share a Key Vault secret's name, in different vaults. */
+const onProd = {
+  registeredVault: { name: "contoso-prod" },
+  vaultUri: "https://kv-contoso-prod.vault.azure.net/",
+  keyVaultSecretName: "test-secret",
+};
+const unregisteredScratch = {
+  registeredVault: null,
+  vaultUri: "https://kv-payroll-scratch.vault.azure.net/",
+  keyVaultSecretName: "test-secret",
+};
+const sameName = [
+  onProd,
+  {
+    registeredVault: {
+      name: "Northwind subsidiary Key Vault for the EMEA data platform migration",
+    },
+    vaultUri: "https://kv-northwind-emea.vault.azure.net/",
+    keyVaultSecretName: "test-secret",
+  },
+  unregisteredScratch,
+];
+/**
+ * A vault of 13 narrow letters, narrower than 13ch: on one line its box is
+ * as wide as its text, so no gap opens before the slash.
+ */
+const narrowVault = {
+  registeredVault: { name: "kv-ui-lit-dev" },
+  vaultUri: "https://kv-ui-lit-dev.vault.azure.net/",
+  keyVaultSecretName: "test-secret",
+};
+/** 12 wide letters, which keep their whole width: the secret's name gives way. */
+const wideVault = {
+  registeredVault: { name: "WMWMWMWMWMWM" },
+  vaultUri: "https://kv-wide.vault.azure.net/",
+  keyVaultSecretName: "test-secret",
+};
+
+/**
+ * A Rotation binding's name where its vault isn't in view (BindingName):
+ * vault first, in a line of text, on one cut line, and in a table cell.
+ */
+function BindingNames() {
+  return (
+    <div data-testid="binding-names" className="mt-6">
+      <h3 className="text-sm font-semibold">A Rotation binding’s name, vault first</h3>
+      <p className="mt-1 text-xs text-fg-3">
+        In a line of text, a toast or a dialog’s subject: the vault, an unregistered one’s host in
+        mono, then the Key Vault secret’s name.
+      </p>
+      <p className="mt-1.5">
+        Repaired{" "}
+        <a href="#names" className={dataLinkStyles}>
+          <BindingName binding={onProd} form="inline" />
+        </a>{" "}
+        and{" "}
+        <a href="#names" className={dataLinkStyles}>
+          <BindingName binding={unregisteredScratch} form="inline" />
+        </a>
+        .
+      </p>
+      <span className="mt-4 block text-xs text-fg-3">
+        One line, cut, in a box 240px wide: the vault first, down to 12 characters, or its whole
+        text where that’s narrower
+      </span>
+      <div
+        data-testid="binding-names-one-line"
+        className="mt-1.5 flex w-60 max-w-full flex-col gap-1 rounded-lg border border-border p-3 text-xs text-fg-2"
+      >
+        {[...sameName, narrowVault, wideVault].map((b) => (
+          <span key={b.vaultUri} className="flex min-w-0 items-baseline gap-1">
+            <span className="shrink-0">of </span>
+            <a href="#names" className={cx(dataLinkStyles, "flex min-w-0")}>
+              <BindingName binding={b} form="inline" oneLine />
+            </a>
+          </span>
+        ))}
+      </div>
+      <div className="mt-4 w-96 max-w-full">
+        <span className="text-xs text-fg-3">
+          In a table cell: the vault on a 12px line above the secret’s name, which is the link
+        </span>
+        <div className="mt-1.5">
+          <Table label="Rotation bindings that share a name" head={["Key Vault secret", "State"]}>
+            {sameName.map((b) => (
+              <tr key={b.vaultUri}>
+                <Cell className="w-full max-w-0">
+                  <BindingName binding={b} form="stacked">
+                    <a
+                      href="#names"
+                      className={cx(
+                        dataLinkStyles,
+                        "block w-fit max-w-full truncate font-mono text-[13px]",
+                      )}
+                    >
+                      {b.keyVaultSecretName}
+                    </a>
+                  </BindingName>
+                </Cell>
+                <Cell>
+                  <Pill tone="success" dot>
+                    Active
+                  </Pill>
+                </Cell>
+              </tr>
+            ))}
+          </Table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Where the gallery's crumbs lead.
+const orgLink = { to: "/o/$orgSlug", params: { orgSlug: "contoso" } } as const;
+const crumbLink = { to: "/o/$orgSlug/app-registrations", params: { orgSlug: "contoso" } } as const;
+
+/** A trail to a Rotation binding with long names, and a short one to a Team. */
+const longTrail: Crumb[] = [
+  { id: "org", label: "Contoso", link: orgLink },
+  { id: "apps", label: "App registrations", link: crumbLink },
+  { id: "app", label: "Litware SharePoint Migration Function App (legacy)", link: crumbLink },
+  {
+    id: "binding",
+    label:
+      "litware-sharepoint-migration-function-app-legacy-client-secret-for-the-legacy-on-premises-connector-in-the-amsterdam-d-5901",
+  },
+];
+const shortTrail: Crumb[] = [
+  { id: "org", label: "Contoso", link: orgLink },
+  { id: "teams", label: "Teams", link: crumbLink },
+  { id: "team", label: "Payments" },
+];
+
+function Breadcrumbs() {
+  return (
+    <Section
+      title="Breadcrumbs"
+      description="A crumb you can click keeps up to 26 characters; the open page takes what’s left and is cut first."
+    >
+      {(
+        [
+          ["As wide as the top bar at 1280px", "w-[50rem]", longTrail],
+          ["In a narrow bar, where the crumbs you can click are cut too", "w-96", longTrail],
+          ["With short names, whole", "w-[50rem]", shortTrail],
+        ] as const
+      ).map(([where, width, crumbs], i) => (
+        <div key={where} className="mt-3">
+          <span className="text-xs text-fg-3">{where}</span>
+          <div
+            data-testid={`breadcrumb-${String(i + 1)}`}
+            className={cx(
+              "mt-1.5 flex h-[52px] max-w-full items-center rounded-lg border border-border px-4",
+              width,
+            )}
+          >
+            <Breadcrumb crumbs={crumbs} />
+          </div>
+        </div>
+      ))}
     </Section>
   );
 }
@@ -591,13 +764,79 @@ function Tables() {
       </Table>
       <p className="mt-4 mb-2 text-sm text-fg-2">
         Stacked, for the audit log and each Activity: under 640px of its own width, each row’s cells
-        stack and the headings are visually hidden. In a 360px box, then at full width.
+        stack and the headings are visually hidden. Who’s name is two lines at most, then cut; What
+        takes the spare width. In a 360px box, then at full width.
       </p>
       <div className="max-w-[360px]">
         <StackedTable label="Example audit log, 360px wide" />
       </div>
       <StackedTable label="Example audit log" className="mt-4" />
+      <p className="mt-4 mb-2 text-sm text-fg-2">Stacked and loading, in a 360px box.</p>
+      <div className="max-w-[360px]">
+        <Table
+          head={["When", "Who", { label: "What", className: "w-full" }]}
+          label="Example audit log loading, 360px wide"
+          stack
+        >
+          <SkeletonRows columns={3} />
+        </Table>
+      </div>
+      <p className="mt-4 mb-2 text-sm text-fg-2">
+        Numeric headings wrap to two lines rather than widening the table, and the name’s column
+        takes the spare width. Words only a screen reader hears stay inside the container, so a
+        table that scrolls can’t widen the page. In a 360px box, then at full width.
+      </p>
+      <div className="max-w-[360px]">
+        <WrappingTable label="Example Teams, 360px wide" />
+      </div>
+      <WrappingTable label="Example Teams" className="mt-4" />
     </Section>
+  );
+}
+
+const teamRows = [
+  { name: "Payments Platform", apps: 420, expiring: 2, unmanaged: 933, active: 1085, toDecide: 26 },
+  { name: "Data Platform", apps: 180, expiring: 0, unmanaged: 390, active: 453, toDecide: 0 },
+];
+
+/** A Table with numeric columns whose headings wrap, and a share with words only a screen reader hears. */
+function WrappingTable({ label, className }: { label: string; className?: string }) {
+  return (
+    <Table
+      label={label}
+      className={className}
+      head={[
+        { label: "Team", className: "w-full" },
+        { label: "App registrations", kind: "num" },
+        { label: "Expiring in 30 days, unmanaged", kind: "num" },
+        { label: "Unmanaged client secrets", kind: "num" },
+        { label: "To decide", kind: "num" },
+      ]}
+    >
+      {teamRows.map((t) => (
+        <tr key={t.name}>
+          <Cell>
+            <Name className="min-w-48" anywhere>
+              <a href="#tables" className={cx("font-medium", dataLinkStyles)}>
+                {t.name}
+              </a>
+            </Name>
+          </Cell>
+          <Cell num>{t.apps}</Cell>
+          <Cell num>{t.expiring}</Cell>
+          <Cell num>
+            {t.unmanaged}
+            <span className="font-normal text-fg-2">
+              <span aria-hidden> · </span>
+              <span className="sr-only">, </span>
+              {Math.round((t.unmanaged / t.active) * 100)}%
+              <span className="sr-only"> of {t.active} active</span>
+            </span>
+          </Cell>
+          <Cell num>{t.toDecide}</Cell>
+        </tr>
+      ))}
+    </Table>
   );
 }
 
@@ -624,6 +863,19 @@ const auditRows = [
     ),
   },
   {
+    who: "Alexandra Montgomery-Fitzwilliam (Contractor, Enterprise Identity and Access Management Platform Engineering)",
+    role: "Team owner",
+    outcome: null,
+    what: (
+      <>
+        Created the Team{" "}
+        <a href="#tables" className={dataLinkStyles}>
+          Payments Platform
+        </a>
+      </>
+    ),
+  },
+  {
     who: "Lookout",
     role: "System",
     outcome: { tone: "danger" as const, label: "Failed" },
@@ -639,7 +891,12 @@ const auditRows = [
 /** A stacked Table, with the audit log's cells. */
 function StackedTable({ label, className }: { label: string; className?: string }) {
   return (
-    <Table head={["When", "Who", "What"]} label={label} stack className={className}>
+    <Table
+      head={["When", "Who", { label: "What", className: "w-full" }]}
+      label={label}
+      stack
+      className={className}
+    >
       {auditRows.map((r) => (
         <Row key={r.who}>
           <WhenCell>
@@ -823,6 +1080,79 @@ function Callouts() {
   );
 }
 
+function ListBodies() {
+  const head: Column[] = ["Name", "Team", { label: "Client secrets", kind: "num" }];
+  const rows = [
+    { name: "billing-api", team: "Payments", secrets: 2 },
+    { name: "ledger-sync", team: "Finance", secrets: 1 },
+  ];
+  const table = (shown: typeof rows) => (
+    <Table head={head} label="Example app registrations">
+      {shown.map((r) => (
+        <tr key={r.name}>
+          <Cell>{r.name}</Cell>
+          <Cell>{r.team}</Cell>
+          <Cell num>{r.secrets}</Cell>
+        </tr>
+      ))}
+    </Table>
+  );
+  const empty = (
+    <EmptyState icon={Inbox} title="No app registrations yet">
+      Lookout lists them once an Entra tenant has synced.
+    </EmptyState>
+  );
+  return (
+    <Section
+      title="List bodies"
+      description="A list’s rows, the same way everywhere: a skeleton table, named and busy, while they load; nothing if they couldn’t, as the error above says why; its empty state once there are none; else its table."
+    >
+      <Demo label="Loading">
+        <div className="min-w-0 flex-1">
+          <ListBody
+            rows={undefined}
+            failed={false}
+            head={head}
+            label="Example app registrations, loading"
+            loading="Loading app registrations…"
+            empty={empty}
+          >
+            {table}
+          </ListBody>
+        </div>
+      </Demo>
+      <Demo label="None">
+        <div className="min-w-0 flex-1">
+          <ListBody
+            rows={[]}
+            failed={false}
+            head={head}
+            label="Example app registrations"
+            loading="Loading app registrations…"
+            empty={empty}
+          >
+            {table}
+          </ListBody>
+        </div>
+      </Demo>
+      <Demo label="Loaded">
+        <div className="min-w-0 flex-1">
+          <ListBody
+            rows={rows}
+            failed={false}
+            head={head}
+            label="Example app registrations"
+            loading="Loading app registrations…"
+            empty={empty}
+          >
+            {table}
+          </ListBody>
+        </div>
+      </Demo>
+    </Section>
+  );
+}
+
 function EmptyStates() {
   return (
     <Section title="Empty states">
@@ -928,7 +1258,7 @@ function Overlays() {
   return (
     <Section
       title="Overlays"
-      description="Dialog, ConfirmDialog, DropdownMenu (with external links and a line of text), Toast (and the one that stays, with an action) and Tooltip."
+      description="Dialog, ConfirmDialog, a count that opens its list in a ListDialog, DropdownMenu (with external links and a line of text), Toast (and the one that stays, with an action) and Tooltip."
     >
       <div className="flex flex-wrap items-center gap-3">
         <Dialog
@@ -1027,9 +1357,52 @@ function Overlays() {
           <Button variant="ghost">Hover for a tooltip</Button>
         </Tooltip>
       </div>
+      <p className="mt-3 text-xs text-fg-3">
+        <ListDialog
+          trigger={<CountButton>12 Teams</CountButton>}
+          title="Teams that set their own Lifetime"
+          description="The Organization default is 180 days."
+          searchLabel="Search Teams"
+          placeholder="Team name contains…"
+          noun="Team"
+          qualifiers={["2 Locked"]}
+          head={["Team", { label: "Lifetime", kind: "num" }]}
+          rows={sampleOwnLifetimes.map(([team, days], i) => ({
+            key: String(i),
+            search: [team],
+            cells: (
+              <>
+                <Cell>
+                  <Name>{team}</Name>
+                </Cell>
+                <Cell num className="whitespace-nowrap">
+                  {days} days
+                </Cell>
+              </>
+            ),
+          }))}
+        />{" "}
+        set their own, 2 of them Locked.
+      </p>
     </Section>
   );
 }
+
+/** Teams and their own Lifetimes, for the gallery's ListDialog. */
+const sampleOwnLifetimes: [string, number][] = [
+  "Analytics",
+  "Commerce",
+  "Commerce EMEA",
+  "Data Platform",
+  "Identity",
+  "Operations",
+  "Payments",
+  "Payments Platform",
+  "Platform Engineering",
+  "Search",
+  "Security Operations",
+  "Warehouse Systems",
+].map((team, i) => [team, i % 3 === 0 ? 90 : 365]);
 
 /** The error a PageHeader shows under itself in the gallery. */
 const reloadFailed = new Error("Lookout couldn’t reach its database. Try again.");
@@ -1049,6 +1422,39 @@ function Layouts() {
         pills={<Pill>Platform operator</Pill>}
         description="avery@contoso.example"
         actions={<Button icon={LogOut}>Sign out</Button>}
+      />
+      {/* A title that's an identifier, as a Rotation binding's: it breaks
+          anywhere, and is 18px on a phone. */}
+      <PageHeader
+        className="rounded-lg border border-border bg-surface p-4"
+        title={unbrokenName}
+        identifier
+        pills={
+          <Pill tone="success" dot>
+            Active
+          </Pill>
+        }
+      />
+      {/* What the object is in, above its title and inside its heading, as a
+          Rotation binding's Key Vault: whole, like the title. */}
+      <PageHeader
+        className="rounded-lg border border-border bg-surface p-4"
+        above={
+          <>
+            Key Vault{" "}
+            <a href="#links" className={cx("font-medium", dataLinkStyles)}>
+              Northwind subsidiary Key Vault for the EMEA data platform migration
+            </a>
+          </>
+        }
+        title="test-secret"
+        identifier
+        pills={
+          <Pill tone="success" dot>
+            Active
+          </Pill>
+        }
+        description="Rotation binding on Payroll API (prod)"
       />
       {/* A page header while what the page belongs to couldn't be reloaded,
           such as its Organization: the error goes under it. */}

@@ -134,7 +134,7 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
 
   await test.step("Send now counts only who gets the Team digest", async () => {
     await page
-      .getByRole("complementary", { name: `About ${team}` })
+      .getByRole("region", { name: "Team digest" })
       .getByRole("button", { name: "Send now" })
       .click();
     const dialog = page.getByRole("dialog", { name: "Send the Team digest now" });
@@ -220,8 +220,9 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
 
   let link = "";
   await test.step("Avery sends the Team digest, whose footer links Dana to stop it", async () => {
+    await page.getByRole("tab", { name: "Notifications" }).click();
     await page
-      .getByRole("complementary", { name: `About ${team}` })
+      .getByRole("region", { name: "Team digest" })
       .getByRole("button", { name: "Send now" })
       .click();
     const dialog = page.getByRole("dialog", { name: "Send the Team digest now" });
@@ -273,11 +274,10 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
     );
     expect(await axeViolations(dana, '[role="dialog"]')).toEqual([]);
     await dialog.getByRole("button", { name: "Turn off" }).click();
-    // Saved at once: the dialog was the question. A toast says what stopped.
-    await expect(dana.getByRole("region", { name: "Unsaved changes" })).toContainText(
-      "Saved 1 change.",
-    );
+    // Saved at once, an action: the dialog was the question. A toast says
+    // what stopped, and the form has nothing to save.
     await expect(dana.getByText(`Team digest from the ${team} Team turned off.`)).toBeVisible();
+    await expect(dana.getByRole("region", { name: "Unsaved changes" })).toHaveCount(0);
     await expect(teamSwitch(dana, team, "Team digest")).not.toBeChecked();
     await expect(teamSwitch(dana, team, "Team digest")).toHaveAccessibleName(
       `Team digest from ${team}`,

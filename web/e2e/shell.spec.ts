@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 import { axeInEachTheme, axeViolations } from "./axe";
-import { createOrganization, openAccountMenu, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, openAccountMenu, orgTab, pageReady, signIn, unique } from "./helpers";
 
 // The fake Graph's Contoso connection. In fake mode any tenant ID works with
 // it, as a copy of the fake Contoso tenant, so each run registers an Entra
@@ -211,9 +211,10 @@ test("a failing GET /api/v1/me says so, with no shell, and Reload recovers", asy
   );
   await page.goto("/account");
   // Once the app has given up retrying.
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Something went wrong", {
-    timeout: 20_000,
-  });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Something went wrong",
+    pageReady,
+  );
   await expect(page.getByRole("alert")).toContainText("Lookout couldn’t show this page.");
   await expect(page.locator("body")).not.toContainText(/pq:|Bearer|HTTP 500|Show Error/);
   await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
@@ -237,7 +238,7 @@ test("a failing GET /api/v1/me at an address that can't be decoded says so, and 
   });
   await page.goto("/o/contoso/%FF");
   const title = page.getByRole("heading", { level: 1, name: "Something went wrong" });
-  await expect(title).toBeVisible({ timeout: 20_000 });
+  await expect(title).toBeVisible(pageReady);
   const asked = requests;
   // Long enough for another try and its first retries.
   await page.waitForTimeout(4_000);
@@ -252,11 +253,14 @@ test("a page that fails says so in the shell, where a tab that fails keeps its p
   const org = unique("E2E Error");
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
-  await page.route("**/api/v1/orgs/*/members", (route) =>
-    route.fulfill({ json: { members: [{ account: null }], message: rawError } }),
+  // Each list's path, whatever its query: both page, with ?limit=.
+  await page.route(
+    (url) => /^\/api\/v1\/orgs\/[^/]+\/members$/.test(url.pathname),
+    (route) => route.fulfill({ json: { members: [{ account: null }], message: rawError } }),
   );
-  await page.route("**/api/v1/orgs/*/notification-deliveries", (route) =>
-    route.fulfill({ json: { deliveries: [null], message: rawError } }),
+  await page.route(
+    (url) => /^\/api\/v1\/orgs\/[^/]+\/notification-deliveries$/.test(url.pathname),
+    (route) => route.fulfill({ json: { deliveries: [null], message: rawError } }),
   );
 
   for (const [tab, path, title] of [
@@ -279,29 +283,6 @@ test("a page that fails says so in the shell, where a tab that fails keeps its p
   await expect(page.getByRole("form", { name: "Mail connection" })).toContainText("Not set up");
   await expect(page.getByText("Lookout couldn’t show this page.")).toHaveCount(0);
 });
-
-// A pending Claim request, as the API lists it. The sidebar shows only the
-// count.
-const pendingClaimRequest = {
-  id: "5e5e5e5e-0000-4000-8000-000000000001",
-  appRegistration: {
-    id: "c1c1c1c1-0000-4000-8000-000000000001",
-    displayName: "Contoso Orders",
-    appId: "e1e1e1e1-0000-4000-8000-000000000001",
-    entraTenantId: "aaaaaaaa-1111-4111-8111-111111111111",
-  },
-  team: { id: "7e7e7e7e-0000-4000-8000-000000000001", name: "Payments" },
-  requestedBy: { id: "d0d0d0d0-0000-4000-8000-000000000001", displayName: "Dana Invitee" },
-  justification: "Payments runs it.",
-  status: "pending",
-  createdAt: "2026-11-15T12:00:00Z",
-  decidedAt: null,
-  decidedBy: null,
-  reason: null,
-  automatic: false,
-  canDecide: true,
-  canCancel: false,
-};
 
 /** The axe violations inside selector, as each rule and its targets. */
 async function partAxeViolations(page: Page, selector: string) {
@@ -331,8 +312,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await signIn(page, /Avery Operator/);
       await createOrganization(page, org);
       // A pending Claim request to decide, so Requests shows its count.
-      await page.route("**/api/v1/orgs/*/claim-requests?status=pending*", (route) =>
-        route.fulfill({ json: { claimRequests: [pendingClaimRequest] } }),
+      await page.route("**/api/v1/orgs/*/requests/counts", (route) =>
+        route.fulfill({ json: { toDecide: 1, yours: 0, teams: 0, decided: 0 } }),
       );
       await page.reload();
 

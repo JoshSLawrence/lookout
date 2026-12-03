@@ -12,11 +12,87 @@ import (
 	"github.com/google/uuid"
 )
 
+const auditFilterOwnedActor = `-- name: AuditFilterOwnedActor :one
+SELECT (EXISTS (SELECT 1 FROM organization_members WHERE organization_id = $1::uuid AND account_id = $2::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1::uuid AND actor_account_id = $2::uuid))::boolean AS owned
+`
+
+type AuditFilterOwnedActorParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// Whether id is an Account that's a member of the Organization, or an actor
+// in its audit log, such as a member since removed: audit.Filter.RecordedParams for a download's filters.
+func (q *Queries) AuditFilterOwnedActor(ctx context.Context, arg AuditFilterOwnedActorParams) (bool, error) {
+	row := q.db.QueryRow(ctx, auditFilterOwnedActor, arg.OrganizationID, arg.ID)
+	var owned bool
+	err := row.Scan(&owned)
+	return owned, err
+}
+
+const auditFilterOwnedAppRegistration = `-- name: AuditFilterOwnedAppRegistration :one
+SELECT (EXISTS (SELECT 1 FROM app_registrations WHERE organization_id = $1::uuid AND id = $2::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1::uuid AND app_registration_id = $2::uuid))::boolean AS owned
+`
+
+type AuditFilterOwnedAppRegistrationParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// Whether id is an app registration of the Organization's, now or in its
+// audit log, such as one since deleted: audit.Filter.RecordedParams for a download's filters.
+func (q *Queries) AuditFilterOwnedAppRegistration(ctx context.Context, arg AuditFilterOwnedAppRegistrationParams) (bool, error) {
+	row := q.db.QueryRow(ctx, auditFilterOwnedAppRegistration, arg.OrganizationID, arg.ID)
+	var owned bool
+	err := row.Scan(&owned)
+	return owned, err
+}
+
+const auditFilterOwnedEntraTenant = `-- name: AuditFilterOwnedEntraTenant :one
+SELECT (EXISTS (SELECT 1 FROM entra_tenants WHERE organization_id = $1::uuid AND tenant_id = $2::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1::uuid AND entra_tenant_id = $2::uuid))::boolean AS owned
+`
+
+type AuditFilterOwnedEntraTenantParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// Whether id is the tenant ID of an Entra tenant of the Organization's, now
+// or in its audit log, such as one since deleted: audit.Filter.RecordedParams for a download's filters.
+func (q *Queries) AuditFilterOwnedEntraTenant(ctx context.Context, arg AuditFilterOwnedEntraTenantParams) (bool, error) {
+	row := q.db.QueryRow(ctx, auditFilterOwnedEntraTenant, arg.OrganizationID, arg.ID)
+	var owned bool
+	err := row.Scan(&owned)
+	return owned, err
+}
+
+const auditFilterOwnedTeam = `-- name: AuditFilterOwnedTeam :one
+SELECT (EXISTS (SELECT 1 FROM teams WHERE organization_id = $1::uuid AND id = $2::uuid)
+    OR EXISTS (SELECT 1 FROM audit_entries WHERE organization_id = $1::uuid AND team_id = $2::uuid))::boolean AS owned
+`
+
+type AuditFilterOwnedTeamParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// Whether id is a Team of the Organization's, now or in its audit log, such
+// as one since deleted: audit.Filter.RecordedParams for a download's filters.
+func (q *Queries) AuditFilterOwnedTeam(ctx context.Context, arg AuditFilterOwnedTeamParams) (bool, error) {
+	row := q.db.QueryRow(ctx, auditFilterOwnedTeam, arg.OrganizationID, arg.ID)
+	var owned bool
+	err := row.Scan(&owned)
+	return owned, err
+}
+
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
 INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id, details,
-    app_registration_id, team_id, entra_tenant_id)
+    app_registration_id, team_id, other_team_id, entra_tenant_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10)
+    $8, $9, $10, $11)
 `
 
 type InsertAuditEntryParams struct {
@@ -29,6 +105,7 @@ type InsertAuditEntryParams struct {
 	Details           []byte
 	AppRegistrationID *uuid.UUID
 	TeamID            *uuid.UUID
+	OtherTeamID       *uuid.UUID
 	EntraTenantID     *uuid.UUID
 }
 
@@ -44,6 +121,7 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 		arg.Details,
 		arg.AppRegistrationID,
 		arg.TeamID,
+		arg.OtherTeamID,
 		arg.EntraTenantID,
 	)
 	return err
@@ -100,35 +178,46 @@ WHERE r.organization_id = $1::uuid AND r.id = ANY ($13::uuid[])
   AND ($14::boolean OR r.requested_by = $2::uuid
        OR r.team_id IN (SELECT team_id FROM mine))
 UNION ALL
+SELECT 'transfer_request', r.id::text
+FROM transfer_requests r
+WHERE r.organization_id = $1::uuid AND r.id = ANY ($15::uuid[])
+  AND ($14::boolean OR r.requested_by = $2::uuid
+       OR r.from_team_id IN (SELECT team_id FROM mine) OR r.to_team_id IN (SELECT team_id FROM mine))
+UNION ALL
 SELECT 'membership_request', r.id::text
 FROM membership_requests r
-WHERE r.organization_id = $1::uuid AND r.id = ANY ($15::uuid[])
+WHERE r.organization_id = $1::uuid AND r.id = ANY ($16::uuid[])
   AND ($14::boolean OR r.requested_by = $2::uuid
        OR r.team_id IN (SELECT team_id FROM mine WHERE role = 'owner'))
 UNION ALL
 SELECT 'invitation', id::text
 FROM invitations
-WHERE organization_id = $1::uuid AND id = ANY ($16::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($17::uuid[])
 UNION ALL
 SELECT 'extra_address', x.id::text
 FROM team_extra_addresses x
-WHERE x.organization_id = $1::uuid AND x.id = ANY ($17::uuid[])
+WHERE x.organization_id = $1::uuid AND x.id = ANY ($18::uuid[])
   AND ($14::boolean OR x.team_id IN (SELECT team_id FROM mine WHERE role = 'owner'))
 UNION ALL
 SELECT 'extra_address', id::text
 FROM organization_digest_extra_addresses
-WHERE organization_id = $1::uuid AND id = ANY ($17::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($18::uuid[])
   AND $14::boolean
 UNION ALL
 SELECT 'team_settings', t.id::text
 FROM teams t
-WHERE t.organization_id = $1::uuid AND t.id = ANY ($18::uuid[])
+WHERE t.organization_id = $1::uuid AND t.id = ANY ($19::uuid[])
   AND ($14::boolean OR t.id IN (SELECT team_id FROM mine))
 UNION ALL
 SELECT 'subscription', id::text
 FROM subscriptions
-WHERE organization_id = $1::uuid AND id = ANY ($19::uuid[])
+WHERE organization_id = $1::uuid AND id = ANY ($20::uuid[])
   AND account_id = $2::uuid
+UNION ALL
+SELECT 'bulk_action', id::text
+FROM bulk_actions
+WHERE organization_id = $1::uuid AND id = ANY ($21::uuid[])
+  AND ($14::boolean OR account_id = $2::uuid)
 `
 
 type ListAuditObjectsParams struct {
@@ -146,11 +235,13 @@ type ListAuditObjectsParams struct {
 	ClientSecretKeyIds             []uuid.UUID
 	ClaimRequestIds                []uuid.UUID
 	Admin                          bool
+	TransferRequestIds             []uuid.UUID
 	MembershipRequestIds           []uuid.UUID
 	InvitationIds                  []uuid.UUID
 	ExtraAddressIds                []uuid.UUID
 	TeamSettingsIds                []uuid.UUID
 	SubscriptionIds                []uuid.UUID
+	BulkActionIds                  []uuid.UUID
 }
 
 type ListAuditObjectsRow struct {
@@ -169,11 +260,14 @@ type ListAuditObjectsRow struct {
 // Package audit asks an Organization admin's kinds only for one (admin).
 // The kinds below whose reader depends on the object are checked here,
 // against the reader's Teams, read once (mine): a claim request for its
-// Team's members and its requester, a Membership request for its Team's
+// Team's members and its requester, a Transfer request for either of its
+// Teams' members and its sender, a Membership request for its Team's
 // owners and its requester, as the Requests list shows them; a Team's
 // settings, its Defaults and its digest, for its members; a Team's extra
-// address for its owners; and a Subscription only for the member whose it
-// is. An Organization admin may open every one but another's Subscription.
+// address for its owners; a Subscription only for the member whose it is;
+// and a bulk action's result page, kept 30 days after it ends, for the
+// member who prepared it, as the result page is (bulk.Service.Get). An
+// Organization admin may open every one but another's Subscription.
 func (q *Queries) ListAuditObjects(ctx context.Context, arg ListAuditObjectsParams) ([]ListAuditObjectsRow, error) {
 	rows, err := q.db.Query(ctx, listAuditObjects,
 		arg.OrganizationID,
@@ -190,11 +284,13 @@ func (q *Queries) ListAuditObjects(ctx context.Context, arg ListAuditObjectsPara
 		arg.ClientSecretKeyIds,
 		arg.ClaimRequestIds,
 		arg.Admin,
+		arg.TransferRequestIds,
 		arg.MembershipRequestIds,
 		arg.InvitationIds,
 		arg.ExtraAddressIds,
 		arg.TeamSettingsIds,
 		arg.SubscriptionIds,
+		arg.BulkActionIds,
 	)
 	if err != nil {
 		return nil, err
@@ -215,7 +311,7 @@ func (q *Queries) ListAuditObjects(ctx context.Context, arg ListAuditObjectsPara
 }
 
 const listPlatformAuditEntries = `-- name: ListPlatformAuditEntries :many
-SELECT audit_entries.id, audit_entries.organization_id, audit_entries.actor_account_id, audit_entries.acting_role, audit_entries.action, audit_entries.target_type, audit_entries.target_id, audit_entries.details, audit_entries.created_at, audit_entries.app_registration_id, audit_entries.team_id, audit_entries.entra_tenant_id, actor.display_name AS actor_name
+SELECT audit_entries.id, audit_entries.organization_id, audit_entries.actor_account_id, audit_entries.acting_role, audit_entries.action, audit_entries.target_type, audit_entries.target_id, audit_entries.details, audit_entries.created_at, audit_entries.app_registration_id, audit_entries.team_id, audit_entries.entra_tenant_id, audit_entries.other_team_id, actor.display_name AS actor_name
 FROM audit_entries
 LEFT JOIN accounts actor ON actor.id = audit_entries.actor_account_id
 WHERE audit_entries.action = ANY ($1::text[])
@@ -243,6 +339,7 @@ type ListPlatformAuditEntriesRow struct {
 	AppRegistrationID *uuid.UUID
 	TeamID            *uuid.UUID
 	EntraTenantID     *uuid.UUID
+	OtherTeamID       *uuid.UUID
 	ActorName         *string
 }
 
@@ -272,6 +369,7 @@ func (q *Queries) ListPlatformAuditEntries(ctx context.Context, arg ListPlatform
 			&i.AppRegistrationID,
 			&i.TeamID,
 			&i.EntraTenantID,
+			&i.OtherTeamID,
 			&i.ActorName,
 		); err != nil {
 			return nil, err

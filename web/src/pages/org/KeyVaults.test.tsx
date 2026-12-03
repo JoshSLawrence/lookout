@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import type {
   UnregisteredVaultList,
   VaultConnectionUses,
 } from "../../api/client";
+import { registeredVaultQuery } from "../../api/queries";
 import { formatTimeOfDay } from "../../rotation";
 import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -181,7 +182,13 @@ const binding = (
   ...overrides,
 });
 
-const detail = (overrides: Partial<RegisteredVaultDetail> = {}): RegisteredVaultDetail => ({
+/** A Registered vault's detail, with the first page of its Rotation bindings and their total. */
+type DetailWithBindings = RegisteredVaultDetail & {
+  bindings: RegisteredVaultBinding[];
+  bindingsTotal: number;
+};
+
+const detail = (overrides: Partial<DetailWithBindings> = {}): DetailWithBindings => ({
   vault: vault(),
   teamDefaults: [],
   teamBindings: [
@@ -192,6 +199,21 @@ const detail = (overrides: Partial<RegisteredVaultDetail> = {}): RegisteredVault
   bindingsTotal: 41,
   ...overrides,
 });
+
+/**
+ * A Registered vault's page: the vault, and its Rotation bindings, which
+ * are a list of their own, one page of them.
+ */
+function vaultPage({ bindings, bindingsTotal, ...vaultDetail }: DetailWithBindings) {
+  return [
+    handlers.registeredVault(vaultDetail),
+    handlers.registeredVaultBindings({
+      bindings,
+      total: bindingsTotal,
+      nextCursor: bindings.length < bindingsTotal ? "next" : null,
+    }),
+  ];
+}
 
 /** Unregistered vaults allowed, as in an Organization from before the setting. */
 const allowed: KeyVaultSettings = {
@@ -210,6 +232,7 @@ const inUse = (
   vaults,
   total: vaults.length,
   bindingsTotal: vaults.reduce((n, v) => n + v.bindings, 0),
+  nextCursor: null,
   ...totals,
 });
 
@@ -220,6 +243,34 @@ function asAdmin() {
   server.use(handlers.keyVaultConnections(connectionsOf([workforce, b2c], [writer])));
   server.use(handlers.teams({ teams: [payments, platform, identity, storefront] }));
   server.use(handlers.keyVaultSettings(allowed), handlers.unregisteredVaults(inUse()));
+}
+
+/** The line above a Registered vault's Rotation bindings that counts them. */
+function countLine(): HTMLElement {
+  const line = screen
+    .getAllByRole("status")
+    .find((s) => /^[\d,]+ Rotation bindings?\b/.test(s.textContent));
+  if (!line) throw new Error("There's no line counting the Rotation bindings");
+  return line;
+}
+
+/** Has the page measure the width of what it measures, which it does with a ResizeObserver, as width. */
+function stubWidth(width: number) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe() {
+        this.callback(
+          [{ contentRect: { width } } as ResizeObserverEntry],
+          this as unknown as ResizeObserver,
+        );
+      }
+      disconnect() {
+        // Nothing to stop.
+      }
+    },
+  );
 }
 
 /** Collects the bodies a handler was sent. */
@@ -301,6 +352,7 @@ describe("Key Vaults", () => {
           },
           bindingCount: 0,
           unregisteredBindingCount: 2,
+          failingBindingCount: 1,
         }),
       ]),
     );
@@ -322,28 +374,47 @@ describe("Key Vaults", () => {
       "href",
       `/o/contoso/entra-tenants/${id(10)}`,
     );
-    expect(within(first).getByRole("link", { name: "Platform" })).toHaveAttribute(
+    expect(within(first).getByRole("link", { name: "Payments" })).toHaveAttribute(
       "href",
-      `/o/contoso/teams/${platform.id}`,
+      `/o/contoso/teams/${payments.id}`,
     );
+    expect(within(first).getByRole("button", { name: "and 1 more Team: Platform" })).toBeVisible();
     expect(
       within(first).getByRole("link", { name: "41 Rotation bindings on Payments production" }),
     ).toHaveAttribute("href", `/o/contoso/key-vaults/${id(1)}#bindings`);
 
     expect(within(second).getByText("All Teams")).toBeInTheDocument();
-    expect(within(second).getByText("1 failing")).toBeInTheDocument();
-
-    // Two Teams, then the rest on request. No bindings is no link.
-    expect(within(third).queryByRole("link", { name: "Storefront" })).not.toBeInTheDocument();
-    expect(within(third).getByText("2 more as an unregistered vault")).toBeInTheDocument();
-    expect(within(third).queryByRole("link", { name: /Rotation binding/ })).not.toBeInTheDocument();
-    await userEvent.click(
-      within(third).getByRole("button", { name: "+2 more: Platform, Storefront" }),
+    // The Pill about the count goes before it, so every count ends at the
+    // cell's edge (direction.md §3, Tables).
+    const bindings = within(second).getAllByRole("cell").at(-1);
+    expect(bindings).toHaveTextContent(/^1 failing1$/);
+    expect(bindings?.lastElementChild).toHaveAccessibleName(
+      "1 Rotation binding on Shared platform",
     );
+
+    // One Team, then a count of the rest, which shows them. No bindings is no link.
+    expect(within(third).getByRole("link", { name: "Identity" })).toBeInTheDocument();
+    expect(within(third).queryByRole("link", { name: "Payments" })).not.toBeInTheDocument();
+    expect(within(third).getByText("2 more as an unregistered vault")).toBeInTheDocument();
+    // Failing counts those that reach it unregistered too, so it says of
+    // how many in all, as the count beside it is of those on it (#491).
+    expect(within(third).getAllByRole("cell").at(-1)).toHaveTextContent(
+      /^1 of 2 failing02 more as an unregistered vault$/,
+    );
+    expect(within(third).queryByRole("link", { name: /Rotation binding/ })).not.toBeInTheDocument();
+    const count = within(third).getByRole("button", {
+      name: "and 3 more Teams: Payments, Platform, Storefront",
+    });
+    expect(count).toHaveTextContent(/^and 3 more Teams$/);
+    await userEvent.click(count);
     const more = await screen.findByRole("dialog", {
       name: "More Teams Storefront sign-in is shared with",
     });
-    expect(within(more).getByRole("link", { name: "Storefront" })).toBeInTheDocument();
+    expect(
+      within(more)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Payments", "Platform", "Storefront"]);
   });
 
   it("has both lists' status lines while they load, empty, so their counts are announced", async () => {
@@ -575,7 +646,7 @@ describe("Key Vaults", () => {
     expect(within(table).getByText("Key Vault connection")).toBeInTheDocument();
     expect(within(table).queryByText("Entra connection")).not.toBeInTheDocument();
     unmount();
-    server.use(handlers.registeredVault(detail({ vault: vault({ connection }) })));
+    server.use(...vaultPage(detail({ vault: vault({ connection }) })));
     renderApp(`/o/contoso/key-vaults/${id(1)}`);
     expect(await screen.findByRole("link", { name: "Vault writer" })).toHaveAttribute("href", href);
     expect(screen.getByText("Key Vault connection")).toBeInTheDocument();
@@ -614,7 +685,7 @@ describe("A Registered vault", () => {
   it("shows what it is, who it's shared with and its bindings", async () => {
     asAdmin();
     server.use(
-      handlers.registeredVault(
+      ...vaultPage(
         detail({
           vault: vault({ sharing: { allTeams: false, teams: [ref(payments)] } }),
         }),
@@ -632,6 +703,8 @@ describe("A Registered vault", () => {
     expect(main.getByText(/No longer shared with Platform \(3 Rotation bindings\)/)).toBeVisible();
     expect(main.getByText(/A rotation last wrote here/)).toBeVisible();
     expect(main.queryByText(/without using it as a Registered vault/)).not.toBeInTheDocument();
+    // The bindings are a list of their own, loaded beside the vault.
+    await main.findByRole("link", { name: "checkout-api" });
     const table = within(
       main.getByRole("table", { name: "Rotation bindings on Payments production" }),
     );
@@ -640,8 +713,128 @@ describe("A Registered vault", () => {
       `/o/contoso/app-registrations/${id(201)}`,
     );
     expect(table.getByText("Failing")).toBeInTheDocument();
-    expect(table.getByText("Showing 2 of 41 · Payments 38 · Platform 3")).toBeInTheDocument();
+    // The count above, with the Teams' on it, each a link; the foot,
+    // what's shown.
+    expect(countLine()).toHaveTextContent(/^41 Rotation bindings · Payments 38 · Platform 3$/);
+    // A Team's count never wraps away from its name.
+    expect(countLine().textContent).toContain("Platform\u00a03");
+    expect(within(countLine()).getByRole("link", { name: "Platform" })).toHaveAttribute(
+      "href",
+      `/o/contoso/teams/${platform.id}`,
+    );
+    expect(main.getByText(/^Showing/)).toHaveTextContent("Showing 2 of 41");
     expect(table.queryByText("Unregistered vault")).not.toBeInTheDocument();
+  });
+
+  it("counts its failing bindings, and its Teams once there are more than three, which the count opens", async () => {
+    asAdmin();
+    const teams = [payments, platform, identity, storefront];
+    server.use(
+      ...vaultPage(
+        detail({
+          vault: vault({ failingBindingCount: 8 }),
+          teamBindings: teams.map((t, i) => ({
+            teamId: t.id,
+            teamName: t.name,
+            bindings: [20, 12, 6, 3][i] ?? 0,
+          })),
+        }),
+      ),
+    );
+    renderApp(path);
+    await screen.findByRole("link", { name: "checkout-api" });
+    expect(countLine()).toHaveTextContent(/^41 Rotation bindings · 8 failing · 4 Teams$/);
+    expect(within(countLine()).queryByRole("link")).toBeNull();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "4 Teams with Rotation bindings on this vault" }),
+    );
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Teams with Rotation bindings on this vault" }),
+    );
+    const rows = () => dialog.getAllByRole("row").slice(1);
+    expect(rows().map((r) => r.textContent)).toEqual([
+      "Payments20",
+      "Platform12",
+      "Identity6",
+      "Storefront3",
+    ]);
+    expect(dialog.getByRole("link", { name: "Identity" })).toHaveAttribute(
+      "href",
+      `/o/contoso/teams/${identity.id}`,
+    );
+    await userEvent.type(dialog.getByRole("searchbox", { name: "Search Teams" }), "store");
+    expect(rows().map((r) => r.textContent)).toEqual(["Storefront3"]);
+  });
+
+  it("says nothing of Teams when every binding reaches it unregistered", async () => {
+    asAdmin();
+    server.use(
+      ...vaultPage(
+        detail({
+          vault: vault({ bindingCount: 0, unregisteredBindingCount: 2 }),
+          teamBindings: [],
+          bindings: [
+            binding(3, "old-job", { registered: false }),
+            binding(4, "old-sync", { registered: false }),
+          ],
+          bindingsTotal: 2,
+        }),
+      ),
+    );
+    renderApp(path);
+    await screen.findByRole("link", { name: "old-job" });
+    expect(countLine()).toHaveTextContent(/^2 Rotation bindings · 2 unregistered$/);
+  });
+
+  it("puts each binding's Key Vault secret on one line where the table is wide, and each binding in a block where it's narrow", async () => {
+    asAdmin();
+    server.use(...vaultPage(detail()));
+    const table = () =>
+      within(screen.getByRole("table", { name: "Rotation bindings on Payments production" }));
+    const secret = () =>
+      table().getByRole("link", { name: "ledger-sync-client-secret" }).closest("[data-name]");
+    try {
+      stubWidth(900);
+      renderApp(path);
+      await screen.findByRole("link", { name: "checkout-api" });
+      expect(
+        table()
+          .getAllByRole("columnheader")
+          .map((h) => h.textContent),
+      ).toEqual(["App registration", "Key Vault secret", "Team", "State"]);
+      expect(secret()).toHaveAttribute("data-lines", "1");
+      cleanup();
+
+      stubWidth(859);
+      renderApp(path);
+      await screen.findByRole("link", { name: "checkout-api" });
+      expect(
+        table()
+          .getAllByRole("columnheader")
+          .map((h) => h.textContent),
+      ).toEqual(["Rotation binding"]);
+      expect(secret()).toHaveAttribute("data-lines", "3");
+      const row = secret()?.closest("tr") as HTMLTableRowElement;
+      expect(row.cells).toHaveLength(1);
+      // Its name, its state, then its app registration, Entra tenant and Team.
+      expect(row).toHaveTextContent(
+        new RegExp(
+          `^ledger-sync-client-secretFailing.*ledger-sync${workforce.displayName} · Payments$`,
+        ),
+      );
+      expect(within(row).getByRole("link", { name: "ledger-sync" })).toHaveAttribute(
+        "href",
+        `/o/contoso/app-registrations/${id(202)}`,
+      );
+      const team = within(row).getByRole("link", { name: "Payments" });
+      expect(team).toHaveAttribute("href", `/o/contoso/teams/${payments.id}`);
+      // The Entra tenant and Team are one 12px line, cut.
+      expect(team.closest("[data-name]")).toHaveAttribute("data-lines", "1");
+      expect(team.closest("[data-name]")).toHaveTextContent(`${workforce.displayName} · Payments`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("links each binding to its page, and says how it's doing in a line", async () => {
@@ -654,7 +847,7 @@ describe("A Registered vault", () => {
     };
     const atOnce = { ...rotation, writesAt: null };
     server.use(
-      handlers.registeredVault(
+      ...vaultPage(
         detail({
           bindings: [
             binding(1, "healthy"),
@@ -681,8 +874,10 @@ describe("A Registered vault", () => {
       ),
     );
     renderApp(path);
+    // The bindings are a list of their own, loaded beside the vault.
+    await screen.findByRole("link", { name: "healthy-client-secret" });
     const table = within(
-      await screen.findByRole("table", { name: "Rotation bindings on Payments production" }),
+      screen.getByRole("table", { name: "Rotation bindings on Payments production" }),
     );
     expect(table.getByRole("link", { name: "healthy-client-secret" })).toHaveAttribute(
       "href",
@@ -713,10 +908,44 @@ describe("A Registered vault", () => {
     );
   });
 
+  it("pages its Rotation bindings, 25 at a time, as a list of their own", async () => {
+    asAdmin();
+    const asked: URLSearchParams[] = [];
+    const all = Array.from({ length: 30 }, (_, i) =>
+      binding(i + 1, `app-${String(i + 1).padStart(2, "0")}`),
+    );
+    const { vault: v, teamBindings, teamDefaults } = detail();
+    server.use(
+      handlers.registeredVault({ vault: v, teamBindings, teamDefaults }),
+      http.get("*/api/v1/orgs/contoso/key-vaults/:vaultId/bindings", ({ request }) => {
+        const search = new URL(request.url).searchParams;
+        asked.push(search);
+        const from = search.get("cursor") === "at25" ? 25 : 0;
+        const limit = Number(search.get("limit"));
+        return HttpResponse.json({
+          bindings: all.slice(from, from + limit),
+          total: all.length,
+          nextCursor: from + limit < all.length ? "at25" : null,
+        });
+      }),
+    );
+    renderApp(path);
+    expect(await screen.findByRole("link", { name: "app-01" })).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Rotation bindings on Payments production" });
+    expect(within(table).getAllByRole("row").slice(1)).toHaveLength(25);
+    expect(screen.getByText(/^Showing/)).toHaveTextContent("Showing 25 of 30");
+    expect(asked[0]?.toString()).toBe("limit=25");
+    await userEvent.click(screen.getByRole("button", { name: "Show 5 more" }));
+    await waitFor(() => {
+      expect(within(table).getAllByRole("row").slice(1)).toHaveLength(30);
+    });
+    expect(screen.getByRole("link", { name: "app-26" })).toHaveFocus();
+  });
+
   it("points at the bindings that still reach it as an unregistered vault", async () => {
     asAdmin();
     server.use(
-      handlers.registeredVault(
+      ...vaultPage(
         detail({
           vault: vault({ unregisteredBindingCount: 2 }),
           bindings: [
@@ -744,11 +973,16 @@ describe("A Registered vault", () => {
         "2 Rotation bindings write to this vault without using it as a Registered vault",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/They belong to/)).toHaveTextContent(
+    expect(await screen.findByText(/They belong to/)).toHaveTextContent(
       "They belong to Identity (which it isn’t shared with). They keep the connection they have.",
     );
     expect(screen.getAllByText("Unregistered vault")).toHaveLength(2);
     expect(screen.queryByText(/including/)).not.toBeInTheDocument();
+    // The count's parts add up to it: 38 and 3 on the vault, and 2 that
+    // reach it unregistered.
+    expect(countLine()).toHaveTextContent(
+      /^43 Rotation bindings · Payments 38 · Platform 3 · 2 unregistered$/,
+    );
     await userEvent.click(screen.getByRole("button", { name: "Review these bindings" }));
     expect(scrolled).toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: /Rotation bindings/ })).toHaveFocus();
@@ -757,7 +991,7 @@ describe("A Registered vault", () => {
   it("doesn't claim to name every Team when it lists only some bindings", async () => {
     asAdmin();
     server.use(
-      handlers.registeredVault(
+      ...vaultPage(
         detail({
           vault: vault({ unregisteredBindingCount: 250 }),
           bindings: [
@@ -781,7 +1015,7 @@ describe("A Registered vault", () => {
     asAdmin();
     const message = "Grant Contoso workforce's Entra connection Key Vault Secrets Officer.";
     server.use(
-      handlers.registeredVault(detail()),
+      ...vaultPage(detail()),
       handlers.testRegisteredVault({
         ok: false,
         problem: "forbidden",
@@ -902,7 +1136,7 @@ describe("A Registered vault", () => {
     ],
   ])("says how a vault is doing: %s", async (_, over, label, says) => {
     asAdmin();
-    server.use(handlers.registeredVault(detail({ vault: vault(over) })));
+    server.use(...vaultPage(detail({ vault: vault(over) })));
     renderApp(path);
     // Beside the name, rather than a Rotation binding's state.
     const name = await screen.findByRole("heading", { level: 1, name: "Payments production" });
@@ -917,7 +1151,7 @@ describe("A Registered vault", () => {
     asAdmin();
     const { sent, record } = bodies();
     server.use(
-      handlers.registeredVault(detail()),
+      ...vaultPage(detail()),
       handlers.updateRegisteredVaultFails(
         502,
         "key_vault_wrong_tenant",
@@ -986,13 +1220,13 @@ describe("A Registered vault", () => {
   it("sends what was edited, and the version it was edited from, after a refetch", async () => {
     asAdmin();
     const { sent, record } = bodies();
-    server.use(handlers.registeredVault(detail()), handlers.updateRegisteredVault(vault(), record));
+    server.use(...vaultPage(detail()), handlers.updateRegisteredVault(vault(), record));
     const { queryClient } = renderApp(path);
     await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const form = screen.getByRole("form", { name: "Edit Payments production" });
     await within(form).findByRole("option", { name: "Contoso B2C" });
 
-    server.use(handlers.registeredVault(detail({ vault: changed() })));
+    server.use(...vaultPage(detail({ vault: changed() })));
     await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
     expect(
       await screen.findByRole("heading", { level: 1, name: "Payments live", hidden: true }),
@@ -1011,7 +1245,7 @@ describe("A Registered vault", () => {
     asAdmin();
     const { sent, record } = bodies();
     server.use(
-      handlers.registeredVault(detail()),
+      ...vaultPage(detail()),
       handlers.updateRegisteredVaultFails(409, "key_vault_changed", conflict, record),
     );
     renderApp(path);
@@ -1019,7 +1253,7 @@ describe("A Registered vault", () => {
     const form = screen.getByRole("form", { name: "Edit Payments production" });
     await userEvent.click(within(form).getByRole("button", { name: "Remove Platform" }));
     // Another admin shares it with All Teams first.
-    server.use(handlers.registeredVault(detail({ vault: changed() })));
+    server.use(...vaultPage(detail({ vault: changed() })));
     await userEvent.click(within(form).getByRole("button", { name: "Save" }));
     expect(await within(form).findByRole("alert")).toHaveTextContent(conflict);
     // The dialog stays open as it was, while the page behind it catches up.
@@ -1055,7 +1289,7 @@ describe("A Registered vault", () => {
     asAdmin();
     const { sent, record } = bodies();
     const saved = vault({ version: 4, name: "Payments" });
-    server.use(handlers.registeredVault(detail()), handlers.updateRegisteredVault(saved, record));
+    server.use(...vaultPage(detail()), handlers.updateRegisteredVault(saved, record));
     renderApp(path);
     for (const [name, version] of [
       ["Payments production", 3],
@@ -1063,7 +1297,7 @@ describe("A Registered vault", () => {
     ] as const) {
       await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
       const form = screen.getByRole("form", { name: `Edit ${name}` });
-      server.use(handlers.registeredVault(detail({ vault: saved })));
+      server.use(...vaultPage(detail({ vault: saved })));
       await userEvent.type(within(form).getByLabelText("Name"), "!");
       await userEvent.click(within(form).getByRole("button", { name: "Save" }));
       await waitFor(() => {
@@ -1078,7 +1312,7 @@ describe("A Registered vault", () => {
   it("sends the version with a new connection", async () => {
     asAdmin();
     const { sent, record } = bodies();
-    server.use(handlers.registeredVault(detail()), handlers.updateRegisteredVault(vault(), record));
+    server.use(...vaultPage(detail()), handlers.updateRegisteredVault(vault(), record));
     renderApp(path);
     await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const form = screen.getByRole("form", { name: "Edit Payments production" });
@@ -1093,7 +1327,7 @@ describe("A Registered vault", () => {
   it("keeps what's typed in the Team search when Enter picks nothing", async () => {
     asAdmin();
     const { sent, record } = bodies();
-    server.use(handlers.registeredVault(detail()), handlers.updateRegisteredVault(vault(), record));
+    server.use(...vaultPage(detail()), handlers.updateRegisteredVault(vault(), record));
     renderApp(path);
     await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const form = screen.getByRole("form", { name: "Edit Payments production" });
@@ -1121,7 +1355,7 @@ describe("A Registered vault", () => {
 
   it("can't be removed while bindings are on it", async () => {
     asAdmin();
-    server.use(handlers.registeredVault(detail()));
+    server.use(...vaultPage(detail()));
     renderApp(path);
     Element.prototype.scrollIntoView = vi.fn();
     await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
@@ -1140,7 +1374,7 @@ describe("A Registered vault", () => {
     asAdmin();
     const removed: (string | null)[] = [];
     server.use(
-      handlers.registeredVault(
+      ...vaultPage(
         detail({
           vault: vault({ bindingCount: 0, lastWrittenAt: null }),
           teamBindings: [],
@@ -1167,6 +1401,33 @@ describe("A Registered vault", () => {
     });
     expect(await screen.findByRole("heading", { name: "Key Vaults" })).toBeInTheDocument();
     expect(await screen.findByText("Removed Payments production.")).toBeInTheDocument();
+  });
+
+  it("keeps the page, and an open dialog, when a reload fails, and gives way once it's gone", async () => {
+    asAdmin();
+    server.use(...vaultPage(detail()));
+    const { queryClient } = renderApp(path);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog");
+    const reload = () =>
+      act(() =>
+        queryClient.refetchQueries({ queryKey: registeredVaultQuery("contoso", id(1)).queryKey }),
+      );
+
+    server.use(handlers.registeredVaultError(500, "internal", "It couldn’t be reloaded."));
+    await reload();
+    expect(await screen.findByText("It couldn’t be reloaded.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: /Payments production/, hidden: true }),
+    ).toBeInTheDocument();
+    expect(dialog).toBeInTheDocument();
+
+    server.use(handlers.registeredVaultNotFound());
+    await reload();
+    expect(
+      await screen.findByRole("heading", { name: "Registered vault not found" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("says when it isn't there, and to whom it isn't shown", async () => {

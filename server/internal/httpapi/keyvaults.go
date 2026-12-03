@@ -73,11 +73,9 @@ func (s *Server) GetRegisteredVault(ctx context.Context, req api.GetRegisteredVa
 		return keyVaultFailure(err)
 	}
 	out := api.RegisteredVaultDetail{
-		Vault:         s.registeredVaultJSON(d.Vault),
-		TeamBindings:  make([]api.RegisteredVaultTeamBindings, len(d.TeamBindings)),
-		TeamDefaults:  make([]api.RegisteredVaultTeamDefault, len(d.TeamDefaults)),
-		Bindings:      make([]api.RegisteredVaultBinding, len(d.BindingsAtURI)),
-		BindingsTotal: int(d.Total),
+		Vault:        s.registeredVaultJSON(d.Vault),
+		TeamBindings: make([]api.RegisteredVaultTeamBindings, len(d.TeamBindings)),
+		TeamDefaults: make([]api.RegisteredVaultTeamDefault, len(d.TeamDefaults)),
 	}
 	for i, t := range d.TeamDefaults {
 		out.TeamDefaults[i] = api.RegisteredVaultTeamDefault{TeamId: t.TeamID, Team: t.Team, Locked: t.Locked}
@@ -85,15 +83,32 @@ func (s *Server) GetRegisteredVault(ctx context.Context, req api.GetRegisteredVa
 	for i, t := range d.TeamBindings {
 		out.TeamBindings[i] = api.RegisteredVaultTeamBindings{TeamId: t.TeamID, TeamName: t.TeamName, Bindings: int(t.Bindings)}
 	}
-	ids := make([]uuid.UUID, len(d.BindingsAtURI))
-	for i, b := range d.BindingsAtURI {
+	return api.GetRegisteredVault200JSONResponse(out), nil
+}
+
+// ListRegisteredVaultBindings implements GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings.
+func (s *Server) ListRegisteredVaultBindings(ctx context.Context, req api.ListRegisteredVaultBindingsRequestObject) (api.ListRegisteredVaultBindingsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.KeyVaults.Bindings(ctx, m, req.VaultId, keyVaultPage(req.Params.Limit, req.Params.Cursor))
+	if err != nil {
+		return keyVaultFailure(err)
+	}
+	out := api.RegisteredVaultBindingList{Bindings: make([]api.RegisteredVaultBinding, len(list.Bindings)), Total: int(list.Total)}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
+	}
+	ids := make([]uuid.UUID, len(list.Bindings))
+	for i, b := range list.Bindings {
 		ids[i] = b.ID
 	}
 	schedules, err := s.Bindings.Schedules(ctx, m, ids)
 	if err != nil {
 		return keyVaultFailure(err)
 	}
-	for i, b := range d.BindingsAtURI {
+	for i, b := range list.Bindings {
 		sched := schedules[b.ID]
 		out.Bindings[i] = api.RegisteredVaultBinding{
 			Id: b.ID, AppRegistrationId: b.AppRegistrationID, AppRegistrationName: b.AppRegistrationName,
@@ -103,7 +118,20 @@ func (s *Server) GetRegisteredVault(ctx context.Context, req api.GetRegisteredVa
 			Rotation: rotationJSON(sched.Rotation), Effective: effectiveJSON(sched.Effective), CurrentClientSecret: currentJSON(sched.Current),
 		}
 	}
-	return api.GetRegisteredVault200JSONResponse(out), nil
+	return api.ListRegisteredVaultBindings200JSONResponse(out), nil
+}
+
+// keyVaultPage is the page a Key Vaults list asks for: the first, of
+// keyvaults.DefaultLimit rows, unless it says.
+func keyVaultPage(limit *int, cursor *string) keyvaults.Page {
+	p := keyvaults.Page{Limit: keyvaults.DefaultLimit}
+	if limit != nil {
+		p.Limit = *limit
+	}
+	if cursor != nil {
+		p.After = *cursor
+	}
+	return p
 }
 
 // UpdateRegisteredVault implements PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}.
@@ -219,17 +247,20 @@ func (s *Server) UpdateKeyVaultSettings(ctx context.Context, req api.UpdateKeyVa
 }
 
 // ListUnregisteredVaults implements GET /api/v1/orgs/{orgSlug}/unregistered-vaults.
-func (s *Server) ListUnregisteredVaults(ctx context.Context, _ api.ListUnregisteredVaultsRequestObject) (api.ListUnregisteredVaultsResponseObject, error) {
+func (s *Server) ListUnregisteredVaults(ctx context.Context, req api.ListUnregisteredVaultsRequestObject) (api.ListUnregisteredVaultsResponseObject, error) {
 	m, err := membershipFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.KeyVaults.Unregistered(ctx, m)
+	list, err := s.KeyVaults.Unregistered(ctx, m, keyVaultPage(req.Params.Limit, req.Params.Cursor))
 	if err != nil {
 		return keyVaultFailure(err)
 	}
 	out := api.UnregisteredVaultList{
 		Vaults: make([]api.UnregisteredVault, len(list.Vaults)), Total: int(list.Total), BindingsTotal: int(list.TotalBindings),
+	}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
 	}
 	for i, v := range list.Vaults {
 		j := api.UnregisteredVault{
@@ -373,6 +404,8 @@ func keyVaultFailure(err error) (apiError, error) {
 		{keyvaults.ErrSettingsChanged, http.StatusConflict, "settings_changed", "Another Organization admin changed this setting since you opened it. Reload to see the change, check it, and make yours again."},
 		{keyvaults.ErrConfirmationMismatch, http.StatusBadRequest, "confirmation_mismatch", "To remove the Registered vault, type its name exactly as shown."},
 		{tenancy.ErrTeamNotFound, http.StatusNotFound, "team_not_found", "This Organization doesn't have every Team you chose. One may have been deleted: reload the page and choose again."},
+		{keyvaults.ErrInvalidLimit, http.StatusBadRequest, "bad_request", keyvaults.ErrInvalidLimit.Error() + "."},
+		{keyvaults.ErrInvalidCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, of the same list, or leave it out."},
 	} {
 		if errors.Is(err, k.err) {
 			return apiError{status: k.status, code: k.code, message: k.message}, nil
@@ -400,9 +433,12 @@ func vaultInUseMessage(teams []keyvaults.TeamBindings) string {
 	return fmt.Sprintf("%d Rotation bindings write to this vault: %s. %s", total, strings.Join(counts, ", "), next)
 }
 
-func (e apiError) VisitListRegisteredVaultsResponse(w http.ResponseWriter) error  { return e.visit(w) }
-func (e apiError) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error      { return e.visit(w) }
-func (e apiError) VisitGetRegisteredVaultResponse(w http.ResponseWriter) error    { return e.visit(w) }
+func (e apiError) VisitListRegisteredVaultsResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error     { return e.visit(w) }
+func (e apiError) VisitGetRegisteredVaultResponse(w http.ResponseWriter) error   { return e.visit(w) }
+func (e apiError) VisitListRegisteredVaultBindingsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
 func (e apiError) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error   { return e.visit(w) }

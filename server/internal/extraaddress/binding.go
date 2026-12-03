@@ -88,6 +88,14 @@ type Binding struct {
 	EntraTenantID       uuid.UUID
 	AppRegistrationName string
 	KeyVaultSecretName  string
+	// VaultURI is its vault, and RegisteredVaultID and RegisteredVault its
+	// Registered vault, if it's on one, which name the binding in the audit
+	// log, before its Key Vault secret's name.
+	VaultURI          string
+	RegisteredVaultID *uuid.UUID
+	RegisteredVault   *string
+	// Team is the name of the Team that claims its app registration.
+	Team *string
 }
 
 // RecordBindingAdditions sends each address added to Rotation binding b
@@ -123,13 +131,22 @@ func RecordBindingAdditions(ctx context.Context, tx pgx.Tx, q *dbq.Queries, reco
 			TargetType:   audit.TargetRotationBinding,
 			TargetID:     b.ID.String(),
 			Related:      audit.ForAppRegistration(b.AppRegistrationID, b.EntraTenantID, &teamID),
-			Details: map[string]any{
-				"appRegistrationId": b.AppRegistrationID.String(), "appRegistration": b.AppRegistrationName,
-				"keyVaultSecretName": b.KeyVaultSecretName, "address": address, "noticeSent": sent,
-			},
+			Details:      b.details(address, sent),
 		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// details are an audit entry's for address, added to b: the binding
+// (audit.BindingDetails), and whether the address got its notice.
+func (b Binding) details(address string, sent bool) map[string]any {
+	d := audit.BindingDetails(audit.BindingRef{
+		AppRegistrationID: b.AppRegistrationID, AppRegistration: b.AppRegistrationName,
+		VaultURI: b.VaultURI, KeyVaultSecretName: b.KeyVaultSecretName,
+		Team: b.Team, RegisteredVaultID: b.RegisteredVaultID, RegisteredVault: b.RegisteredVault,
+	})
+	d["address"], d["noticeSent"] = address, sent
+	return d
 }

@@ -215,11 +215,12 @@ func TestEntraTenantValidation(t *testing.T) {
 		body api.RegisterEntraTenantRequest
 		code string
 	}{
-		"blank name":     {api.RegisterEntraTenantRequest{TenantId: uuid.New(), DisplayName: "   ", ClientId: uuid.New(), ClientSecret: new("x")}, "invalid_display_name"},
-		"nil tenant":     {api.RegisterEntraTenantRequest{TenantId: uuid.Nil, DisplayName: "A", ClientId: uuid.New(), ClientSecret: new("x")}, "invalid_tenant_id"},
-		"nil client":     {api.RegisterEntraTenantRequest{TenantId: uuid.New(), DisplayName: "A", ClientId: uuid.Nil, ClientSecret: new("x")}, "invalid_client_id"},
-		"blank secret":   {api.RegisterEntraTenantRequest{TenantId: uuid.New(), DisplayName: "A", ClientId: uuid.New(), ClientSecret: new("  ")}, "invalid_client_secret"},
-		"missing secret": {api.RegisterEntraTenantRequest{TenantId: uuid.New(), DisplayName: "A", ClientId: uuid.New()}, "invalid_client_secret"},
+		"blank name":   {api.RegisterEntraTenantRequest{TenantId: uuid.New(), DisplayName: "   ", ClientId: uuid.New(), ClientSecret: new("x")}, "invalid_display_name"},
+		"nil tenant":   {api.RegisterEntraTenantRequest{TenantId: uuid.Nil, DisplayName: "A", ClientId: uuid.New(), ClientSecret: new("x")}, "invalid_tenant_id"},
+		"nil client":   {api.RegisterEntraTenantRequest{TenantId: uuid.New(), DisplayName: "A", ClientId: uuid.Nil, ClientSecret: new("x")}, "invalid_client_id"},
+		"blank secret": {api.RegisterEntraTenantRequest{TenantId: uuid.New(), DisplayName: "A", ClientId: uuid.New(), ClientSecret: new("  ")}, "invalid_client_secret"},
+		// Left out, it's refused before the handler sees it.
+		"missing secret": {api.RegisterEntraTenantRequest{TenantId: uuid.New(), DisplayName: "A", ClientId: uuid.New()}, "bad_request"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			wantError(t, h.call(avery, http.MethodPost, base, tc.body), http.StatusBadRequest, tc.code)

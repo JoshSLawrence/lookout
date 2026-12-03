@@ -1,7 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
-import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
+import {
+  cellUnder,
+  createOrganization,
+  inviteDana,
+  orgTab,
+  pickMember,
+  signIn,
+  unique,
+} from "./helpers";
 
 /** The axe violations inside selector, in the light and dark themes. */
 function axeViolations(page: Page, selector: string) {
@@ -36,15 +44,16 @@ test("an Organization admin invites from the Invitations tab, and searches the m
   await expect(members.getByRole("row", { name: /Avery Operator/ })).toBeVisible();
   await expect(members.getByRole("row", { name: /Dana Invitee/ })).toBeVisible();
 
-  // The search narrows the rows as you type.
+  // The search narrows the rows as you type, and the server answers.
   const search = page.getByRole("searchbox", { name: "Search members" });
   await search.fill("fabrikam");
   await expect(status).toHaveText("1 of 2 members · “fabrikam”");
   await expect(members.getByRole("row", { name: /Dana Invitee/ })).toBeVisible();
   await expect(members.getByRole("row", { name: /Avery Operator/ })).toHaveCount(0);
   await search.fill("nobody at all");
-  await expect(page.getByText("No members match")).toBeVisible();
-  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(page.getByText("No member matches “nobody at all”")).toBeVisible();
+  // The message's, not the ✕ in the box, which has the same name.
+  await page.getByRole("main").locator("button", { hasText: "Clear search" }).click();
   await expect(status).toHaveText("2 members");
 
   // The old Invitations page is now the Invitations tab, which has no
@@ -79,7 +88,7 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
   const asked: string[] = [];
   dana.on("request", (request) => {
     const { pathname } = new URL(request.url());
-    // Not membership-requests, which every member's sidebar counts.
+    // Not requests, which every member's sidebar counts.
     const [collection] = pathname.slice(`/api/v1/orgs/${org.slug}/`.length).split("/");
     if (
       pathname.startsWith(`/api/v1/orgs/${org.slug}/`) &&
@@ -157,17 +166,11 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
   await expect(dana.getByRole("heading", { level: 1, name: team })).toBeFocused();
   await expect(dana.getByRole("button", { name: /^Make Team / })).toHaveCount(0);
   await expect(
-    dana
-      .getByRole("row", { name: /Avery Operator/ })
-      .getByRole("cell")
-      .nth(1),
+    cellUnder(dana.getByRole("row", { name: /Avery Operator/ }), "Team role"),
   ).toHaveText("Team owner");
-  await expect(
-    dana
-      .getByRole("row", { name: /Dana Invitee/ })
-      .getByRole("cell")
-      .nth(1),
-  ).toHaveText("Team member");
+  await expect(cellUnder(dana.getByRole("row", { name: /Dana Invitee/ }), "Team role")).toHaveText(
+    "Team member",
+  );
 
   expect(asked).toEqual([]);
   await danaContext.close();

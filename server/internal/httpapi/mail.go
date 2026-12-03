@@ -2,12 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
@@ -66,21 +68,34 @@ func (s *Server) SendTestEmail(ctx context.Context, req api.SendTestEmailRequest
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	return api.SendTestEmail200JSONResponse(deliveryJSON(dbq.ListRecentDeliveriesRow(row))), nil
+	return api.SendTestEmail200JSONResponse(deliveryJSON(dbq.ListDeliveriesRow(row))), nil
 }
 
 // ListNotificationDeliveries implements GET /api/v1/orgs/{orgSlug}/notification-deliveries.
-func (s *Server) ListNotificationDeliveries(ctx context.Context, _ api.ListNotificationDeliveriesRequestObject) (api.ListNotificationDeliveriesResponseObject, error) {
+func (s *Server) ListNotificationDeliveries(ctx context.Context, req api.ListNotificationDeliveriesRequestObject) (api.ListNotificationDeliveriesResponseObject, error) {
 	m, err := membershipFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Notifications.RecentDeliveries(ctx, m)
+	f := notify.DeliveryFilter{Limit: notify.DefaultDeliveryLimit}
+	if req.Params.Limit != nil {
+		f.Limit = *req.Params.Limit
+	}
+	if req.Params.Cursor != nil {
+		f.After = *req.Params.Cursor
+	}
+	list, err := s.Notifications.ListDeliveries(ctx, m, f)
+	if errors.Is(err, notify.ErrInvalidDeliveryLimit) {
+		return badRequest(err.Error() + "."), nil
+	}
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	out := api.NotificationDeliveryList{Deliveries: make([]api.NotificationDelivery, len(rows))}
-	for i, r := range rows {
+	out := api.NotificationDeliveryList{Deliveries: make([]api.NotificationDelivery, len(list.Deliveries)), Total: list.Total}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
+	}
+	for i, r := range list.Deliveries {
 		out.Deliveries[i] = deliveryJSON(r)
 	}
 	return api.ListNotificationDeliveries200JSONResponse(out), nil
@@ -111,7 +126,7 @@ func clientSecretUnreadableJSON(since *time.Time, reason *string, keyVersion int
 	return &api.ClientSecretUnreadable{Since: *since, KeyVersion: int(keyVersion), Message: *reason}
 }
 
-func deliveryJSON(r dbq.ListRecentDeliveriesRow) api.NotificationDelivery {
+func deliveryJSON(r dbq.ListDeliveriesRow) api.NotificationDelivery {
 	return api.NotificationDelivery{
 		Id:        r.ID,
 		EventKind: api.NotificationDeliveryEventKind(r.EventKind),

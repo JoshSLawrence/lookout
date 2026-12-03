@@ -2,7 +2,7 @@ import { HttpResponse, http } from "msw/http";
 import { delay } from "msw";
 
 import type { paths } from "../api/schema.gen";
-import { closeMatchesAllowed, fold, matches, tier, words } from "../search";
+import { closeMatchesAllowed, matches, tier, words } from "../search";
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
 
@@ -56,6 +56,26 @@ function noContent(
 }
 
 type Me = ResponseBody<"/api/v1/me", "get", 200>;
+
+type RequestItemFixture = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/requests",
+  "get",
+  200
+>["requests"][number];
+type ClaimRequestFixture = NonNullable<RequestItemFixture["claimRequest"]>;
+type MembershipRequestFixture = NonNullable<RequestItemFixture["membershipRequest"]>;
+type TransferRequestFixture = NonNullable<RequestItemFixture["transferRequest"]>;
+
+/** What handlers.requests serves: every kind, pending and decided, and the closest to a search. */
+interface RequestFixtures {
+  claims?: ClaimRequestFixture[];
+  claimsDecided?: ClaimRequestFixture[];
+  memberships?: MembershipRequestFixture[];
+  membershipsDecided?: MembershipRequestFixture[];
+  /** Transfer requests, pending or decided. */
+  transfers?: TransferRequestFixture[];
+  close?: (q: string) => RequestItemFixture[];
+}
 type MyOrganization = Me["organizations"][number];
 
 type RotationValues = ResponseBody<
@@ -319,14 +339,93 @@ export const handlers = {
       message: "There's no Organization with this slug that you're a member of.",
     }),
 
-  members: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/members", "get", 200>) =>
-    json("get", "/api/v1/orgs/{orgSlug}/members", 200, body),
+  /**
+   * The member directory, as the API pages it: limit at a time (25, 1 to
+   * 100), from cursor, with total counting every match and nextCursor the
+   * next page. Without q, in the order given; q matches by the one search's
+   * rules (search.ts) on the name, email and username, best match on the
+   * name first. When nothing matches a q of 4 characters or more, close(q),
+   * if given, says which members are the closest, listed with closeMatches.
+   * countOnly answers with the total alone.
+   */
+  members: (
+    {
+      members,
+      close,
+    }: {
+      members: ResponseBody<"/api/v1/orgs/{orgSlug}/members", "get", 200>["members"];
+      close?: (q: string) => ResponseBody<"/api/v1/orgs/{orgSlug}/members", "get", 200>["members"];
+    },
+    onRequest: (request: Request) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/members"), ({ request }) => {
+      onRequest(request);
+      const search = new URL(request.url).searchParams;
+      const q = search.get("q") ?? "";
+      const limit = Number(search.get("limit") ?? 25);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return HttpResponse.json(
+          {
+            code: "bad_request",
+            message: "invalid member filter: limit must be between 1 and 100.",
+          },
+          { status: 400 },
+        );
+      }
+      const searched = words(q).length > 0;
+      const found = members
+        .map((m, i) => ({ m, i }))
+        .filter(
+          ({ m }) =>
+            !searched || matches([m.account.displayName, m.account.email, m.account.username], q),
+        )
+        .map((r) => ({ ...r, tier: searched ? tier(r.m.account.displayName, q) : 0 }))
+        .sort((a, b) => a.tier - b.tier || a.i - b.i)
+        .map(({ m }) => m);
+      const countOnly = search.get("countOnly") === "true";
+      if (found.length === 0 && !countOnly && closeMatchesAllowed(q) && close) {
+        const near = close(q).slice(0, 20);
+        return HttpResponse.json({
+          members: near,
+          total: 0,
+          nextCursor: null,
+          closeMatches: near.length > 0,
+        });
+      }
+      if (countOnly) {
+        return HttpResponse.json({
+          members: [],
+          total: found.length,
+          nextCursor: null,
+          closeMatches: false,
+        });
+      }
+      const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);
+      const page = found.slice(from, from + limit);
+      return HttpResponse.json({
+        members: page,
+        total: found.length,
+        nextCursor: from + limit < found.length ? `at${String(from + limit)}` : null,
+        closeMatches: false,
+      });
+    }),
 
-  /** Answers member searches. Put it before member, whose path also matches. */
+  /**
+   * Answers member searches, with no close matches unless it's given some.
+   * Put it before member, whose path also matches.
+   */
   searchMembers: (
-    body: ResponseBody<"/api/v1/orgs/{orgSlug}/member-search", "get", 200>,
+    body: Omit<ResponseBody<"/api/v1/orgs/{orgSlug}/member-search", "get", 200>, "closeMatches"> &
+      Partial<ResponseBody<"/api/v1/orgs/{orgSlug}/member-search", "get", 200>>,
     onRequest?: (r: Request) => void,
-  ) => json("get", "/api/v1/orgs/{orgSlug}/member-search", 200, body, onRequest),
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/member-search",
+      200,
+      { closeMatches: [], ...body },
+      onRequest,
+    ),
 
   /** Refuses member searches with 429, as once an Account has searched too often. */
   searchMembersRateLimited: (retryAfter: number) =>
@@ -348,6 +447,11 @@ export const handlers = {
 
   member: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/members/{accountId}", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/members/{accountId}", 200, body),
+
+  memberError: (status: number, code: string, message: string) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/members/{accountId}"), () =>
+      HttpResponse.json({ code, message }, { status }),
+    ),
 
   removeMember: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
     noContent("delete", "/api/v1/orgs/{orgSlug}/members/{accountId}", onRequest),
@@ -384,10 +488,10 @@ export const handlers = {
    * The Organization's Teams, as the API pages them: limit at a time (25,
    * 1 to 100), from cursor, with total counting every match and nextCursor
    * the next page. q matches by the one search's rules (search.ts), best
-   * match first; match=fuzzy also matches q's letters in order, after the
-   * rest. When nothing matches a q of 4 characters or more, close(q), if
-   * given, says which Teams are the closest, listed with closeMatches.
-   * countOnly answers with the total alone.
+   * match first; match is ignored. When nothing matches a q of 4
+   * characters or more, close(q), if given, says which Teams are the
+   * closest, listed with closeMatches. countOnly answers with the total
+   * alone.
    */
   teams: (
     {
@@ -411,20 +515,8 @@ export const handlers = {
           { status: 400 },
         );
       }
-      const fuzzy = search.get("match") === "fuzzy";
-      const letters = fold(q).replace(/\s/g, "");
-      const inOrder = (name: string) => {
-        let at = 0;
-        for (const c of letters) {
-          at = name.indexOf(c, at);
-          if (at === -1) return false;
-          at += c.length;
-        }
-        return true;
-      };
       const searched = words(q).length > 0;
-      const rank = (name: string) =>
-        !searched ? 0 : matches([name], q) ? tier(name, q) : fuzzy && inOrder(fold(name)) ? 5 : -1;
+      const rank = (name: string) => (!searched ? 0 : matches([name], q) ? tier(name, q) : -1);
       const mineOnly = teams.filter((t) => !mine || t.myRole !== null);
       const found = mineOnly
         .map((t, i) => ({ t, i, tier: rank(t.name) }))
@@ -432,7 +524,7 @@ export const handlers = {
         .sort((a, b) => a.tier - b.tier || a.i - b.i)
         .map(({ t }) => t);
       const countOnly = search.get("countOnly") === "true";
-      if (found.length === 0 && !fuzzy && !countOnly && closeMatchesAllowed(q) && close) {
+      if (found.length === 0 && !countOnly && closeMatchesAllowed(q) && close) {
         const ids = new Set(mineOnly.map((t) => t.id));
         const near = close(q)
           .filter((t) => ids.has(t.id))
@@ -490,8 +582,79 @@ export const handlers = {
   team: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}", 200, body),
 
-  teamMembers: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/members", "get", 200>) =>
-    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/members", 200, body),
+  /**
+   * A Team's members, as the API pages them: limit at a time (25, 1 to
+   * 100), from cursor, with total counting every match and nextCursor the
+   * next page. Without q, in the order given, which the tests give Team
+   * owners first, as the API lists them; q matches by the one search's
+   * rules (search.ts) on the name, email and username, best match on the
+   * name first. When nothing matches a q of 4 characters or more, close(q),
+   * if given, says which members are the closest, listed with
+   * closeMatches. countOnly answers with the total alone.
+   */
+  teamMembers: (
+    {
+      members,
+      close,
+    }: {
+      members: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/members", "get", 200>["members"];
+      close?: (
+        q: string,
+      ) => ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/members", "get", 200>["members"];
+    },
+    onRequest: (request: Request) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}/members"), ({ request }) => {
+      onRequest(request);
+      const search = new URL(request.url).searchParams;
+      const q = search.get("q") ?? "";
+      const limit = Number(search.get("limit") ?? 25);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return HttpResponse.json(
+          {
+            code: "bad_request",
+            message: "invalid Team member filter: limit must be between 1 and 100.",
+          },
+          { status: 400 },
+        );
+      }
+      const searched = words(q).length > 0;
+      const found = members
+        .map((m, i) => ({ m, i }))
+        .filter(
+          ({ m }) =>
+            !searched || matches([m.account.displayName, m.account.email, m.account.username], q),
+        )
+        .map((r) => ({ ...r, tier: searched ? tier(r.m.account.displayName, q) : 0 }))
+        .sort((a, b) => a.tier - b.tier || a.i - b.i)
+        .map(({ m }) => m);
+      const countOnly = search.get("countOnly") === "true";
+      if (found.length === 0 && !countOnly && closeMatchesAllowed(q) && close) {
+        const near = close(q).slice(0, 20);
+        return HttpResponse.json({
+          members: near,
+          total: 0,
+          nextCursor: null,
+          closeMatches: near.length > 0,
+        });
+      }
+      if (countOnly) {
+        return HttpResponse.json({
+          members: [],
+          total: found.length,
+          nextCursor: null,
+          closeMatches: false,
+        });
+      }
+      const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);
+      const page = found.slice(from, from + limit);
+      return HttpResponse.json({
+        members: page,
+        total: found.length,
+        nextCursor: from + limit < found.length ? `at${String(from + limit)}` : null,
+        closeMatches: false,
+      });
+    }),
 
   setTeamMemberRole: (
     body: ResponseBody<
@@ -520,8 +683,75 @@ export const handlers = {
   deleteTeam: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
     noContent("post", "/api/v1/orgs/{orgSlug}/teams/{teamId}/delete", onRequest),
 
-  invitations: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "get", 200>) =>
-    json("get", "/api/v1/orgs/{orgSlug}/invitations", 200, body),
+  /**
+   * The Invitations, as the API pages and searches them: newest first as
+   * given, limit at a time by the cursor at<n>, searched by email address
+   * by the one search's rules, best tier first; counted, with those pending;
+   * and close's when nothing matches.
+   */
+  invitations: (
+    {
+      invitations,
+      close,
+    }: {
+      invitations: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "get", 200>["invitations"];
+      close?: (
+        q: string,
+      ) => ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "get", 200>["invitations"];
+    },
+    onRequest: (request: Request) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/invitations"), ({ request }) => {
+      onRequest(request);
+      const search = new URL(request.url).searchParams;
+      const q = search.get("q") ?? "";
+      const limit = Number(search.get("limit") ?? 25);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return HttpResponse.json(
+          {
+            code: "bad_request",
+            message: "invalid Invitation filter: limit must be between 1 and 100.",
+          },
+          { status: 400 },
+        );
+      }
+      const pending = invitations.filter((i) => i.status === "pending").length;
+      const searched = words(q).length > 0;
+      const found = invitations
+        .map((inv, i) => ({ inv, i }))
+        .filter(({ inv }) => !searched || matches([inv.email], q))
+        .map((r) => ({ ...r, tier: searched ? tier(r.inv.email, q) : 0 }))
+        .sort((a, b) => a.tier - b.tier || a.i - b.i)
+        .map(({ inv }) => inv);
+      const countOnly = search.get("countOnly") === "true";
+      if (found.length === 0 && !countOnly && closeMatchesAllowed(q) && close) {
+        const near = close(q).slice(0, 20);
+        return HttpResponse.json({
+          invitations: near,
+          total: 0,
+          pending,
+          nextCursor: null,
+          closeMatches: near.length > 0,
+        });
+      }
+      if (countOnly) {
+        return HttpResponse.json({
+          invitations: [],
+          total: found.length,
+          pending,
+          nextCursor: null,
+          closeMatches: false,
+        });
+      }
+      const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);
+      return HttpResponse.json({
+        invitations: found.slice(from, from + limit),
+        total: found.length,
+        pending,
+        nextCursor: from + limit < found.length ? `at${String(from + limit)}` : null,
+        closeMatches: false,
+      });
+    }),
 
   createInvitation: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/invitations", "post", 201>,
@@ -542,6 +772,11 @@ export const handlers = {
 
   entraTenants: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 200, body),
+
+  /** The signed-in Account's own bulk actions, which an app registration list shows the lines of. */
+  myBulkActions: (
+    bulkActions: ResponseBody<"/api/v1/orgs/{orgSlug}/bulk-actions", "get", 200>["bulkActions"],
+  ) => json("get", "/api/v1/orgs/{orgSlug}/bulk-actions", 200, { bulkActions }),
 
   /** Answers the list of Entra tenants with body, but only after ms. */
   entraTenantsAfter: (
@@ -671,9 +906,22 @@ export const handlers = {
       onRequest,
     ),
 
+  /** The unregistered vaults in use, one page: by default with no next page. */
   unregisteredVaults: (
-    body: ResponseBody<"/api/v1/orgs/{orgSlug}/unregistered-vaults", "get", 200>,
-  ) => json("get", "/api/v1/orgs/{orgSlug}/unregistered-vaults", 200, body),
+    body: Omit<
+      ResponseBody<"/api/v1/orgs/{orgSlug}/unregistered-vaults", "get", 200>,
+      "nextCursor"
+    > &
+      Partial<ResponseBody<"/api/v1/orgs/{orgSlug}/unregistered-vaults", "get", 200>>,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/unregistered-vaults",
+      200,
+      { nextCursor: null, ...body },
+      onRequest,
+    ),
 
   /**
    * A Team's defaults: by default a Team that sets nothing, under the
@@ -843,6 +1091,31 @@ export const handlers = {
     onRequest?: () => void,
   ) => json("get", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 200, body, onRequest),
 
+  /**
+   * A Registered vault's Rotation bindings, one page: by default every one
+   * given, counted, with no next page.
+   */
+  registeredVaultBindings: (
+    body: Pick<
+      ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", "get", 200>,
+      "bindings"
+    > &
+      Partial<ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", "get", 200>>,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings",
+      200,
+      { total: body.bindings.length, nextCursor: null, ...body },
+      onRequest,
+    ),
+
+  registeredVaultError: (status: number, code: string, message: string) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}"), () =>
+      HttpResponse.json({ code, message }, { status }),
+    ),
+
   registeredVaultNotFound: () =>
     json("get", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 404, {
       code: "not_found",
@@ -897,8 +1170,27 @@ export const handlers = {
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) => json("post", "/api/v1/orgs/{orgSlug}/mail-connection/test", 200, body, onRequest),
 
-  deliveries: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/notification-deliveries", "get", 200>) =>
-    json("get", "/api/v1/orgs/{orgSlug}/notification-deliveries", 200, body),
+  /** The delivery log, as the API pages it: newest first as given, limit at a time by the cursor at<n>. */
+  deliveries: (
+    {
+      deliveries,
+    }: Pick<
+      ResponseBody<"/api/v1/orgs/{orgSlug}/notification-deliveries", "get", 200>,
+      "deliveries"
+    >,
+    onRequest: (request: Request) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/notification-deliveries"), ({ request }) => {
+      onRequest(request);
+      const search = new URL(request.url).searchParams;
+      const limit = Number(search.get("limit") ?? 25);
+      const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);
+      return HttpResponse.json({
+        deliveries: deliveries.slice(from, from + limit),
+        total: deliveries.length,
+        nextCursor: from + limit < deliveries.length ? `at${String(from + limit)}` : null,
+      });
+    }),
 
   mySubscriptions: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/subscriptions", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/subscriptions", 200, body),
@@ -1343,20 +1635,6 @@ export const handlers = {
       onRequest,
     ),
 
-  /** Answers GET claim-requests with pending for status=pending, and decided otherwise. */
-  claimRequests: (
-    pending: ResponseBody<"/api/v1/orgs/{orgSlug}/claim-requests", "get", 200>["claimRequests"],
-    decided: ResponseBody<
-      "/api/v1/orgs/{orgSlug}/claim-requests",
-      "get",
-      200
-    >["claimRequests"] = [],
-  ) =>
-    http.get(apiPath("/api/v1/orgs/{orgSlug}/claim-requests"), ({ request }) => {
-      const status = new URL(request.url).searchParams.get("status") ?? "pending";
-      return HttpResponse.json({ claimRequests: status === "pending" ? pending : decided });
-    }),
-
   approveClaimRequest: (
     body: ResponseBody<
       "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve",
@@ -1416,23 +1694,161 @@ export const handlers = {
       onRequest,
     ),
 
-  /** Answers GET membership-requests with pending for status=pending, and decided otherwise. */
-  membershipRequests: (
-    pending: ResponseBody<
-      "/api/v1/orgs/{orgSlug}/membership-requests",
-      "get",
-      200
-    >["membershipRequests"],
-    decided: ResponseBody<
-      "/api/v1/orgs/{orgSlug}/membership-requests",
-      "get",
-      200
-    >["membershipRequests"] = [],
-  ) =>
-    http.get(apiPath("/api/v1/orgs/{orgSlug}/membership-requests"), ({ request }) => {
-      const status = new URL(request.url).searchParams.get("status") ?? "pending";
-      return HttpResponse.json({ membershipRequests: status === "pending" ? pending : decided });
-    }),
+  /**
+   * Answers GET requests and GET requests/counts from both kinds' pending
+   * and decided requests, as the API splits them into tabs: To decide, the
+   * pending ones canDecide; Yours, the pending ones canCancel; Teams, the
+   * other pending ones; Decided, the rest. Pending ones are oldest first,
+   * decided ones newest first, and kind, teamId and q filter them, q by the
+   * one search's rules (search.ts) on who asked, the Team, and the app
+   * registration's name and application ID. Each page is limit long, its
+   * cursor "atN". When nothing matches a q of 4 characters or more,
+   * close(q), if given, says which are the closest, listed with
+   * closeMatches. countOnly answers with the total alone. onRequest sees
+   * each list request, not the counts.
+   */
+  requests: (
+    source: RequestFixtures | (() => RequestFixtures) = {},
+    onRequest: (request: Request) => void = () => undefined,
+  ) => {
+    // Read afresh for each request, so a test can change what's served.
+    const fixtures = () => (typeof source === "function" ? source() : source);
+    const all = (): RequestItemFixture[] => {
+      const {
+        claims = [],
+        claimsDecided = [],
+        memberships = [],
+        membershipsDecided = [],
+        transfers = [],
+      } = fixtures();
+      return [
+        ...claims.map((claimRequest) => ({ kind: "claim" as const, claimRequest })),
+        ...memberships.map((membershipRequest) => ({
+          kind: "membership" as const,
+          membershipRequest,
+        })),
+        ...claimsDecided.map((claimRequest) => ({ kind: "claim" as const, claimRequest })),
+        ...membershipsDecided.map((membershipRequest) => ({
+          kind: "membership" as const,
+          membershipRequest,
+        })),
+        ...transfers.map((transferRequest) => ({ kind: "transfer" as const, transferRequest })),
+      ];
+    };
+    const of = (item: RequestItemFixture) => {
+      const r = item.claimRequest ?? item.membershipRequest;
+      if (r) return r;
+      // A Transfer request's Team is the one it asks.
+      const t = item.transferRequest;
+      return t && { ...t, team: t.toTeam };
+    };
+    const onTab = (tab: string, item: RequestItemFixture) => {
+      const r = of(item);
+      if (!r) return false;
+      if (tab === "decided") return r.status !== "pending";
+      if (r.status !== "pending") return false;
+      if (tab === "decide") return r.canDecide;
+      // Yours is what the Account sent; a Transfer request's giving Team's
+      // owners may cancel one they didn't send, under its Teams' others.
+      const mine = item.transferRequest
+        ? r.canCancel && r.requestedBy?.id === testMeWithOrgs.account.id
+        : r.canCancel;
+      if (tab === "yours") return mine;
+      return !r.canDecide && !mine;
+    };
+    const time = (at: string | null | undefined) => (at ? Date.parse(at) : 0);
+    const found = (tab: string, search: URLSearchParams) => {
+      const kind = search.get("kind");
+      const teamId = search.get("teamId");
+      const q = search.get("q") ?? "";
+      return all()
+        .map((item, i) => ({ item, i }))
+        .filter(({ item }) => {
+          const r = of(item);
+          if (!r || !onTab(tab, item)) return false;
+          if (kind !== null && item.kind !== kind) return false;
+          if (teamId !== null && r.team.id !== teamId) return false;
+          return (
+            words(q).length === 0 ||
+            matches(
+              [
+                r.requestedBy?.displayName,
+                r.team.name,
+                item.claimRequest?.appRegistration.displayName,
+                item.claimRequest?.appRegistration.appId,
+                item.transferRequest?.fromTeam.name,
+                item.transferRequest?.appRegistration.displayName,
+              ],
+              q,
+            )
+          );
+        })
+        .sort((a, b) => {
+          const ra = of(a.item);
+          const rb = of(b.item);
+          const by =
+            tab === "decided"
+              ? time(rb?.decidedAt) - time(ra?.decidedAt)
+              : time(ra?.createdAt) - time(rb?.createdAt);
+          return by || a.i - b.i;
+        })
+        .map(({ item }) => item);
+    };
+    return [
+      http.get(apiPath("/api/v1/orgs/{orgSlug}/requests/counts"), ({ request }) => {
+        const search = new URL(request.url).searchParams;
+        return HttpResponse.json({
+          toDecide: found("decide", search).length,
+          yours: found("yours", search).length,
+          teams: found("teams", search).length,
+          decided: found("decided", search).length,
+        });
+      }),
+      http.get(apiPath("/api/v1/orgs/{orgSlug}/requests"), ({ request }) => {
+        onRequest(request);
+        const search = new URL(request.url).searchParams;
+        const tab = search.get("tab") ?? "decide";
+        const limit = Number(search.get("limit") ?? 25);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+          return HttpResponse.json(
+            {
+              code: "bad_request",
+              message: "invalid request filter: limit must be between 1 and 100.",
+            },
+            { status: 400 },
+          );
+        }
+        const rows = found(tab, search);
+        const q = search.get("q") ?? "";
+        const countOnly = search.get("countOnly") === "true";
+        const close = fixtures().close;
+        if (rows.length === 0 && !countOnly && closeMatchesAllowed(q) && close) {
+          const near = close(q).slice(0, 20);
+          return HttpResponse.json({
+            requests: near,
+            total: 0,
+            nextCursor: null,
+            closeMatches: near.length > 0,
+          });
+        }
+        if (countOnly) {
+          return HttpResponse.json({
+            requests: [],
+            total: rows.length,
+            nextCursor: null,
+            closeMatches: false,
+          });
+        }
+        const from = Number(/^at(\d+)$/.exec(search.get("cursor") ?? "")?.[1] ?? 0);
+        return HttpResponse.json({
+          requests: rows.slice(from, from + limit),
+          total: rows.length,
+          nextCursor: from + limit < rows.length ? `at${String(from + limit)}` : null,
+          closeMatches: false,
+        });
+      }),
+    ];
+  },
 
   approveMembershipRequest: (
     body: ResponseBody<
@@ -1623,14 +2039,14 @@ export const handlers = {
     body: ResponseBody<
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired",
       "post",
-      202
+      200
     >,
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) =>
     json(
       "post",
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired",
-      202,
+      200,
       body,
       onRequest,
     ),
@@ -1736,13 +2152,15 @@ export const handlers = {
 /**
  * What every signed-in page asks for in the background, answered with
  * nothing to show: the Help menu's links, the Requests count in the sidebar
- * and the top bar's sync status. The test server answers these unless a test
- * says otherwise with server.use, so that a test needn't add them to render a
- * page (#375). Anything else without a handler fails the test.
+ * and the top bar's sync status, and the person's own bulk actions, whose
+ * lines each app registration list shows. The test server answers these
+ * unless a test says otherwise with server.use, so that a test needn't add
+ * them to render a page (#375). Anything else without a handler fails the
+ * test.
  */
 export const appShellDefaults = [
   handlers.getMeta(),
-  handlers.claimRequests([]),
-  handlers.membershipRequests([]),
+  ...handlers.requests(),
   handlers.entraTenants({ entraTenants: [] }),
+  handlers.myBulkActions([]),
 ];

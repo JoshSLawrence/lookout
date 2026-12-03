@@ -3,10 +3,13 @@ import { describe, expect, it } from "vitest";
 import { MAX_MEMBER_SEARCH_LENGTH, validateMembersSearch } from "./membersSearch";
 
 describe("validateMembersSearch", () => {
-  it("keeps Invitations, which has no search", () => {
-    expect(validateMembersSearch({ tab: "invitations", q: "avery" })).toEqual({
+  it("keeps Invitations, with its own search", () => {
+    expect(validateMembersSearch({ tab: "invitations" })).toEqual({ tab: "invitations" });
+    expect(validateMembersSearch({ tab: "invitations", q: " avery@contoso " })).toEqual({
       tab: "invitations",
+      q: "avery@contoso",
     });
+    expect(validateMembersSearch({ tab: "invitations", q: "  " })).toEqual({ tab: "invitations" });
   });
 
   it("keeps the Members tab's search, trimmed and cut to the box's length", () => {

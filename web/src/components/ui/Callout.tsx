@@ -21,11 +21,14 @@ export function Callout({
   tone = "info",
   title,
   role,
+  icon,
   className,
   children,
 }: {
   tone?: CalloutTone;
   title?: ReactNode;
+  /** In place of the tone's icon, 16px, such as a spinner while something runs. */
+  icon?: ReactNode;
   /** Defaults to alert for danger, and none for the other tones. */
   role?: "alert" | "status" | "none";
   className?: string;
@@ -38,7 +41,7 @@ export function Callout({
       role={effectiveRole === "none" ? undefined : effectiveRole}
       className={cx("flex gap-2.5 rounded-md px-3 py-2.5 text-[13px]", toneStyles[tone], className)}
     >
-      <Icon aria-hidden size={16} className="mt-px shrink-0" />
+      {icon ?? <Icon aria-hidden size={16} className="mt-px shrink-0" />}
       <div className="min-w-0">
         {title !== undefined && <p className="font-semibold">{title}</p>}
         {children}

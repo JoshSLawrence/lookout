@@ -869,7 +869,7 @@ test("a search box keeps a space typed before the URL caught up, and what's type
     {
       name: "the master list",
       tab: "App registrations",
-      box: "Name contains",
+      box: "Search app registrations",
       key: "name",
       first: "Contoso",
       last: "Payroll",
@@ -915,7 +915,7 @@ test("a search typed just before a link is followed is in the URL Back returns t
       name: "the master list",
       tab: "App registrations",
       path: "app-registrations",
-      box: "Name contains",
+      box: "Search app registrations",
       key: "name",
       typed: "Contoso",
     },
@@ -1245,33 +1245,42 @@ function copies(page: Page) {
 }
 
 /**
- * Gives the Members list 20 more members, copies of Avery named Member copy
- * 01 to 20, so its page is taller than the window. It isn't a paged list:
- * it loads with one request. Its answers wait while held.
+ * Gives the Organization a Key Vault connection, then gives the Key Vault
+ * connections page 20 more, named Copy 01 and on, so its page is taller
+ * than the window. It isn't a paged list: it loads with one request, and
+ * is small by nature (lists-at-scale.md §3.4). Its answers wait while held.
  */
-async function moreMembers(page: Page, api: string) {
+async function moreConnections(page: Page, api: string) {
+  const made = await page.request.post(`${api}/key-vault-connections`, {
+    headers: await csrf(page),
+    data: {
+      displayName: "Vault writer",
+      tenantId: randomUUID(),
+      clientId: randomUUID(),
+      clientSecret: "a-fake-secret",
+    },
+  });
+  expect(made.status()).toBe(201);
   let held: Promise<void> | undefined;
   await page.route(
-    (url) => url.pathname === `${api}/members`,
+    (url) => url.pathname === `${api}/key-vault-connections`,
     async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
       await held;
       const response = await route.fetch();
-      const body = (await response.json()) as {
-        members: { account: { id: string; displayName: string } }[];
-      };
-      const first = body.members[0];
-      if (first) {
-        body.members.push(
-          ...Array.from({ length: 20 }, (_, i) => ({
-            ...first,
-            account: {
-              ...first.account,
-              id: `00000000-0000-4000-9000-${String(i + 1).padStart(12, "0")}`,
-              displayName: `Member copy ${String(i + 1).padStart(2, "0")}`,
-            },
-          })),
-        );
-      }
+      const body = (await response.json()) as { connections: { id: string }[] };
+      const real = body.connections[0];
+      if (!real) throw new Error("No Key Vault connection to copy");
+      body.connections.push(
+        ...Array.from({ length: 20 }, (_, i) => {
+          const n = String(i + 1).padStart(2, "0");
+          return {
+            ...real,
+            id: `00000000-0000-4000-9000-0000000000${n}`,
+            displayName: `Copy ${n}`,
+          };
+        }),
+      );
       await route.fulfill({ response, json: body });
     },
   );
@@ -1289,14 +1298,30 @@ async function moreMembers(page: Page, api: string) {
   };
 }
 
-/** The Members list's rows that moreMembers made. */
-function memberCopies(page: Page) {
-  return page.getByRole("main").getByRole("link", { name: /^Member copy/ });
+/** The Key Vault connections that moreConnections made. */
+function connectionCopies(page: Page) {
+  return page
+    .getByRole("table", { name: "Key Vault connections" })
+    .getByRole("link", { name: /^Copy \d+$/ });
 }
 
-/** The Members list's placeholder rows, while it loads. */
-function membersLoading(page: Page) {
-  return page.getByRole("table", { name: "Members" }).locator("tbody tr[aria-hidden]").first();
+/** The Key Vault connections' placeholder rows, while they load. */
+function connectionsLoading(page: Page) {
+  return page
+    .getByRole("table", { name: "Key Vault connections" })
+    .locator("tbody tr[aria-hidden]")
+    .first();
+}
+
+/** Opens the Key Vault connections from the Overview, by the sidebar and the tab. */
+async function openConnections(page: Page, org: { name: string; slug: string }) {
+  await openOverview(page, org);
+  await orgTab(page, "Key Vaults").click();
+  await page
+    .getByRole("navigation", { name: "Key Vaults" })
+    .getByRole("link", { name: "Connections" })
+    .click();
+  await expect(connectionCopies(page)).toHaveCount(20);
 }
 
 /** Waits for the page to lay out what it has drawn. */
@@ -1486,18 +1511,19 @@ test.describe("how a page was left comes back with its entry", () => {
 
   // A list that isn't paged loads again with one request, so the window
   // follows its page as it grows. A paged one opens at the top instead
-  // (above). Members is one until it pages (lists-at-scale.md slice 5).
-  test("the Members list, once it has gone from the cache: where it was, once it has loaded", async ({
+  // (above). Every list that can grow with the Organization pages now
+  // (lists-at-scale.md slice 9), so these use the Key Vault connections,
+  // which are small by nature, as they used the Invitations tab until slice
+  // 9, a Team's Members tab until slice 6, and the Members page until slice 5.
+  test("the Key Vault connections, once they have gone from the cache: where it was, once it has loaded", async ({
     page,
   }) => {
     const p = await setUp(page);
-    const list = at(`${p.o}/members`);
-    const answers = await moreMembers(page, p.api);
+    const list = at(`${p.o}/key-vaults/connections`);
+    const answers = await moreConnections(page, p.api);
     await page.setViewportSize({ width: 1280, height: 500 });
     await page.clock.install();
-    await openOverview(page, p.org);
-    await orgTab(page, "Members").click();
-    await expect(memberCopies(page)).toHaveCount(20);
+    await openConnections(page, p.org);
     const y = await scrollWindow(page);
     expect(y).toBeGreaterThan(0);
 
@@ -1508,31 +1534,29 @@ test.describe("how a page was left comes back with its entry", () => {
     await page.clock.fastForward("06:00");
     const release = answers.hold();
     await back(page, list);
-    await expect(membersLoading(page)).toBeAttached();
+    await expect(connectionsLoading(page)).toBeAttached();
     release();
-    await expect(memberCopies(page)).toHaveCount(20);
+    await expect(connectionCopies(page)).toHaveCount(20);
     await expect.poll(() => scrollY(page)).toBe(y);
     await page.unrouteAll({ behavior: "wait" });
   });
 
-  test("the Members list, once it has gone from the cache: moving the window stops it following", async ({
+  test("the Key Vault connections, once they have gone from the cache: moving the window stops it following", async ({
     page,
   }) => {
     const p = await setUp(page);
-    const list = at(`${p.o}/members`);
-    const answers = await moreMembers(page, p.api);
+    const list = at(`${p.o}/key-vaults/connections`);
+    const answers = await moreConnections(page, p.api);
     await page.setViewportSize({ width: 1280, height: 300 });
     await page.clock.install();
-    await openOverview(page, p.org);
-    await orgTab(page, "Members").click();
-    await expect(memberCopies(page)).toHaveCount(20);
+    await openConnections(page, p.org);
     const y = await scrollWindow(page);
     await orgTab(page, "Teams").click();
     await expect(heading(page, "Teams")).toBeVisible();
     await page.clock.fastForward("06:00");
     const release = answers.hold();
     await back(page, list);
-    await expect(membersLoading(page)).toBeAttached();
+    await expect(connectionsLoading(page)).toBeAttached();
     // The short page stopped the window short of where it was.
     const short = await scrollY(page);
     expect(short).toBeGreaterThan(20);
@@ -1540,31 +1564,29 @@ test.describe("how a page was left comes back with its entry", () => {
     // Moved without a key, a wheel or a touch, as by dragging the scrollbar.
     const moved = await scrollWindow(page, short - 20);
     release();
-    await expect(memberCopies(page)).toHaveCount(20);
+    await expect(connectionCopies(page)).toHaveCount(20);
     // Once the page has laid out what loaded, the window is where it was moved.
     await layout(page);
     expect(await scrollY(page)).toBe(moved);
     await page.unrouteAll({ behavior: "wait" });
   });
 
-  test("the Members list, once it has gone from the cache: a move as the page grows still stops it following", async ({
+  test("the Key Vault connections, once they have gone from the cache: a move as the page grows still stops it following", async ({
     page,
   }) => {
     const p = await setUp(page);
-    const list = at(`${p.o}/members`);
-    const answers = await moreMembers(page, p.api);
+    const list = at(`${p.o}/key-vaults/connections`);
+    const answers = await moreConnections(page, p.api);
     await page.setViewportSize({ width: 1280, height: 300 });
     await page.clock.install();
-    await openOverview(page, p.org);
-    await orgTab(page, "Members").click();
-    await expect(memberCopies(page)).toHaveCount(20);
+    await openConnections(page, p.org);
     const y = await scrollWindow(page);
     await orgTab(page, "Teams").click();
     await expect(heading(page, "Teams")).toBeVisible();
     await page.clock.fastForward("06:00");
     const release = answers.hold();
     await back(page, list);
-    await expect(membersLoading(page)).toBeAttached();
+    await expect(connectionsLoading(page)).toBeAttached();
     const short = await scrollY(page);
     expect(short).toBeGreaterThan(20);
     // The page grows below the window as it's moved, in one go, as a click
@@ -1588,7 +1610,7 @@ test.describe("how a page was left comes back with its entry", () => {
     );
     expect(moved).toBe(short - 20);
     release();
-    await expect(memberCopies(page)).toHaveCount(20);
+    await expect(connectionCopies(page)).toHaveCount(20);
     await layout(page);
     expect(await scrollY(page)).toBe(moved);
     expect(moved).toBeLessThan(y);

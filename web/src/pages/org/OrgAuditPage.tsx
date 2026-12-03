@@ -5,9 +5,7 @@ import {
   auditActionsQuery,
   entraTenantsQuery,
   exportOrgAudit,
-  membersQuery,
   orgAuditQuery,
-  orgQuery,
 } from "../../api/queries";
 import {
   auditRangeError,
@@ -18,12 +16,12 @@ import {
 } from "../../auditFilters";
 import { useAuditList } from "../../auditList";
 import { AuditExportMenu, type ExportFormat } from "../../components/AuditExportMenu";
-import { AuditFilterBar, type FilterOption } from "../../components/AuditFilterBar";
+import { AuditFilterBar } from "../../components/AuditFilterBar";
 import { AuditTable } from "../../components/AuditTable";
-import { ErrorAlert, Loading, PageHeader, pageWidth } from "../../components/ui";
+import { ErrorAlert, PageHeader, pageWidth } from "../../components/ui";
 import { saveDownload } from "../../download";
 import { useReplaceSearch } from "../../useUrlSearch";
-import { AdminsOnly } from "./MembersPage";
+import { AdminGate } from "./AdminGate";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -32,28 +30,19 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function OrgAuditPage() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
-  // Nothing for admins only until the role is known.
-  if (!org.data) {
-    return (
-      <main className={`${pageWidth} py-8`}>
-        <PageHeader title="Audit log" />
-        <ErrorAlert error={org.error} />
-        {!org.isError && <Loading />}
-      </main>
-    );
-  }
-  if (org.data.role !== "admin") {
-    return (
-      <AdminsOnly title="Audit log">
+  return (
+    <AdminGate
+      title="Audit log"
+      notice={(org) => (
         <p>
-          Only Organization admins can see {org.data.name}’s audit log. Ask an Organization admin
-          what changed.
+          Only Organization admins can see {org.name}’s audit log. Ask an Organization admin what
+          changed.
         </p>
-      </AdminsOnly>
-    );
-  }
-  return <OrgAuditLog orgSlug={orgSlug} />;
+      )}
+    >
+      <OrgAuditLog orgSlug={orgSlug} />
+    </AdminGate>
+  );
 }
 
 /**
@@ -76,12 +65,7 @@ function OrgAuditLog({ orgSlug }: { orgSlug: string }) {
 
   // The filter's options. Each one that doesn't load just isn't offered.
   const actions = useQuery(auditActionsQuery(orgSlug));
-  const members = useQuery(membersQuery(orgSlug));
   const tenants = useQuery(entraTenantsQuery(orgSlug));
-  const actors: FilterOption[] | undefined = members.data && [
-    ...members.data.map((m) => ({ value: m.account.id, label: m.account.displayName })),
-    { value: "system", label: "Lookout (system)" },
-  ];
 
   const rangeError = auditRangeError(filters);
   const audit = useAuditList((rows) => ({
@@ -100,7 +84,7 @@ function OrgAuditLog({ orgSlug }: { orgSlug: string }) {
         filters={filters}
         onChange={setFilters}
         actionGroups={actions.data ?? []}
-        actors={actors}
+        actors
         teams
         entraTenants={tenants.data?.map((t) => ({ value: t.tenantId, label: t.displayName }))}
         appRegistrations

@@ -23,6 +23,7 @@ WHERE v.organization_id = @organization_id AND v.id = @id;
 -- The Organization's Registered vaults, or only the one with this id, with
 -- each one's connection, and the Rotation bindings at its vault URI,
 -- counted: those on it, and those that reach it as an unregistered vault.
+-- failing counts both, as a part of the total the vault's page shows.
 -- last_written_at is the last write by a binding on it; one moved there
 -- that hasn't written since (vault_verified_at is NULL) wrote elsewhere.
 SELECT sqlc.embed(v), coalesce(k.display_name, t.display_name)::text AS connection_name,
@@ -33,7 +34,7 @@ LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.orga
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
 CROSS JOIN LATERAL (
     SELECT count(*) FILTER (WHERE b.registered_vault_id = v.id)::bigint AS bindings,
-        count(*) FILTER (WHERE b.registered_vault_id = v.id AND b.state = 'failing')::bigint AS failing,
+        count(*) FILTER (WHERE b.state = 'failing')::bigint AS failing,
         count(*) FILTER (WHERE b.registered_vault_id IS NULL)::bigint AS unregistered
     FROM rotation_bindings b
     WHERE b.organization_id = v.organization_id AND b.vault_uri = v.vault_uri
@@ -70,23 +71,35 @@ GROUP BY t.id, t.name
 ORDER BY count(*) DESC, lower(t.name), t.id;
 
 -- name: ListBindingsAtVaultURI :many
--- The Rotation bindings that write to a vault URI: those not on a
--- Registered vault first, then failing and broken ones, then by app
--- registration. total counts every one, before the limit.
+-- A page of the Rotation bindings that write to a vault URI: those not on
+-- a Registered vault first, then failing and broken ones, then by app
+-- registration, Key Vault secret name and ID, after the cursor's place in
+-- that order when it has one. They're read by
+-- rotation_bindings_vault_secret_key, so a page reads only those at the
+-- vault URI.
 SELECT b.id, b.app_registration_id, a.display_name AS app_registration_name,
     e.tenant_id AS entra_tenant_id, e.display_name AS entra_tenant_name,
     t.id AS team_id, t.name AS team_name, b.key_vault_secret_name, b.state,
     (b.registered_vault_id IS NOT NULL)::boolean AS registered,
-    count(*) OVER ()::bigint AS total
+    (b.state NOT IN ('failing', 'broken'))::boolean AS healthy,
+    lower(a.display_name)::text AS sort_name
 FROM rotation_bindings b
 JOIN app_registrations a ON a.id = b.app_registration_id
 JOIN entra_tenants e ON e.tenant_id = a.entra_tenant_id
 LEFT JOIN claims c ON c.app_registration_id = b.app_registration_id
 LEFT JOIN teams t ON t.id = c.team_id
 WHERE b.organization_id = @organization_id AND b.vault_uri = @vault_uri
+  AND (sqlc.narg(after_id)::uuid IS NULL
+    OR (b.registered_vault_id IS NOT NULL, b.state NOT IN ('failing', 'broken'), lower(a.display_name), b.key_vault_secret_name, b.id)
+       > (sqlc.narg(after_registered)::boolean, sqlc.narg(after_healthy)::boolean, sqlc.narg(after_name)::text,
+          sqlc.narg(after_secret)::text, sqlc.narg(after_id)::uuid))
 ORDER BY b.registered_vault_id IS NOT NULL, b.state NOT IN ('failing', 'broken'),
     lower(a.display_name), b.key_vault_secret_name, b.id
 LIMIT sqlc.arg(page_size);
+
+-- name: CountBindingsAtVaultURI :one
+-- How many Rotation bindings write to a vault URI.
+SELECT count(*)::bigint FROM rotation_bindings WHERE organization_id = @organization_id AND vault_uri = @vault_uri;
 
 -- name: ListRegisteredVaultsByID :many
 -- What Teams see of some Registered vaults that their Rotation bindings are
@@ -359,12 +372,11 @@ WHERE id = @organization_id;
 SELECT count(*)::bigint FROM rotation_bindings WHERE organization_id = @organization_id AND registered_vault_id IS NULL;
 
 -- name: ListUnregisteredVaults :many
--- The vault URIs that the Organization's Rotation bindings on unregistered
--- vaults write to, the most used first, each with the Registered vault that
--- has it, if one does. total counts them all, and total_bindings the
--- bindings on them, before the limit.
-SELECT u.vault_uri, u.bindings, v.id AS registered_vault_id, v.name AS registered_vault_name,
-    count(*) OVER ()::bigint AS total, (sum(u.bindings) OVER ())::bigint AS total_bindings
+-- A page of the vault URIs that the Organization's Rotation bindings on
+-- unregistered vaults write to, the most used first, then by vault URI,
+-- after the cursor's place in that order when it has one, each with the
+-- Registered vault that has it, if one does.
+SELECT u.vault_uri, u.bindings, v.id AS registered_vault_id, v.name AS registered_vault_name
 FROM (
     SELECT b.vault_uri, count(*)::bigint AS bindings
     FROM rotation_bindings b
@@ -372,8 +384,18 @@ FROM (
     GROUP BY b.vault_uri
 ) u
 LEFT JOIN registered_vaults v ON v.organization_id = @organization_id AND v.vault_uri = u.vault_uri
+WHERE sqlc.narg(after_uri)::text IS NULL
+   OR u.bindings < sqlc.narg(after_bindings)::bigint
+   OR (u.bindings = sqlc.narg(after_bindings)::bigint AND u.vault_uri > sqlc.narg(after_uri)::text)
 ORDER BY u.bindings DESC, u.vault_uri
 LIMIT sqlc.arg(page_size);
+
+-- name: CountUnregisteredVaults :one
+-- How many vault URIs the Organization's Rotation bindings on unregistered
+-- vaults write to, and how many bindings those are.
+SELECT count(DISTINCT vault_uri)::bigint AS vaults, count(*)::bigint AS bindings
+FROM rotation_bindings
+WHERE organization_id = @organization_id AND registered_vault_id IS NULL;
 
 -- name: ListUnregisteredVaultConnections :many
 -- The connections that Rotation bindings reach some unregistered vaults

@@ -37,7 +37,8 @@ import (
 //     them (DigestRoutes), and those of a Team's or app registration's
 //     Activity, which package tenancy authorizes (ActivityRoutes), and
 //     those of Team members' Opt-outs, which package optout authorizes
-//     (TeamEmailRoutes).
+//     (TeamEmailRoutes), and those of bulk actions, which package bulk
+//     authorizes (BulkActionRoutes).
 //   - Under PlatformPrefix it requires the Platform operator role.
 const (
 	OrgPrefix      = "/api/v1/orgs/"
@@ -62,7 +63,7 @@ var OrgMemberRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}": true,
 	// A Team's member list is for its own Team members and Organization
 	// admins: package tenancy answers anyone else ErrTeamMemberRequired
-	// (TeamMembers there).
+	// (ListTeamMembers there).
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/members": true,
 	// So are the Registered vaults shared with a Team, without their
 	// connections (package keyvaults, SharedWith).
@@ -92,6 +93,10 @@ var OrgMemberRoutes = map[string]bool{
 	// Members see their own Teams' claim requests; package claims filters
 	// them. Organization admins see every one.
 	"GET " + OrgPrefix + "{orgSlug}/claim-requests": true,
+	// The Requests view's list and counts: package tenancy scopes both to
+	// what the lists by kind let the Account see (ListRequests there).
+	"GET " + OrgPrefix + "{orgSlug}/requests":        true,
+	"GET " + OrgPrefix + "{orgSlug}/requests/counts": true,
 	// Members see when Team digests go out, and in which time zone. Only
 	// Organization admins change the time zone.
 	"GET " + OrgPrefix + "{orgSlug}/time-zone":             true,
@@ -159,18 +164,28 @@ var BindingRoutes = map[string]bool{
 }
 
 // ClaimRoutes are the Organization-scoped routes, as ServeMux patterns,
-// that claim and release app registrations, submit and cancel claim
-// requests, and set and remove exemptions. Any Organization member may
+// that claim, release and transfer app registrations, submit and cancel claim
+// requests, decide and cancel Transfer requests, and set and remove
+// exemptions. Any Organization member may
 // reach them, because Team owners needn't be Organization admins: package
 // claims, or package exemptions, authorizes each one,
 // reading the Account's Organization role and Team role inside the
 // transaction that makes the change, under the Organization's lock.
 // Approving and denying claim requests stay with Organization admins.
 var ClaimRoutes = map[string]bool{
-	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim":          true,
-	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/release":        true,
-	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim-requests": true,
-	"POST " + OrgPrefix + "{orgSlug}/claim-requests/{claimRequestId}/cancel":               true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim":           true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/release":         true,
+	"GET " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview": true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/transfer":        true,
+	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/claim-requests":  true,
+	"POST " + OrgPrefix + "{orgSlug}/claim-requests/{claimRequestId}/cancel":                true,
+	// Transfer requests are accepted and declined by the receiving Team's
+	// owners, and cancelled by their sender or the giving Team's owners
+	// (package claims).
+	"GET " + OrgPrefix + "{orgSlug}/transfer-requests/{transferRequestId}/preview":  true,
+	"POST " + OrgPrefix + "{orgSlug}/transfer-requests/{transferRequestId}/accept":  true,
+	"POST " + OrgPrefix + "{orgSlug}/transfer-requests/{transferRequestId}/decline": true,
+	"POST " + OrgPrefix + "{orgSlug}/transfer-requests/{transferRequestId}/cancel":  true,
 	// Exemptions are made under a claim, by the claiming Team's owners
 	// (package exemptions).
 	"PUT " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/exemption":                                    true,
@@ -233,6 +248,20 @@ var TeamEmailRoutes = map[string]bool{
 	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/email/me": true,
 }
 
+// BulkActionRoutes are the Organization-scoped routes, as ServeMux
+// patterns, of bulk actions. Any Organization member may reach them: package
+// bulk lets a member prepare one, checking each row as them, start only one
+// they prepared, and read and stop only their own, and an Organization admin
+// read and stop anyone's, and list everyone's.
+var BulkActionRoutes = map[string]bool{
+	"GET " + OrgPrefix + "{orgSlug}/bulk-actions":                       true,
+	"POST " + OrgPrefix + "{orgSlug}/bulk-actions":                      true,
+	"GET " + OrgPrefix + "{orgSlug}/bulk-actions/{bulkActionId}":        true,
+	"GET " + OrgPrefix + "{orgSlug}/bulk-actions/{bulkActionId}/items":  true,
+	"POST " + OrgPrefix + "{orgSlug}/bulk-actions/{bulkActionId}/start": true,
+	"POST " + OrgPrefix + "{orgSlug}/bulk-actions/{bulkActionId}/stop":  true,
+}
+
 // ActivityRoutes are the Organization-scoped routes, as ServeMux patterns,
 // of a Team's and an app registration's Activity: the part of the audit log
 // related to it. Any Organization member may reach them, because Team
@@ -243,6 +272,29 @@ var TeamEmailRoutes = map[string]bool{
 var ActivityRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/activity":                        true,
 	"GET " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/activity": true,
+}
+
+// MemberRouteLists are the route lists above, by name: every route any
+// Organization member may reach, each of which the package its list names
+// authorizes past here. A list opens its routes only once it's here, and
+// the role matrix test fails while a list is missing (memberRouteLists).
+var MemberRouteLists = map[string]map[string]bool{
+	"OrgMemberRoutes": OrgMemberRoutes, "TeamRoutes": TeamRoutes, "NoteRoutes": NoteRoutes,
+	"BindingRoutes": BindingRoutes, "ClaimRoutes": ClaimRoutes, "MembershipRequestRoutes": MembershipRequestRoutes,
+	"DigestRoutes": DigestRoutes, "SubscriptionRoutes": SubscriptionRoutes, "TeamEmailRoutes": TeamEmailRoutes,
+	"BulkActionRoutes": BulkActionRoutes, "ActivityRoutes": ActivityRoutes,
+}
+
+// MemberReachable reports whether any Organization member may reach route,
+// a ServeMux pattern: whether one of MemberRouteLists has it. Every other
+// route under OrgPrefix needs an Organization admin.
+func MemberReachable(route string) bool {
+	for _, routes := range MemberRouteLists {
+		if routes[route] {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) authorize(next http.Handler) http.Handler {
@@ -284,9 +336,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			s.internalError(w, r, err)
 			return
 		}
-		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
-			!MembershipRequestRoutes[r.Pattern] && !BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] &&
-			!DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] && !TeamEmailRoutes[r.Pattern] && !m.IsAdmin() {
+		if !MemberReachable(r.Pattern) && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return

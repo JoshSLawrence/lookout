@@ -66,7 +66,6 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     appRegistration: app,
     note: { body: "", version: 0, updatedAt: null, updatedBy: null },
     clientSecretNotes: [],
-    clientSecretCleanups: [],
     canEditNotes: false,
     claimRequests: [],
     bindings: [],
@@ -74,6 +73,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     canExempt: false,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
+    pendingTransfer: null,
     ...over,
   };
 }
@@ -125,7 +125,7 @@ function useOrg(org = fabrikam) {
     handlers.getOrganization(org),
     handlers.entraTenants({ entraTenants: [] }),
     handlers.teams({ teams: [payments, billing] }),
-    handlers.claimRequests([]),
+    ...handlers.requests(),
     // The Rotation bindings tab asks for them.
     handlers.orgDefaults(builtinDefaults()),
   );

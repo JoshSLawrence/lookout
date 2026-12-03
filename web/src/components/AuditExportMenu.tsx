@@ -1,8 +1,9 @@
 import { Braces, Download, FileSpreadsheet } from "lucide-react";
 
+import type { AuditExportFormat } from "../api/client";
 import { Button, DropdownMenu, DropdownMenuItem } from "./ui";
 
-export type ExportFormat = "csv" | "json";
+export type ExportFormat = AuditExportFormat;
 
 /**
  * The audit log filter bar's Export button: a menu of the formats to

@@ -12,6 +12,23 @@ import (
 	"github.com/google/uuid"
 )
 
+const countBindingsAtVaultURI = `-- name: CountBindingsAtVaultURI :one
+SELECT count(*)::bigint FROM rotation_bindings WHERE organization_id = $1 AND vault_uri = $2
+`
+
+type CountBindingsAtVaultURIParams struct {
+	OrganizationID uuid.UUID
+	VaultUri       string
+}
+
+// How many Rotation bindings write to a vault URI.
+func (q *Queries) CountBindingsAtVaultURI(ctx context.Context, arg CountBindingsAtVaultURIParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countBindingsAtVaultURI, arg.OrganizationID, arg.VaultUri)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countBindingsRecordingTenantByTeam = `-- name: CountBindingsRecordingTenantByTeam :many
 SELECT t.name, count(*)::bigint AS bindings, count(*) OVER ()::bigint AS teams
 FROM rotation_bindings b
@@ -156,6 +173,26 @@ func (q *Queries) CountUnregisteredBindings(ctx context.Context, organizationID 
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const countUnregisteredVaults = `-- name: CountUnregisteredVaults :one
+SELECT count(DISTINCT vault_uri)::bigint AS vaults, count(*)::bigint AS bindings
+FROM rotation_bindings
+WHERE organization_id = $1 AND registered_vault_id IS NULL
+`
+
+type CountUnregisteredVaultsRow struct {
+	Vaults   int64
+	Bindings int64
+}
+
+// How many vault URIs the Organization's Rotation bindings on unregistered
+// vaults write to, and how many bindings those are.
+func (q *Queries) CountUnregisteredVaults(ctx context.Context, organizationID uuid.UUID) (CountUnregisteredVaultsRow, error) {
+	row := q.db.QueryRow(ctx, countUnregisteredVaults, organizationID)
+	var i CountUnregisteredVaultsRow
+	err := row.Scan(&i.Vaults, &i.Bindings)
+	return i, err
 }
 
 const deleteRegisteredVault = `-- name: DeleteRegisteredVault :exec
@@ -714,22 +751,32 @@ SELECT b.id, b.app_registration_id, a.display_name AS app_registration_name,
     e.tenant_id AS entra_tenant_id, e.display_name AS entra_tenant_name,
     t.id AS team_id, t.name AS team_name, b.key_vault_secret_name, b.state,
     (b.registered_vault_id IS NOT NULL)::boolean AS registered,
-    count(*) OVER ()::bigint AS total
+    (b.state NOT IN ('failing', 'broken'))::boolean AS healthy,
+    lower(a.display_name)::text AS sort_name
 FROM rotation_bindings b
 JOIN app_registrations a ON a.id = b.app_registration_id
 JOIN entra_tenants e ON e.tenant_id = a.entra_tenant_id
 LEFT JOIN claims c ON c.app_registration_id = b.app_registration_id
 LEFT JOIN teams t ON t.id = c.team_id
 WHERE b.organization_id = $1 AND b.vault_uri = $2
+  AND ($3::uuid IS NULL
+    OR (b.registered_vault_id IS NOT NULL, b.state NOT IN ('failing', 'broken'), lower(a.display_name), b.key_vault_secret_name, b.id)
+       > ($4::boolean, $5::boolean, $6::text,
+          $7::text, $3::uuid))
 ORDER BY b.registered_vault_id IS NOT NULL, b.state NOT IN ('failing', 'broken'),
     lower(a.display_name), b.key_vault_secret_name, b.id
-LIMIT $3
+LIMIT $8
 `
 
 type ListBindingsAtVaultURIParams struct {
-	OrganizationID uuid.UUID
-	VaultUri       string
-	PageSize       int32
+	OrganizationID  uuid.UUID
+	VaultUri        string
+	AfterID         *uuid.UUID
+	AfterRegistered *bool
+	AfterHealthy    *bool
+	AfterName       *string
+	AfterSecret     *string
+	PageSize        int32
 }
 
 type ListBindingsAtVaultURIRow struct {
@@ -743,14 +790,27 @@ type ListBindingsAtVaultURIRow struct {
 	KeyVaultSecretName  string
 	State               string
 	Registered          bool
-	Total               int64
+	Healthy             bool
+	SortName            string
 }
 
-// The Rotation bindings that write to a vault URI: those not on a
-// Registered vault first, then failing and broken ones, then by app
-// registration. total counts every one, before the limit.
+// A page of the Rotation bindings that write to a vault URI: those not on
+// a Registered vault first, then failing and broken ones, then by app
+// registration, Key Vault secret name and ID, after the cursor's place in
+// that order when it has one. They're read by
+// rotation_bindings_vault_secret_key, so a page reads only those at the
+// vault URI.
 func (q *Queries) ListBindingsAtVaultURI(ctx context.Context, arg ListBindingsAtVaultURIParams) ([]ListBindingsAtVaultURIRow, error) {
-	rows, err := q.db.Query(ctx, listBindingsAtVaultURI, arg.OrganizationID, arg.VaultUri, arg.PageSize)
+	rows, err := q.db.Query(ctx, listBindingsAtVaultURI,
+		arg.OrganizationID,
+		arg.VaultUri,
+		arg.AfterID,
+		arg.AfterRegistered,
+		arg.AfterHealthy,
+		arg.AfterName,
+		arg.AfterSecret,
+		arg.PageSize,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -769,7 +829,8 @@ func (q *Queries) ListBindingsAtVaultURI(ctx context.Context, arg ListBindingsAt
 			&i.KeyVaultSecretName,
 			&i.State,
 			&i.Registered,
-			&i.Total,
+			&i.Healthy,
+			&i.SortName,
 		); err != nil {
 			return nil, err
 		}
@@ -831,7 +892,7 @@ LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.orga
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
 CROSS JOIN LATERAL (
     SELECT count(*) FILTER (WHERE b.registered_vault_id = v.id)::bigint AS bindings,
-        count(*) FILTER (WHERE b.registered_vault_id = v.id AND b.state = 'failing')::bigint AS failing,
+        count(*) FILTER (WHERE b.state = 'failing')::bigint AS failing,
         count(*) FILTER (WHERE b.registered_vault_id IS NULL)::bigint AS unregistered
     FROM rotation_bindings b
     WHERE b.organization_id = v.organization_id AND b.vault_uri = v.vault_uri
@@ -867,6 +928,7 @@ type ListRegisteredVaultsRow struct {
 // The Organization's Registered vaults, or only the one with this id, with
 // each one's connection, and the Rotation bindings at its vault URI,
 // counted: those on it, and those that reach it as an unregistered vault.
+// failing counts both, as a part of the total the vault's page shows.
 // last_written_at is the last write by a binding on it; one moved there
 // that hasn't written since (vault_verified_at is NULL) wrote elsewhere.
 func (q *Queries) ListRegisteredVaults(ctx context.Context, arg ListRegisteredVaultsParams) ([]ListRegisteredVaultsRow, error) {
@@ -1201,8 +1263,7 @@ func (q *Queries) ListUnregisteredVaultTeams(ctx context.Context, arg ListUnregi
 }
 
 const listUnregisteredVaults = `-- name: ListUnregisteredVaults :many
-SELECT u.vault_uri, u.bindings, v.id AS registered_vault_id, v.name AS registered_vault_name,
-    count(*) OVER ()::bigint AS total, (sum(u.bindings) OVER ())::bigint AS total_bindings
+SELECT u.vault_uri, u.bindings, v.id AS registered_vault_id, v.name AS registered_vault_name
 FROM (
     SELECT b.vault_uri, count(*)::bigint AS bindings
     FROM rotation_bindings b
@@ -1210,12 +1271,17 @@ FROM (
     GROUP BY b.vault_uri
 ) u
 LEFT JOIN registered_vaults v ON v.organization_id = $1 AND v.vault_uri = u.vault_uri
+WHERE $2::text IS NULL
+   OR u.bindings < $3::bigint
+   OR (u.bindings = $3::bigint AND u.vault_uri > $2::text)
 ORDER BY u.bindings DESC, u.vault_uri
-LIMIT $2
+LIMIT $4
 `
 
 type ListUnregisteredVaultsParams struct {
 	OrganizationID uuid.UUID
+	AfterUri       *string
+	AfterBindings  *int64
 	PageSize       int32
 }
 
@@ -1224,16 +1290,19 @@ type ListUnregisteredVaultsRow struct {
 	Bindings            int64
 	RegisteredVaultID   *uuid.UUID
 	RegisteredVaultName *string
-	Total               int64
-	TotalBindings       int64
 }
 
-// The vault URIs that the Organization's Rotation bindings on unregistered
-// vaults write to, the most used first, each with the Registered vault that
-// has it, if one does. total counts them all, and total_bindings the
-// bindings on them, before the limit.
+// A page of the vault URIs that the Organization's Rotation bindings on
+// unregistered vaults write to, the most used first, then by vault URI,
+// after the cursor's place in that order when it has one, each with the
+// Registered vault that has it, if one does.
 func (q *Queries) ListUnregisteredVaults(ctx context.Context, arg ListUnregisteredVaultsParams) ([]ListUnregisteredVaultsRow, error) {
-	rows, err := q.db.Query(ctx, listUnregisteredVaults, arg.OrganizationID, arg.PageSize)
+	rows, err := q.db.Query(ctx, listUnregisteredVaults,
+		arg.OrganizationID,
+		arg.AfterUri,
+		arg.AfterBindings,
+		arg.PageSize,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1246,8 +1315,6 @@ func (q *Queries) ListUnregisteredVaults(ctx context.Context, arg ListUnregister
 			&i.Bindings,
 			&i.RegisteredVaultID,
 			&i.RegisteredVaultName,
-			&i.Total,
-			&i.TotalBindings,
 		); err != nil {
 			return nil, err
 		}

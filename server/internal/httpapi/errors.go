@@ -10,7 +10,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -48,10 +47,6 @@ func unauthorized() apiError {
 // into its error response. notFound explains a tenancy.ErrNotFound. Any other error is returned for
 // the generic 500.
 func failure(err error, notFound string) (apiError, error) {
-	if running, ok := errors.AsType[*expiredcleanup.RunningError](err); ok {
-		return apiError{status: http.StatusConflict, code: "cleanup_in_progress",
-			message: running.Message()}, nil
-	}
 	if teams, ok := errors.AsType[*tenancy.TeamsNeedOwnerError](err); ok {
 		return apiError{status: http.StatusConflict, code: "last_team_owner", message: fmt.Sprintf(
 			"This member is the last Team owner of %s. Every Team keeps at least one Team owner, so name a replacement Team owner for each of them.",
@@ -116,7 +111,7 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrAlreadyTeamMember, http.StatusConflict, "already_team_member", "This member is already on the Team. Change their Team role instead."},
 		{tenancy.ErrTeamMemberRequired, http.StatusForbidden, "team_member_required", "Only this Team's members and Organization admins can see who's on it. Its Team owners are listed on the Team: ask one of them to add you."},
 		{tenancy.ErrInvalidMemberSearch, http.StatusBadRequest, "invalid_member_search", fmt.Sprintf(
-			"Search with %d to %d characters of a member's name, email or username, not counting spaces at either end, and a limit of 1 to %d.",
+			"Search with %d to %d characters of a member's name, email or username, and a limit of 1 to %d.",
 			tenancy.MinMemberSearchLength, tenancy.MaxMemberSearchLength, tenancy.MaxMemberSearchLimit)},
 		{tenancy.ErrLastTeamOwner, http.StatusConflict, "last_team_owner", "Every Team keeps at least one Team owner. Name a replacement Team owner, or make someone else a Team owner first."},
 		{tenancy.ErrReplacementIsSame, http.StatusConflict, "replacement_is_same", "The Account taking over as Team owner must be someone other than the one handing over. Choose another member."},
@@ -148,6 +143,11 @@ func failure(err error, notFound string) (apiError, error) {
 		{entra.ErrConfirmationMismatch, http.StatusBadRequest, "confirmation_mismatch", "To remove the Entra tenant, type its display name exactly as shown."},
 		{entra.ErrInvalidCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out. Use the nextCursor of the previous page, or leave it out."},
 		{tenancy.ErrInvalidTeamCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, asked for with the same q, match and mine, or leave it out."},
+		{tenancy.ErrInvalidMemberCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, asked for with the same q, or leave it out."},
+		{tenancy.ErrInvalidTeamMemberCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, asked for the same Team with the same q, or leave it out."},
+		{notify.ErrInvalidDeliveryCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, or leave it out."},
+		{tenancy.ErrInvalidInvitationCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, asked for with the same q, or leave it out."},
+		{tenancy.ErrInvalidRequestCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, asked for with the same tab, kind, teamId and q, or leave it out."},
 		{claims.ErrRotationInProgress, http.StatusConflict, "rotation_in_progress", "Lookout is rotating the client secret of a Rotation binding this would delete, right now. Releasing mid-rotation would leave the new client secret unmanaged, so nothing changed: try again once the rotation is done. It can take several minutes, as Lookout waits for Entra before it writes to Key Vault; Write now, on the binding, ends the wait."},
 	} {
 		if errors.Is(err, k.err) {

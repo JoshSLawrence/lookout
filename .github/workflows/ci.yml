@@ -33,10 +33,12 @@ env:
 jobs:
   # Decides whether the code jobs run. A pull request that only touches docs
   # skips them; skipped jobs still satisfy required checks, where
-  # `paths-ignore` would leave them pending. The nightly run skips them when
-  # no commit landed on main in the last 25 hours (mise run ci:main-changed),
-  # but not when it's re-run; a run started by hand runs everything. Only an
-  # explicit run=false skips: a missing answer runs them.
+  # `paths-ignore` would leave them pending. The Go tests (go) are skipped
+  # by more: a pull request that touches only web/ and docs skips them too,
+  # unless it touches a file outside server/ that they read. The nightly run
+  # skips them when no commit landed on main in the last 25 hours (mise run
+  # ci:main-changed), but not when it's re-run; a run started by hand runs
+  # everything. Only an explicit run=false skips: a missing answer runs them.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -45,6 +47,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.code == 'true') || (github.event_name != 'pull_request' && steps.main.outputs.run != 'false') }}
+      go: ${{ (github.event_name == 'pull_request' && (steps.filter.outputs.go == 'true' || steps.filter.outputs.go-reads == 'true')) || (github.event_name != 'pull_request' && steps.main.outputs.run != 'false') }}
     steps:
       # For pull requests the filter reads the changed files from the API,
       # so no checkout is needed.
@@ -57,6 +60,23 @@ jobs:
             code:
               - "!**/*.md"
               - "!docs/**"
+            # Everything but web/ and docs: server/, openapi.yaml, mise.toml
+            # and mise.lock, .github/, compose files, the chart, mise-tasks/,
+            # and whatever is added. A new top-level directory runs them.
+            go:
+              - "!web/**"
+              - "!docs/**"
+              - "!**/*.md"
+            # The files in web/ and docs that the Go tests read: grep the
+            # tests for "../" to find them (notify/tokens_test.go,
+            # config/doc_test.go, db/bootstrap_test.go). Patterns here must
+            # all match, so they're one, in braces. config/doc_test.go also
+            # scans the whole repository but docs and Markdown for the
+            # LOOKOUT_* names that docs/self-hosting.md lists; each is also
+            # named outside web/, so only the nightly run would catch one
+            # that comes to be named in web/ alone and is then removed there.
+            go-reads:
+              - "{web/src/index.css,web/Dockerfile,docs/self-hosting.md,docs/design/email.md}"
       # Main's newest commit tells whether anything landed since the last
       # night: one commit deep is enough.
       - if: github.event_name != 'pull_request'
@@ -106,7 +126,7 @@ jobs:
   # are, and fails unless those parts run every test exactly once.
   test-go-shard:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -128,9 +148,9 @@ jobs:
           TOTAL: ${{ strategy.job-total }}
 
   # The required check for the shards above. It always runs, and passes only if
-  # they all passed, or if the pull request only touches docs, so that there
-  # were none. One that failed, was cancelled, or was skipped when it shouldn't
-  # have been, fails it.
+  # they all passed, or if the pull request touches nothing the Go tests build
+  # or read, so that there were none. One that failed, was cancelled, or was
+  # skipped when it shouldn't have been, fails it.
   test-go:
     needs: [changes, test-go-shard]
     if: always()
@@ -141,14 +161,14 @@ jobs:
       - name: Check that every shard passed
         env:
           CHANGES: ${{ needs.changes.result }}
-          CODE: ${{ needs.changes.outputs.code }}
+          GO: ${{ needs.changes.outputs.go }}
           SHARDS: ${{ needs.test-go-shard.result }}
         run: |
-          case "$CHANGES $CODE $SHARDS" in
+          case "$CHANGES $GO $SHARDS" in
             "success true success") echo "Every shard passed." ;;
-            "success false skipped") echo "No code changed, a docs-only pull request or a quiet night on main, so there are no Go tests to run." ;;
+            "success false skipped") echo "Nothing the Go tests build or read changed, in a pull request that touches only web/ or docs, or on a quiet night on main, so there are no Go tests to run." ;;
             *)
-              echo "::error::The Go tests didn't all pass: changes was '$CHANGES', with code changed '$CODE', and the test-go-shard jobs together '$SHARDS'. See those jobs, and rerun any that were cancelled."
+              echo "::error::The Go tests didn't all pass: changes was '$CHANGES', with Go changed '$GO', and the test-go-shard jobs together '$SHARDS'. See those jobs, and rerun any that were cancelled."
               exit 1
               ;;
           esac
@@ -251,18 +271,18 @@ jobs:
         if: failure()
         run: docker compose logs --no-color
 
-  # The Playwright tests, in shards balanced by how long the tests take
-  # (web/e2e/shard-seconds.json), each against a stack of its own, but for a
-  # shard of only the component gallery's tests, which needs none. The e2e
-  # job checks that they ran every test between them. Four, as each file is
-  # timed as the slowest of CI's recent runs took it, and runners differ by
-  # up to 1.8 times (components.spec.ts took 789 seconds on one and 1,377 on
-  # another). A job takes about 0.507 times its shard's test-seconds, plus
-  # 95 seconds to set up. A file runs whole, so more shards wouldn't make
-  # the longest, components.spec.ts's, shorter: that's splitting it (#433).
-  # Its shard took 12.9 minutes in CI and grows with every component, so a
-  # shard has 20 minutes. To change how many, change only the matrix: each
-  # job runs its own place of as many as there are.
+  # The Playwright tests, in shards balanced by how long each file's tests
+  # take (web/e2e/shard-seconds.json), each against a stack of its own, but
+  # for a shard of only the component gallery's tests, which needs none. The
+  # e2e job checks that they ran every test between them. A file's time is
+  # the most any of a few recent CI runs took for it, and a quarter more, as
+  # runners differ (`mise run ci:shard-seconds`). A file runs whole, so more
+  # shards wouldn't make the longest, components.spec.ts's, shorter. It
+  # grows with every component; running its overlay axe checks in the
+  # default colour scheme only about halved it (#433). Shards have taken up
+  # to 17.5 minutes in CI, so a shard has 20. Three shards would plan about
+  # 18.5 minutes of tests each. To change how many, change only the matrix:
+  # each job runs its own place of as many as there are.
   e2e-shard:
     needs: [changes, images]
     if: needs.changes.outputs.code == 'true'
@@ -283,19 +303,110 @@ jobs:
           web: "true"
       - name: Read the Playwright version
         id: playwright
-        run: echo "version=$(pnpm --dir web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "version=$(pnpm --dir web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+          echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright browsers
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      # The browser's system packages come from Ubuntu's mirror, which is
+      # sometimes slow: once it took 8 minutes to download them, and the
+      # shard ran out of time. So apt keeps the packages it downloads in
+      # ~/.cache/playwright-apt, which a run on main saves and every run
+      # restores, and then downloads only those that aren't there, as
+      # packages are kept by name and version. Each run on main saves its
+      # own, by its run's ID (a cache's key can't be saved again), and every
+      # run restores the newest for this Playwright, or else any.
+      - name: Restore the Playwright browser's system packages
+        id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-apt
+          key: playwright-apt-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}-${{ github.run_id }}
+          restore-keys: |
+            playwright-apt-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}-
+            playwright-apt-${{ steps.playwright.outputs.image }}-
+      # It usually takes 10 to 35 seconds. An attempt that takes over 2
+      # minutes is stopped and tried again, carrying on from what it had
+      # downloaded, and after 3 the shard fails, in about 7 minutes rather
+      # than at its own time limit.
+      - name: Install the Playwright browser's system dependencies
+        timeout-minutes: 9
+        run: |
+          archives="$HOME/.cache/playwright-apt"
+          mkdir -p "$archives/partial"
+          # apt downloads as root, so its own user needn't reach the
+          # runner's home directory.
+          sudo tee /etc/apt/apt.conf.d/99-playwright-archives >/dev/null <<EOF
+          Dir::Cache::Archives "$archives/";
+          APT::Keep-Downloaded-Packages "true";
+          APT::Sandbox::User "root";
+          EOF
+
+          # The processes that have apt's or dpkg's lock files open, found
+          # as fuser finds them, which isn't on every runner image.
+          apt_lock_holders() {
+            local file match=()
+            for file in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock "$archives/lock"; do
+              match+=(${match[@]+-o} -lname "$file")
+            done
+            { sudo find /proc/[0-9]*/fd -maxdepth 1 -type l \( "${match[@]}" \) 2>/dev/null || true; } | cut -d/ -f3 | sort -u
+          }
+          # Playwright runs apt through sudo, which gives it a session of its
+          # own, so timeout's signals end Playwright but not apt, and the
+          # next attempt would find apt's locks held. This ends whatever
+          # holds them, politely first, and waits until they're free.
+          stop_apt() {
+            local signal holders waited
+            for signal in TERM KILL; do
+              read -ra holders <<<"$(apt_lock_holders | tr '\n' ' ')"
+              [[ ${#holders[@]} -gt 0 ]] || return 0
+              echo "Sending SIG$signal to the processes holding apt's locks: ${holders[*]}"
+              sudo kill -s "$signal" "${holders[@]}" || true
+              for ((waited = 0; waited < 10; waited++)); do
+                [[ -n "$(apt_lock_holders)" ]] || return 0
+                sleep 1
+              done
+            done
+            return 1
+          }
+          for attempt in 1 2 3; do
+            if timeout --kill-after=10s 120s pnpm --dir web exec playwright install-deps chromium; then
+              sudo chown -R "$(id -u):$(id -g)" "$archives"
+              exit 0
+            fi
+            echo "::warning::Attempt $attempt of 3 to install the Playwright browser's system dependencies failed or took over 2 minutes. A slow Ubuntu mirror is the usual cause."
+            if ! stop_apt; then
+              echo "::error::apt still holds its locks after SIGKILL, so the install can't be tried again. Re-run the failed jobs."
+              exit 1
+            fi
+            # An attempt stopped while dpkg was installing leaves it half done.
+            sudo dpkg --configure -a || true
+          done
+          echo "::error::Couldn't install the Playwright browser's system dependencies in 3 attempts (see above). If apt was downloading slowly, Ubuntu's mirror was slow: re-run the failed jobs."
+          exit 1
       - name: Install the Playwright browser
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm --dir web exec playwright install --with-deps chromium
-      - name: Install the Playwright browser's system dependencies
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: pnpm --dir web exec playwright install-deps chromium
+        run: pnpm --dir web exec playwright install chromium
+      # One shard saves the packages for them all. apt drops those that it
+      # can no longer download, as newer ones have replaced them, so the
+      # cache doesn't grow.
+      - name: Prune the Playwright browser's system packages
+        if: github.ref == 'refs/heads/main' && strategy.job-index == 0 && steps.apt-cache.outputs.cache-hit != 'true'
+        run: |
+          archives="$HOME/.cache/playwright-apt"
+          sudo apt-get autoclean
+          sudo rm -rf "$archives/partial" "$archives/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$archives"
+      - name: Save the Playwright browser's system packages
+        if: github.ref == 'refs/heads/main' && strategy.job-index == 0 && steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-apt
+          key: playwright-apt-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}-${{ github.run_id }}
       - uses: ./.github/actions/load-images
       - name: Run the shard
         env:

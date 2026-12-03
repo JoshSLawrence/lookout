@@ -29,6 +29,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
@@ -58,7 +59,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
 
-func TestMain(m *testing.M) { dbtest.Main(m) }
+func TestMain(m *testing.M) { dbtest.Main(m, checkEveryVaultTeamDetailSeen) }
 
 // harness is the API over TLS, in front of a fresh database, with the fake
 // identity provider and the fake Mailer. Every request and response is
@@ -84,6 +85,9 @@ type harness struct {
 	entra *entra.Service
 	// claims is the API's claims service.
 	claims *claims.Service
+	// teams is the Teams and Requests the API changes, which the worker's
+	// bulk actions decide Membership requests, and delete Teams, with.
+	teams *tenancy.Service
 	// masterKey is the master key, as configured, and keys the keyring
 	// parsed from it.
 	masterKey string
@@ -283,6 +287,12 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	syncer.OnSynced = worker.AfterSync(pool, rotator, selfRotator)
 
 	bindingsSvc := bindings.New(pool, keys, vault, jobs, nil, log)
+	bindingsSvc.Graph, bindingsSvc.PublicBaseURL = hookGraph{Graph: reach, h: hk}, base
+	bindingsSvc.AfterExpiredRecordLocks = func() {
+		if f := hk.afterExpiredRecordLocks; f != nil {
+			f()
+		}
+	}
 	keyVaults := keyvaults.New(pool, keys, vault, jobs, []string{sovereignSuffix}, log)
 	keyVaultConnections := kvconn.New(pool, keys, vault, jobs, log)
 	keyVaults.Email.PublicBaseURL, keyVaultConnections.Email.PublicBaseURL = base, base
@@ -291,15 +301,16 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if opts.auditExports == nil {
 		opts.auditExports = httpapi.NewAuditExportLimiter(pool.Config().MaxConns)
 	}
+	teams := tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
+		tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: base}))
 	h := httpapi.NewHandler(&httpapi.Server{
-		Version:        "1.2.3",
-		Log:            log,
-		PublicBaseURL:  base,
-		SignInClientID: uuid.MustParse(cfg.SignInClientID),
-		Identity:       idp,
-		Sessions:       sessions,
-		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
-			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: base})),
+		Version:             "1.2.3",
+		Log:                 log,
+		PublicBaseURL:       base,
+		SignInClientID:      uuid.MustParse(cfg.SignInClientID),
+		Identity:            idp,
+		Sessions:            sessions,
+		Tenancy:             teams,
 		Entra:               entraTenants,
 		MailConnections:     conns,
 		Notifications:       notify.NewService(pool, deliverer, conns),
@@ -315,6 +326,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		OptOuts:             optout.New(pool),
 		ExtraAddresses:      extraAddresses,
 		Orphans:             orphans.New(pool),
+		Bulk:                bulk.New(pool, jobs, log),
 		SignInStarts:        opts.signInStarts,
 		MemberSearches:      opts.memberSearches,
 		AuditExports:        opts.auditExports,
@@ -343,7 +355,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		t: t, srv: srv, base: base, pool: pool, db: d, sessions: sessions, client: newBrowser(t, srv),
 		mail: fakeMail, deliverer: deliverer, logs: logs,
 		graph: graph, syncer: syncer,
-		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc,
+		entra: entraTenants, masterKey: masterKey, keys: keys, claims: claimsSvc, teams: teams,
 		selfRotator: selfRotator, jobs: jobs,
 		keyVault: fakeVault, rotator: rotator, hooks: hk, writes: writes,
 		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),
@@ -353,6 +365,8 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	// Whatever the test wrote to the audit log places each ID in its
 	// details. It runs before the server and the database go.
 	t.Cleanup(func() { checkAuditDetailIDsArePlaced(t, out) })
+	t.Cleanup(func() { checkRegisteredVaultsAreTeamDetails(t, out) })
+	t.Cleanup(func() { checkBindingEntriesNameTeamAndVault(t, out) })
 	return out
 }
 

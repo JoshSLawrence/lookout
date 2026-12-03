@@ -5,11 +5,14 @@ import { useId, useRef, useState, type Ref } from "react";
 
 import type { Team } from "../../api/client";
 import { createTeam, teamCountQuery, teamListQuery } from "../../api/queries";
+import { deleteTeams, teamsMatchWhat } from "../../bulkActions";
 import { PopoverButton } from "../../components/AppRegistrationParts";
+import { BulkLines } from "../../components/BulkActions";
+import { useBulkSelection } from "../../components/BulkSelection";
 import { RequestToJoin } from "../../components/RequestToJoin";
+import { CloseMatchesNote, SearchedListStatus } from "../../components/SearchedList";
 import {
   Button,
-  Callout,
   Cell,
   Dialog,
   DialogClose,
@@ -18,13 +21,14 @@ import {
   Field,
   Highlight,
   Input,
+  ListBody,
   ListFoot,
-  ListStatus,
   Name,
   PageHeader,
   Pill,
   SearchBox,
-  SkeletonRows,
+  SelectCell,
+  SelectionBar,
   TabCount,
   Table,
   cx,
@@ -34,14 +38,17 @@ import {
   stickyActions,
   stickyActionsHead,
   type Column,
+  type TableSelection,
 } from "../../components/ui";
 import { controlFocus, controlMotion } from "../../components/ui/styles";
 import { counted, teamRoleLabel } from "../../labels";
-import { closeMatchesAllowed, cutToMaxLength, matches } from "../../search";
+import { closeMatchesAllowed, cutToMaxLength } from "../../search";
 import { usePagedList } from "../../usePagedList";
+import { useSearchedList } from "../../useSearchedList";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { trimmedSearch } from "../../useUrlSearchBox";
 import { useSearchBox } from "../../useSearchBox";
+import { type Selection } from "../../useSelection";
 import { useWidth } from "../../useWidth";
 import { validateTeamsSearch, type TeamsSearch } from "./teamsSearch";
 import { useOrgSlug } from "./useOrgSlug";
@@ -63,14 +70,6 @@ function columnsFor(compact: boolean): Column[] {
         "Your role",
         { label: "Actions", kind: "actions", className: stickyActionsHead },
       ];
-}
-
-/** The rows last drawn, kept while a new search is out, to narrow at once in the browser. */
-interface Drawn {
-  /** Which list they're of: the toggle, the search and how many. */
-  of: string;
-  teams: Team[];
-  mine: boolean;
 }
 
 /**
@@ -105,8 +104,6 @@ export function TeamsPage() {
     {
       items: (p) => p.teams,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${counted(added, "more Team")} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "Team", many: "Teams" },
       id: (t) => t.id,
     },
@@ -122,24 +119,14 @@ export function TeamsPage() {
   const total = paged.foot.total;
   const counts = { mine: mine ? total : other.data, all: mine ? other.data : total };
   const wholeCount = search.q === undefined ? total : whole.data;
-  const closeMatches = list.data?.pages[0]?.closeMatches === true;
-
-  // The rows on screen, kept as they change, for a new search to narrow.
-  const shownKey = `${String(mine)} ${search.q ?? ""} ${String(paged.items?.length)} ${paged.items?.[0]?.id ?? ""} ${paged.items?.at(-1)?.id ?? ""}`;
-  const [drawn, setDrawn] = useState<Drawn>();
-  if (paged.items !== undefined && drawn?.of !== shownKey) {
-    setDrawn({ of: shownKey, teams: paged.items, mine });
-  }
-  // A search is out: typed, and not yet in the URL, or in it and not yet answered.
-  const searching =
-    typed !== undefined && (typed !== search.q || (paged.items === undefined && !list.isError));
-  // Meanwhile, the rows on screen narrow at once, by the same rules (§5.1).
-  const narrowed =
-    searching && drawn?.mine === mine
-      ? drawn.teams.filter((t) => matches([t.name], typed))
-      : undefined;
-  const teams = narrowed ?? paged.items;
-  const mark = narrowed ? typed : closeMatches ? undefined : search.q;
+  // While a search is out, the rows on screen of this side of the toggle narrow at once (§5.1).
+  const shown = useSearchedList(paged, {
+    q: search.q,
+    typed,
+    fields: (t) => [t.name],
+    scope: String(mine),
+  });
+  const teams = shown.items;
 
   const root = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -148,8 +135,38 @@ export function TeamsPage() {
   const compact = width > 0 && width < compactBelow;
   const columns = columnsFor(compact);
   const which = mine ? "Your Teams" : "All Teams";
-  const quoted = search.q !== undefined && `“${search.q}”`;
-  const closest = list.data?.pages[0]?.teams.length ?? 0;
+
+  // Selection (bulk-actions.md §4, §5, slice 7): any change to the list's
+  // query, its toggle, search or page size, starts afresh. Delete is there
+  // only if it applies to a selected row, as the Team's own page offers
+  // Delete Team… only to those who manage it.
+  const bulk = useBulkSelection<Team>({
+    orgSlug,
+    queryKey: teamListQuery(orgSlug, { q: search.q, mine }, paged.foot.rows).queryKey,
+    rows: paged.items,
+    id: (t) => t.id,
+    total,
+    what: teamsMatchWhat(search.q),
+    plural: "Teams",
+    actions: [deleteTeams],
+    query: (except) => ({
+      teamQuery: { ...(search.q === undefined ? {} : { q: search.q }), mine },
+      except,
+    }),
+    afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
+  });
+  const selection = bulk.selection;
+  const status = (covered: boolean) => (
+    <SearchedListStatus
+      list={shown}
+      paged={paged}
+      noun="Team"
+      whole={wholeCount}
+      qualifiers={[which]}
+      covered={covered}
+    />
+  );
+  const skeletonHead: Column[] = [{ label: "Select", hidden: true, className: "w-10" }, ...columns];
 
   return (
     <main className={`${pageWidth} py-8`}>
@@ -163,7 +180,7 @@ export function TeamsPage() {
           box={box}
           label="Search Teams"
           placeholder="Search Teams…"
-          searching={searching}
+          searching={shown.searching}
           inputRef={searchInput}
         />
         <div role="group" aria-label="Which Teams" className="flex gap-1.5">
@@ -187,78 +204,63 @@ export function TeamsPage() {
         </div>
       </div>
       <div ref={root} className="mt-4">
+        <BulkLines orgSlug={orgSlug} of="teams" />
         <ErrorAlert error={list.error} />
-        {searching ? (
-          <ListStatus count={wholeCount} noun="Team" searching />
-        ) : closeMatches ? (
-          <ListStatus
-            count={0}
-            of={wholeCount}
-            noun="Team"
-            qualifiers={[
-              which,
-              quoted,
-              closest === 1 ? "showing the closest" : `showing the ${String(closest)} closest`,
-            ]}
-          />
-        ) : (
-          <ListStatus
-            count={total}
-            of={search.q === undefined ? undefined : wholeCount}
-            noun="Team"
-            qualifiers={[which, quoted]}
-            loaded={paged.status}
-          />
-        )}
-        {teams === undefined ? (
-          !list.isError && (
+        <SelectionBar
+          status={status}
+          words={bulk.words}
+          label="Actions for the selected Teams"
+          actions={bulk.barActions}
+          onSelectAll={selection.selectAllMatching}
+          onClear={selection.clear}
+        />
+        {bulk.dialog}
+        <ListBody
+          rows={teams}
+          failed={list.isError}
+          head={skeletonHead}
+          label="Teams"
+          loading="Loading Teams…"
+          empty={
+            !shown.narrowed && (
+              <NoTeams
+                q={search.q}
+                mine={mine}
+                allMatch={counts.all}
+                // On Your Teams, All Teams' count is the other side's.
+                allCountFailed={mine && other.isError}
+                onClearSearch={() => {
+                  // Its button goes with the message: focus goes back to the box, as from the ✕.
+                  box.clear();
+                  searchInput.current?.focus();
+                }}
+                onSearchAll={() => {
+                  // The same search, of every Team: focus goes to the toggle it set.
+                  setSearch({ ...search, mine: false });
+                  allTeams.current?.focus();
+                }}
+                onShowAll={() => {
+                  setSearch({ mine: false });
+                }}
+              />
+            )
+          }
+        >
+          {(teams) => (
             <>
-              <p className="sr-only">Loading Teams…</p>
-              <Table head={columns} label="Teams">
-                <SkeletonRows columns={columns.length} />
-              </Table>
+              <CloseMatchesNote list={shown} />
+              <TeamTable
+                orgSlug={orgSlug}
+                teams={teams}
+                columns={columns}
+                compact={compact}
+                mark={shown.mark}
+                selection={selection}
+              />
             </>
-          )
-        ) : teams.length === 0 ? (
-          !narrowed && (
-            <NoTeams
-              q={search.q}
-              mine={mine}
-              allMatch={counts.all}
-              // On Your Teams, All Teams' count is the other side's.
-              allCountFailed={mine && other.isError}
-              onClearSearch={() => {
-                // Its button goes with the message: focus goes back to the box, as from the ✕.
-                box.clear();
-                searchInput.current?.focus();
-              }}
-              onSearchAll={() => {
-                // The same search, of every Team: focus goes to the toggle it set.
-                setSearch({ ...search, mine: false });
-                allTeams.current?.focus();
-              }}
-              onShowAll={() => {
-                setSearch({ mine: false });
-              }}
-            />
-          )
-        ) : (
-          <>
-            {closeMatches && !narrowed && search.q !== undefined && (
-              <Callout tone="info" className="mb-3">
-                <p>Nothing matches “{search.q}” exactly. These are close.</p>
-              </Callout>
-            )}
-            <TeamTable
-              orgSlug={orgSlug}
-              teams={teams}
-              columns={columns}
-              compact={compact}
-              mark={mark}
-            />
-          </>
-        )}
-        {!narrowed && <ListFoot foot={paged.foot} />}
+          )}
+        </ListBody>
+        {!shown.narrowed && <ListFoot foot={paged.foot} />}
       </div>
     </main>
   );
@@ -269,7 +271,7 @@ export function TeamsPage() {
  * its count. Its name says the count after a comma, "All Teams, 3", as a
  * tab's does (TabCount).
  */
-function ToggleChip({
+export function ToggleChip({
   ref,
   pressed,
   count,
@@ -443,6 +445,7 @@ function TeamTable({
   columns,
   compact,
   mark,
+  selection,
 }: {
   orgSlug: string;
   teams: Team[];
@@ -450,11 +453,31 @@ function TeamTable({
   compact: boolean;
   /** What to mark in each name: the search, or nothing for close matches. */
   mark: string | undefined;
+  /** The list's selection: each row starts with its box (bulk-actions.md §5). */
+  selection: Selection;
 }) {
   return (
-    <Table head={columns} label="Teams">
+    <Table
+      head={columns}
+      label="Teams"
+      selection={
+        {
+          head: selection.head,
+          label: `Select all ${teams.length.toLocaleString()} shown`,
+          onToggle: selection.toggleShown,
+        } satisfies TableSelection
+      }
+    >
       {teams.map((team) => (
-        <tr key={team.id}>
+        <tr key={team.id} data-selected={selection.isSelected(team.id) || undefined}>
+          <SelectCell
+            checked={selection.isSelected(team.id)}
+            label={`Select ${team.name}`}
+            onChange={(on, shift) => {
+              selection.toggle(team.id, on, shift);
+            }}
+            top={compact}
+          />
           <Cell className={cx(compact && "w-full")}>
             {/* A name column that can run short of room (direction.md, Names). */}
             <Name className="min-w-48" anywhere>

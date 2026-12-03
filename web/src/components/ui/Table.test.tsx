@@ -57,6 +57,72 @@ describe("Table", () => {
   });
 });
 
+describe("a Table's container", () => {
+  // Words only a screen reader hears (sr-only) are placed absolutely: a box
+  // that isn't positioned doesn't clip them, and they widen the page.
+  it("is positioned, so what's placed absolutely inside it is clipped by it, stacked or not", () => {
+    for (const stack of [false, true]) {
+      const { unmount } = render(
+        <Table label="Teams" head={["Team"]} stack={stack}>
+          <tr>
+            <Cell>
+              Payments<span className="sr-only">, 9 of 60 active</span>
+            </Cell>
+          </tr>
+        </Table>,
+      );
+      const box = screen.getByRole("table").parentElement;
+      expect(box).toHaveClass("relative", "overflow-x-auto");
+      unmount();
+    }
+  });
+});
+
+describe("a numeric column's heading", () => {
+  function headings(head: Parameters<typeof Table>[0]["head"]) {
+    render(
+      <Table label="Your Teams" head={head}>
+        <tr />
+      </Table>,
+    );
+    return screen.getAllByRole("columnheader");
+  }
+
+  /** A heading's parts that don't break, as their text. */
+  const halves = (th: HTMLElement | undefined) =>
+    [...(th?.querySelectorAll(".whitespace-nowrap") ?? [])].map((h) => h.textContent);
+
+  // It wraps to two lines rather than widening the table (direction.md §3,
+  // Tables): two halves that don't break, split where the longer is shortest.
+  it("wraps between two halves that don't break, so it's two lines at most", () => {
+    const [team, expiring, apps] = headings([
+      "Team",
+      { label: "Expiring in 30 days, unmanaged", kind: "num" },
+      { label: "App registrations", kind: "num" },
+    ]);
+    expect(team).toHaveClass("whitespace-nowrap");
+    expect(expiring).not.toHaveClass("whitespace-nowrap");
+    expect(halves(expiring)).toEqual(["Expiring in 30", "days, unmanaged"]);
+    expect(halves(apps)).toEqual(["App", "registrations"]);
+    // Its name is the whole heading.
+    expect(screen.getByRole("columnheader", { name: "Expiring in 30 days, unmanaged" })).toBe(
+      expiring,
+    );
+  });
+
+  it("stays one line when it's short, one word, or isn't text", () => {
+    for (const th of headings([
+      { label: "To decide", kind: "num" },
+      { label: "Registrations", kind: "num" },
+      { label: <span>Client secrets</span>, kind: "num" },
+      { label: "Expand all the rows", kind: "num", hidden: true },
+      { label: "Actions", kind: "actions" },
+    ])) {
+      expect(th).toHaveClass("whitespace-nowrap");
+    }
+  });
+});
+
 describe("a stacked Table", () => {
   function Stacked({ stack }: { stack?: boolean }) {
     return (

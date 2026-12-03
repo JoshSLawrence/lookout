@@ -30,13 +30,8 @@ func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) 
 		return nil, err
 	}
 	p := req.Params
-	f := tenancy.TeamFilter{Limit: tenancy.DefaultTeamLimit}
-	if p.Q != nil {
-		f.Query = *p.Q
-	}
-	if p.Mine != nil {
-		f.Mine = *p.Mine
-	}
+	f := teamListFilter(p.Q, p.Mine)
+	f.Limit = tenancy.DefaultTeamLimit
 	if p.Limit != nil {
 		f.Limit = *p.Limit
 	}
@@ -46,11 +41,11 @@ func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) 
 	if p.CountOnly != nil {
 		f.CountOnly = *p.CountOnly
 	}
-	if p.Match != nil {
-		if !p.Match.Valid() {
-			return badRequest("match must be contains or fuzzy."), nil
-		}
-		f.Fuzzy = *p.Match == api.Fuzzy
+	// match=fuzzy was Team search's letters in order. It's accepted and
+	// ignored: a picker's search is the one search, with close matches
+	// (lists-at-scale.md §9).
+	if p.Match != nil && !p.Match.Valid() {
+		return badRequest("match must be contains or fuzzy."), nil
 	}
 	list, err := s.Tenancy.ListTeams(ctx, m, f)
 	if errors.Is(err, tenancy.ErrInvalidTeamFilter) {
@@ -67,6 +62,20 @@ func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) 
 		out.Teams[i] = teamJSON(t)
 	}
 	return api.ListTeams200JSONResponse(out), nil
+}
+
+// teamListFilter is the Teams list's search and toggle: what the list and a
+// bulk action's selection of it (teamQuery) share, so a selection's rows
+// are the list's.
+func teamListFilter(q *string, mine *bool) tenancy.TeamFilter {
+	var f tenancy.TeamFilter
+	if q != nil {
+		f.Query = *q
+	}
+	if mine != nil {
+		f.Mine = *mine
+	}
+	return f
 }
 
 // CreateTeam implements POST /api/v1/orgs/{orgSlug}/teams.
@@ -113,12 +122,32 @@ func (s *Server) ListTeamMembers(ctx context.Context, req api.ListTeamMembersReq
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Tenancy.TeamMembers(ctx, m, req.TeamId)
+	p := req.Params
+	f := tenancy.TeamMemberFilter{Limit: tenancy.DefaultTeamMemberLimit}
+	if p.Q != nil {
+		f.Query = *p.Q
+	}
+	if p.Limit != nil {
+		f.Limit = *p.Limit
+	}
+	if p.Cursor != nil {
+		f.After = *p.Cursor
+	}
+	if p.CountOnly != nil {
+		f.CountOnly = *p.CountOnly
+	}
+	list, err := s.Tenancy.ListTeamMembers(ctx, m, req.TeamId, f)
+	if errors.Is(err, tenancy.ErrInvalidTeamMemberFilter) {
+		return badRequest(err.Error() + "."), nil
+	}
 	if err != nil {
 		return failure(err, teamNotFound)
 	}
-	out := api.TeamMemberList{Members: make([]api.TeamMember, len(rows))}
-	for i, r := range rows {
+	out := api.TeamMemberList{Members: make([]api.TeamMember, len(list.Members)), Total: list.Total, CloseMatches: list.CloseMatches}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
+	}
+	for i, r := range list.Members {
 		out.Members[i] = teamMemberJSON(r, m)
 	}
 	return api.ListTeamMembers200JSONResponse(out), nil

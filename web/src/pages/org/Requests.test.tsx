@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
-import type { ClaimRequest, MembershipRequest, Team } from "../../api/client";
+import type { ClaimRequest, MembershipRequest, Team, TransferRequest } from "../../api/client";
 import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -49,32 +49,48 @@ const membershipRequest: MembershipRequest = {
   canCancel: false,
 };
 
+const transferRequest: TransferRequest = {
+  id: "8a8a8a8a-0000-4000-8000-000000000001",
+  appRegistration: claimRequest.appRegistration,
+  fromTeam: billing,
+  toTeam: payments,
+  requestedBy: alex,
+  note: "Payments runs the export now.",
+  status: "pending",
+  createdAt: "2026-11-15T14:00:00Z",
+  decidedAt: null,
+  decidedBy: null,
+  reason: null,
+  automatic: false,
+  canDecide: true,
+  canCancel: false,
+};
+
 /**
- * Serves the four lists from what it's given, which a test can change to
- * see them reloaded, and counts each list's loads.
+ * Serves the Requests view from the four lists it's given, which a test
+ * can change to see them reloaded, and counts the loads of its lists.
  */
 function serveRequests(lists: {
   claimPending?: ClaimRequest[];
   claimDecided?: ClaimRequest[];
   membershipPending?: MembershipRequest[];
   membershipDecided?: MembershipRequest[];
+  transfers?: TransferRequest[];
 }) {
-  const loads = { claim: 0, membership: 0, teams: 0 };
+  const loads = { lists: 0, teams: 0 };
   server.use(
-    http.get("*/api/v1/orgs/:orgSlug/claim-requests", ({ request }) => {
-      const pending = new URL(request.url).searchParams.get("status") === "pending";
-      if (pending) loads.claim++;
-      return HttpResponse.json({
-        claimRequests: (pending ? lists.claimPending : lists.claimDecided) ?? [],
-      });
-    }),
-    http.get("*/api/v1/orgs/:orgSlug/membership-requests", ({ request }) => {
-      const pending = new URL(request.url).searchParams.get("status") === "pending";
-      if (pending) loads.membership++;
-      return HttpResponse.json({
-        membershipRequests: (pending ? lists.membershipPending : lists.membershipDecided) ?? [],
-      });
-    }),
+    ...handlers.requests(
+      () => ({
+        claims: lists.claimPending,
+        claimsDecided: lists.claimDecided,
+        memberships: lists.membershipPending,
+        membershipsDecided: lists.membershipDecided,
+        transfers: lists.transfers,
+      }),
+      () => {
+        loads.lists++;
+      },
+    ),
   );
   return loads;
 }
@@ -204,8 +220,7 @@ describe("the Requests view", () => {
       expect(dialog).not.toBeInTheDocument();
     });
     expect(await screen.findByText("Nothing to decide")).toBeInTheDocument();
-    expect(loads.claim).toBeGreaterThan(before.claim);
-    expect(loads.membership).toBeGreaterThan(before.membership);
+    expect(loads.lists).toBeGreaterThan(before.lists);
     expect(screen.getByRole("link", { name: "Requests" })).not.toHaveAttribute("aria-label");
   });
 
@@ -232,6 +247,89 @@ describe("the Requests view", () => {
       "Denied the Payments Team’s request for Data Export.",
     );
     expect(sent).toEqual([{}]);
+  });
+
+  it("offers a Transfer request's receiving Team Accept… and Decline…, and declines it with a reason", async () => {
+    useOrg();
+    const lists = { transfers: [transferRequest] };
+    serveRequests(lists);
+    const sent = recordPosts(`/transfer-requests/${transferRequest.id}/decline`, {
+      ...transferRequest,
+      status: "declined",
+    });
+    renderApp("/o/contoso/requests");
+
+    // Once loaded: the table that shows while it loads is another.
+    await screen.findByRole("link", { name: "Data Export" });
+    const table = screen.getByRole("table", { name: "Requests to decide" });
+    const row = within(table).getByRole("row", { name: /Data Export/ });
+    expect(row).toHaveTextContent("Transfer");
+    expect(row).toHaveTextContent("from Billing→to Payments");
+    expect(
+      within(row).getByRole("button", {
+        name: "Accept the transfer of Data Export to the Payments Team",
+      }),
+    ).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getByRole("button", { name: "Transfer requests" })).toBeInTheDocument();
+    await userEvent.click(
+      within(row).getByRole("button", {
+        name: "Decline the transfer of Data Export to the Payments Team",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Decline the transfer of Data Export to the Payments Team?",
+    });
+    expect(dialog).toHaveTextContent("Note from Alex Chen");
+    expect(dialog).toHaveTextContent("Payments runs the export now.");
+    expect(dialog).toHaveTextContent("Nothing changes: the Billing Team keeps Data Export.");
+    lists.transfers = [];
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "Reason (optional)" }),
+      "Not ours",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Decline" }));
+    expect(await notifications()).toHaveTextContent(
+      "Declined the transfer of Data Export to the Payments Team.",
+    );
+    expect(sent).toEqual([{ reason: "Not ours" }]);
+  });
+
+  it("offers a Team owner of the giving Team Cancel on a Transfer request another of its owners sent", async () => {
+    useOrg(fabrikam);
+    const lists = {
+      transfers: [{ ...transferRequest, canDecide: false, canCancel: true }],
+      claimPending: [{ ...claimRequest, requestedBy: alex, canDecide: false, canCancel: false }],
+    };
+    serveRequests(lists);
+    const sent = recordPosts(`/transfer-requests/${transferRequest.id}/cancel`, {
+      ...transferRequest,
+      status: "cancelled",
+    });
+    renderApp("/o/fabrikam/requests?tab=yours");
+    const panel = await screen.findByRole("tabpanel", { name: /Yours/ });
+    await within(panel).findByRole("heading", { name: "Your Teams’ pending requests" });
+    const table = within(panel).getByRole("table", { name: "Your Teams’ pending requests" });
+    expect(within(table).getByRole("columnheader", { name: "Actions" })).toBeInTheDocument();
+    // The claim request, which only Alex may cancel, has none.
+    const claimRow = within(table).getByRole("row", {
+      name: /Payments runs the nightly|Data Export.*Claim/,
+    });
+    expect(within(claimRow).queryByRole("button", { name: /Cancel/ })).toBeNull();
+    await userEvent.click(
+      within(table).getByRole("button", {
+        name: "Cancel the transfer of Data Export to the Payments Team",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Cancel the transfer of Data Export to the Payments Team?",
+    });
+    expect(dialog).toHaveTextContent("the Billing Team keeps the app registration");
+    lists.transfers = [];
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel request" }));
+    expect(await notifications()).toHaveTextContent(
+      "Cancelled the transfer of Data Export to the Payments Team.",
+    );
+    expect(sent).toEqual([null]);
   });
 
   it("keeps the dialog open with the reason when deciding fails", async () => {
@@ -349,7 +447,9 @@ describe("the Requests view", () => {
     });
     renderApp("/o/fabrikam/requests?tab=yours");
     const panel = await screen.findByRole("tabpanel", { name: /Yours/ });
-    expect(await within(panel).findByRole("table", { name: "Your requests" })).toBeVisible();
+    expect(
+      await within(panel).findByRole("table", { name: "Your requests", busy: false }),
+    ).toBeVisible();
     expect(
       within(panel).queryByRole("heading", { name: "Your Teams’ pending requests" }),
     ).toBeNull();
@@ -380,7 +480,7 @@ describe("the Requests view", () => {
       ],
     });
     renderApp("/o/contoso/requests?tab=decided");
-    const table = await screen.findByRole("table", { name: "Decided requests" });
+    const table = await screen.findByRole("table", { name: "Decided requests", busy: false });
     const rows = within(table).getAllByRole("row");
     expect(rows[1]).toHaveTextContent(
       /Alex Chen.*Membership request.*Cancelled.*Automatic.*No longer a member/,
@@ -388,6 +488,13 @@ describe("the Requests view", () => {
     expect(rows[2]).toHaveTextContent(
       /Data Export.*Claim request.*Approved.*by Avery Operator.*Payments owns it\./,
     );
+    // Who asked for a claim is under its Request, as on a pending row, so a
+    // search that matched their name shows it (#470).
+    expect(within(rows[2] as HTMLElement).getAllByRole("cell")[0]).toHaveTextContent(
+      `by ${claimRequest.requestedBy?.displayName ?? ""}`,
+    );
+    // A Membership request's Request names who asked already.
+    expect(within(rows[1] as HTMLElement).getAllByRole("cell")[0]).not.toHaveTextContent(/\bby /);
   });
 
   it("opens one Team's Membership requests from a link, and clears the Team filter", async () => {
@@ -399,6 +506,18 @@ describe("the Requests view", () => {
         { ...membershipRequest, id: "6f6f6f6f-0000-4000-8000-000000000002", team: billing },
       ],
     });
+    // The filter's chip names the Team as it's called now.
+    server.use(
+      handlers.team({
+        ...payments,
+        createdAt: "2026-11-01T00:00:00Z",
+        memberCount: 1,
+        owners: [avery],
+        myRole: "owner",
+        canManage: true,
+        myMembershipRequest: null,
+      }),
+    );
     renderApp(`/o/contoso/requests?tab=decide&kind=membership&teamId=${payments.id}`);
     const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
     await waitFor(() => {
@@ -414,6 +533,107 @@ describe("the Requests view", () => {
     );
   });
 
+  // The Request column takes the spare width, its name two lines at most
+  // with the Pill and the Team under it; Requested by is 170px, two lines
+  // (ui-review-at-scale.md §5.6; direction.md, Names). jsdom has no layout,
+  // so e2e (scale.spec.ts) checks the widths and lines; this checks the
+  // markup that makes them.
+  it("gives the Request column the spare width, with the name over its Pill and Team", async () => {
+    useOrg();
+    serveRequests({ claimPending: [claimRequest], membershipPending: [membershipRequest] });
+    renderApp("/o/contoso/requests");
+    const table = await screen.findByRole("table", { name: "Requests to decide", busy: false });
+    expect(within(table).getByRole("columnheader", { name: "Request" })).toHaveClass("w-full");
+    const [, claim, membership] = within(table).getAllByRole("row");
+    for (const [row, name, pillText] of [
+      [claim, "Data Export", "Claim request"],
+      [membership, "Alex Chen", "Membership request"],
+    ] as const) {
+      if (!row) throw new Error(`no row for ${name}`);
+      const cell = within(row).getAllByRole("cell")[2];
+      if (!cell) throw new Error(`no Request cell for ${name}`);
+      const [title, team] = [...cell.querySelectorAll("[data-name]")];
+      expect(title).toHaveAttribute("data-lines", "2");
+      expect(title).toHaveTextContent(new RegExp(`^${name}$`));
+      // The Pill isn't on the name's line, and the Team is one line, cut.
+      const pill = within(cell).getByText(pillText, { exact: true });
+      expect(pill.closest("[data-name]")).toBeNull();
+      expect(title?.compareDocumentPosition(pill)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(team).toHaveAttribute("data-lines", "1");
+      expect(team).toHaveTextContent(/^Payments$/);
+      // Requested by: two lines, at least 150px, breaking anywhere.
+      const by = within(row).getAllByRole("cell")[3]?.querySelector("[data-name]");
+      expect(by).toHaveAttribute("data-lines", "2");
+      expect(by).toHaveClass("min-w-37.5", "[overflow-wrap:anywhere]");
+    }
+    // The words for the arrow, which only a screen reader hears, are still there.
+    expect(claim).toHaveTextContent(/Claim request→for Payments/);
+    expect(membership).toHaveTextContent(/Membership request→to join Payments/);
+  });
+
+  // Requested by is cut at two lines, and a Claim request names its
+  // requester nowhere else, so the expanded row has the name whole
+  // (direction.md, Names: a cut name is one click from whole).
+  it("names who asked, whole, above what they wrote, in the expanded row", async () => {
+    useOrg();
+    const longName =
+      "Amara Meyer-Thompson (Contractor, Enterprise Identity and Access Management Platform Engineering, EMEA)";
+    serveRequests({
+      claimPending: [{ ...claimRequest, requestedBy: { ...avery, displayName: longName } }],
+    });
+    renderApp("/o/contoso/requests");
+    const table = await screen.findByRole("table", { name: "Requests to decide", busy: false });
+    await userEvent.click(
+      within(table).getByRole("button", {
+        name: "Show the justification of the Payments Team’s request for Data Export",
+      }),
+    );
+    const details = within(table).getAllByRole("definition")[0]?.closest("dl");
+    if (!details) throw new Error("the expanded row has no list of details");
+    expect([...details.querySelectorAll("dt, dd")].map((el) => el.textContent)).toEqual([
+      "Requested by",
+      longName,
+      "Justification",
+      "Payments runs the nightly export.",
+    ]);
+  });
+
+  // On Yours, who asked is always you, so the expanded row leaves it out;
+  // your Teams' requests beside it still name who asked.
+  it("leaves out who asked in Yours' expanded row, and keeps it in your Teams'", async () => {
+    useOrg(fabrikam);
+    const own: MembershipRequest = {
+      ...membershipRequest,
+      requestedBy: avery,
+      team: billing,
+      canDecide: false,
+      canCancel: true,
+    };
+    const teams: ClaimRequest = { ...claimRequest, requestedBy: alex, canDecide: false };
+    serveRequests({ claimPending: [teams], membershipPending: [own] });
+    renderApp("/o/fabrikam/requests?tab=yours");
+    const panel = await screen.findByRole("tabpanel", { name: /Yours/ });
+    /** The terms and descriptions of the expanded row under the button named name. */
+    const details = async (table: HTMLElement, name: string) => {
+      await userEvent.click(within(table).getByRole("button", { name }));
+      const dl = within(table).getAllByRole("definition")[0]?.closest("dl");
+      if (!dl) throw new Error(`no details under ${name}`);
+      return [...dl.querySelectorAll("dt, dd")].map((el) => el.textContent);
+    };
+    expect(
+      await details(
+        await within(panel).findByRole("table", { name: "Your requests", busy: false }),
+        "Show the message of Avery Operator’s request to join the Billing Team",
+      ),
+    ).toEqual(["Message", "I run the payments batch."]);
+    expect(
+      await details(
+        within(panel).getByRole("table", { name: "Your Teams’ pending requests" }),
+        "Show the justification of the Payments Team’s request for Data Export",
+      ),
+    ).toEqual(["Requested by", "Alex Chen", "Justification", "Payments runs the nightly export."]);
+  });
+
   it("offers to clear filters when nothing matches them", async () => {
     useOrg();
     serveRequests({ membershipPending: [membershipRequest] });
@@ -421,7 +641,9 @@ describe("the Requests view", () => {
     const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
     expect(await within(panel).findByText("No requests match these filters")).toBeVisible();
     await userEvent.click(within(panel).getByRole("button", { name: "Clear filters" }));
-    expect(await within(panel).findByRole("table", { name: "Requests to decide" })).toBeVisible();
+    expect(
+      await within(panel).findByRole("table", { name: "Requests to decide", busy: false }),
+    ).toBeVisible();
     expect(window.location.search).toBe("");
   });
 });
@@ -475,5 +697,129 @@ describe("the Team page", () => {
       "href",
       `/o/contoso/requests?kind=membership&teamId=${payments.id}`,
     );
+  });
+});
+
+describe("the Requests view at scale", () => {
+  /** n Membership requests to decide, a minute apart, from Person 000. */
+  const joiners = (n: number): MembershipRequest[] =>
+    Array.from({ length: n }, (_, i) => ({
+      ...membershipRequest,
+      id: `6f6f6f6f-0000-4000-8000-000000000${String(i).padStart(3, "0")}`,
+      requestedBy: {
+        id: `a1a1a1a1-0000-4000-8000-000000000${String(i).padStart(3, "0")}`,
+        displayName: `Person ${String(i).padStart(3, "0")}`,
+      },
+      createdAt: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString(),
+    }));
+
+  it("counts every tab, the header and the sidebar truly, and shows 25 at a time", async () => {
+    useOrg();
+    const decided = Array.from({ length: 130 }, (_, i) => ({
+      ...claimRequest,
+      id: `5e5e5e5e-0000-4000-8000-000000000${String(i).padStart(3, "0")}`,
+      status: "approved" as const,
+      decidedAt: new Date(Date.UTC(2026, 10, 2, 0, i)).toISOString(),
+      canDecide: false,
+    }));
+    serveRequests({ membershipPending: joiners(120), claimDecided: decided });
+    renderApp("/o/contoso/requests");
+
+    expect(await screen.findByRole("tab", { name: /^To decide, ?120$/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Decided, ?130$/ })).toBeInTheDocument();
+    expect(screen.getByText("120 to decide")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Requests, 120 to decide" })).toBeInTheDocument();
+    const panel = screen.getByRole("tabpanel", { name: /To decide/ });
+    await waitFor(() => {
+      expect(within(panel).getAllByRole("status")[0]).toHaveTextContent(/^120 requests$/);
+    });
+    const table = within(panel).getByRole("table", { name: "Requests to decide" });
+    // The header row, and 25, oldest first.
+    expect(within(table).getAllByRole("row")).toHaveLength(26);
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Person 000");
+    expect(within(panel).getByText(/Showing/)).toHaveTextContent("Showing 25 of 120");
+
+    await userEvent.click(within(panel).getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(within(table).getAllByRole("row")).toHaveLength(51);
+    });
+
+    // Decided, newest first, pages too.
+    await userEvent.click(screen.getByRole("tab", { name: /^Decided/ }));
+    const decidedPanel = await screen.findByRole("tabpanel", { name: /Decided/ });
+    const decidedTable = await within(decidedPanel).findByRole("table", {
+      name: "Decided requests",
+      busy: false,
+    });
+    expect(within(decidedTable).getAllByRole("row")).toHaveLength(26);
+    expect(within(decidedPanel).getAllByRole("status")[0]).toHaveTextContent(/^130 requests$/);
+  });
+
+  it("searches who asked, the Team and the app registration, from the URL, on every tab", async () => {
+    useOrg();
+    serveRequests({ claimPending: [claimRequest], membershipPending: [membershipRequest] });
+    renderApp("/o/contoso/requests");
+    const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
+    await within(panel).findByRole("table", { name: "Requests to decide", busy: false });
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search requests" }), "export");
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("q")).toBe("export");
+    });
+    await waitFor(() => {
+      expect(within(panel).getAllByRole("status")[0]).toHaveTextContent(
+        /^1 of 2 requests · “export”$/,
+      );
+    });
+    const table = within(panel).getByRole("table", { name: "Requests to decide" });
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    // The match is marked where it was found.
+    expect(within(table).getByText("Export", { selector: "mark" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^To decide, ?1$/ })).toBeInTheDocument();
+
+    // The search stays as another tab opens.
+    await userEvent.click(screen.getByRole("tab", { name: /^Decided/ }));
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("tab")).toBe("decided");
+    });
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("export");
+  });
+
+  it("says when nothing matches, and Clear search brings every request back", async () => {
+    useOrg();
+    serveRequests({ claimPending: [claimRequest], membershipPending: [membershipRequest] });
+    renderApp("/o/contoso/requests?q=qzx");
+    const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
+    expect(await within(panel).findByText("No request matches “qzx”")).toBeInTheDocument();
+    expect(panel).toHaveTextContent(
+      "The search looks at who asked, the Team and the app registration.",
+    );
+    await userEvent.click(within(panel).getByRole("button", { name: "Clear search" }));
+    expect(
+      await within(panel).findByRole("table", { name: "Requests to decide", busy: false }),
+    ).toBeVisible();
+    expect(screen.getByRole("searchbox", { name: "Search requests" })).toHaveFocus();
+    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+  });
+
+  it("shows the closest when nothing matches a typo, and counts none", async () => {
+    useOrg();
+    server.use(
+      ...handlers.requests({
+        memberships: [membershipRequest],
+        close: () => [{ kind: "membership", membershipRequest }],
+      }),
+    );
+    renderApp("/o/contoso/requests?q=alxe%20chne");
+    const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
+    expect(
+      await within(panel).findByText("Nothing matches “alxe chne” exactly. These are close."),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(panel).getAllByRole("status")[0]).toHaveTextContent(
+        /^0 of 1 request · “alxe chne” · showing the closest$/,
+      );
+    });
+    expect(within(panel).queryByRole("mark")).toBeNull();
   });
 });

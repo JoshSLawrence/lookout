@@ -4,6 +4,7 @@ import type { AuditEntry, AuditObject } from "../src/api/client";
 
 import {
   allowUnregisteredVaults,
+  createOrganization,
   createTeam,
   csrf,
   entraTenantFleet,
@@ -31,6 +32,7 @@ const widths = [
   { width: 390, height: 844 },
 ];
 const themes = ["light", "dark"] as const;
+const day = 24 * 60 * 60 * 1000;
 
 // A copy of fake Contoso. An Entra tenant belongs to one Organization at a
 // time, so each run frees it from the last run's Organization first.
@@ -79,13 +81,7 @@ async function freeTenant(page: Page) {
  */
 async function createVisualOrganization(page: Page, name: string, prefix: string) {
   const slug = `${slugPrefix}${unique(prefix).suffix}`;
-  await page.goto("/platform");
-  await page.getByRole("textbox", { name: "Name" }).fill(name);
-  await page.getByRole("textbox", { name: "Slug" }).fill(slug);
-  await page.getByRole("button", { name: "Create Organization" }).click();
-  await expect(page.getByRole("row", { name: new RegExp(slug) })).toBeVisible();
-  await page.goto(`/o/${slug}`);
-  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  await createOrganization(page, { name, slug });
   return slug;
 }
 
@@ -305,8 +301,6 @@ function vaultUses(names: string[], vaultBindingCount: number) {
  * secret expires is on the page, so it's always the same.
  */
 function vaultWriter() {
-  const inDays = (days: number) =>
-    new Date(Date.now() + (days - 0.25) * 24 * 60 * 60 * 1000).toISOString();
   return {
     id: "3c4d5e6f-0000-4000-8000-000000000001",
     version: 1,
@@ -321,7 +315,7 @@ function vaultWriter() {
       status: "scheduled",
       expiryStatus: "known",
       clientSecretKeyId: "7c8d9e0f-0000-4000-8000-000000000002",
-      expiresAt: inDays(263),
+      expiresAt: fromNow(263),
       lastRotatedAt: "2026-11-21T09:00:00Z",
       lastAttemptAt: "2026-11-21T09:00:00Z",
       consecutiveFailures: 0,
@@ -329,7 +323,7 @@ function vaultWriter() {
       problem: null as string | null,
       lastError: null,
       supersededClientSecrets: [
-        { keyId: "7c8d9e0f-0000-4000-8000-000000000001", expiresAt: inDays(26) },
+        { keyId: "7c8d9e0f-0000-4000-8000-000000000001", expiresAt: fromNow(26) },
       ],
     },
     uses: vaultUses(["Storefront sign-in"], 12),
@@ -464,8 +458,13 @@ function auditEntries(teamId: string): { entries: AuditEntry[]; objects: AuditOb
 }
 
 let sample: {
-  /** Midnight UTC on the day the fake Graph dated the tenant's credentials from. */
-  seededOn: number;
+  /**
+   * The browser's clock, which is fixed: six hours into the day the fake
+   * Graph dated the tenant's credentials from, so each "Expires in" rounds
+   * the same way on every run. Dates made up here count from it (fromNow),
+   * never from the runner's clock.
+   */
+  now: number;
   /** The connection's own client secret. */
   connectionSecret: ConnectionSecret;
   masterList: string;
@@ -478,6 +477,11 @@ let sample: {
   keyVaults: string;
   audit: string;
 };
+
+/** The time days after the browser's fixed clock, as the API writes it. */
+function fromNow(days: number) {
+  return new Date(sample.now + days * day).toISOString();
+}
 
 /** What these tests fix of an Entra tenant the API answers with. */
 interface FixedTenant {
@@ -535,7 +539,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     };
     const prod = detail.appRegistration.clientSecrets.find((s) => s.displayName === "payroll-prod");
     if (!prod?.endAt) throw new Error("Contoso Payroll API has no payroll-prod client secret");
-    const seededOn = new Date(prod.endAt).getTime() - 20 * 24 * 60 * 60 * 1000;
+    const now = new Date(prod.endAt).getTime() - 20 * day + 6 * 60 * 60 * 1000;
 
     // The connection's own client secret, which the worker records when it
     // checks the connection's self-rotation (settle).
@@ -574,7 +578,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
 
     const base = `/o/${slug}`;
     sample = {
-      seededOn,
+      now,
       connectionSecret,
       masterList: `${base}/app-registrations`,
       appRegistration,
@@ -590,9 +594,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    // Six hours into that day, so each "Expires in" rounds the same way on
-    // every run.
-    await page.clock.setFixedTime(sample.seededOn + 6 * 60 * 60 * 1000);
+    await page.clock.setFixedTime(sample.now);
     // How long ago the worker last synced, which the API works out, is the
     // same on every run too, and no sync is in progress.
     // And the connection's self-rotation shows as checked, which the
@@ -631,6 +633,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
   /**
    * Opens path at each width in each theme, waits until ready says it has
    * loaded, and compares a full-page screenshot with name's baselines.
+   * check, if given, runs just before each screenshot, on the page as it's
+   * taken, dates and all.
    */
   async function compare(
     page: Page,
@@ -638,6 +642,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     path: string,
     ready: () => Promise<void>,
     viewports = widths,
+    check?: () => Promise<void>,
   ) {
     for (const colorScheme of themes) {
       for (const viewport of viewports) {
@@ -667,6 +672,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             }
           }
         }, fixedOrigin);
+        await check?.();
         await expect
           .soft(page)
           .toHaveScreenshot(`${name}-${String(viewport.width)}-${colorScheme}.png`, {
@@ -677,7 +683,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
   }
 
   /** Waits until the page's title, inside main, shows. */
-  function title(page: Page, name: string) {
+  function title(page: Page, name: string | RegExp) {
     return () =>
       expect(page.getByRole("main").getByRole("heading", { name, level: 1 })).toBeVisible();
   }
@@ -778,12 +784,10 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       // a Key Vault secret with a long name, payroll-prod superseded by a
       // current client secret valid for 180 days, and payroll-old left
       // unmanaged.
-      const day = 24 * 60 * 60 * 1000;
       const kvName = "contoso-payroll-api-production-client-secret";
 
       /** Has the page show it, with what more returns after it. */
-      async function bindIt(page: Page, more: (now: number) => object[] = () => []) {
-        const now = sample.seededOn + 6 * 60 * 60 * 1000;
+      async function bindIt(page: Page, more: () => object[] = () => []) {
         const api = `/api/v1${sample.appRegistration.replace(/^\/o\//, "/orgs/")}`;
         await page.route(
           (url) => url.pathname === api,
@@ -798,8 +802,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
               displayName: `Lookout: ${kvName} 2026-11-17 · 6a1b2c3d`,
               hint: "Q8x",
-              startAt: new Date(now).toISOString(),
-              endAt: new Date(now + 180 * day).toISOString(),
+              startAt: fromNow(0),
+              endAt: fromNow(180),
             };
             prod.managed = true;
             prod.superseded = true;
@@ -812,7 +816,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               superseded: false,
               orphaned: false,
             });
-            const addedAt = new Date(now - day).toISOString();
+            const addedAt = fromNow(-1);
             const binding = rotationBinding({
               appRegistrationId: app.id,
               keyVaultSecretName: kvName,
@@ -823,7 +827,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               createdAt: addedAt,
               updatedAt: current.startAt,
             });
-            body.bindings = [binding, ...more(now).map((over) => ({ ...binding, ...over }))];
+            body.bindings = [binding, ...more().map((over) => ({ ...binding, ...over }))];
             await route.fulfill({ response, json: body });
           },
         );
@@ -833,9 +837,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       const ready = (page: Page) => async () => {
         await title(page, "Contoso Payroll API")();
         await expect(
-          page
-            .getByRole("row", { name: kvName })
-            .getByRole("button", { name: `More actions for ${kvName}` }),
+          page.getByRole("row", { name: kvName }).getByRole("button", {
+            name: `More actions for contoso-payments.vault.azure.net / ${kvName}`,
+          }),
         ).toBeVisible();
       };
 
@@ -863,8 +867,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         );
         const id = (n: number) => `4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c${String(20 + n)}`;
         const onVault = { registeredVault: { id: vault.id, name: vault.name } };
-        await bindIt(page, (now) => {
-          const at = (days: number) => new Date(now + days * day).toISOString();
+        await bindIt(page, () => {
           const current = (days: number) => ({
             currentClientSecret: managedSecret(
               {
@@ -872,9 +875,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                 keyId: "8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                 displayName: "Lookout",
                 hint: "b7T",
-                endAt: at(days),
+                endAt: fromNow(days),
               },
-              at(-100),
+              fromNow(-100),
               null,
             ),
           });
@@ -883,7 +886,12 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               id: id(1),
               keyVaultSecretName: "payroll-reporting-client-secret",
               rotationQueued: true,
-              rotation: { startedAt: at(0), createdAt: at(0), writesAt: at(0.008), writeNow: null },
+              rotation: {
+                startedAt: fromNow(0),
+                createdAt: fromNow(0),
+                writesAt: fromNow(0.008),
+                writeNow: null,
+              },
               ...current(29),
             },
             {
@@ -891,21 +899,21 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               keyVaultSecretName: "payroll-ledger-sync-client-secret",
               state: "failing",
               consecutiveFailures: 5,
-              failingSince: at(-3),
+              failingSince: fromNow(-3),
               ...current(9),
             },
             {
               id: id(3),
               keyVaultSecretName: "payroll-archive-client-secret",
               state: "paused",
-              pausedAt: at(-5),
+              pausedAt: fromNow(-5),
             },
             { id: id(4), keyVaultSecretName: "payroll-sso-client-secret", ...onVault },
             {
               id: id(5),
               keyVaultSecretName: "payroll-webhook-client-secret",
               state: "broken",
-              brokenAt: at(-2),
+              brokenAt: fromNow(-2),
               currentClientSecret: null,
             },
             {
@@ -923,9 +931,14 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           async () => {
             await ready(page)();
             await expect(page.getByText("1 writes to a vault that’s failing")).toBeVisible();
+            // Unregistered vaults are allowed here, so the vault's line
+            // names its host, in mono, and there's no Pill (the owner's
+            // option C, #398).
+            const row = page.getByRole("row", { name: kvName });
             await expect(
-              page.getByRole("row", { name: kvName }).getByText("Unregistered vault"),
-            ).toBeVisible();
+              row.getByText("contoso-payments.vault.azure.net", { exact: true }),
+            ).toHaveClass(/\bfont-mono\b/);
+            await expect(row.getByText("Unregistered vault")).toHaveCount(0);
             // It scrolled to the one the link names, under the sticky top bar.
             await expect(page).not.toHaveURL(/binding=/);
             await page.evaluate(() => {
@@ -946,7 +959,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             await expect(
               page
                 .getByRole("table", { name: "Client secrets of Contoso Payroll API" })
-                .getByRole("button", { name: `Clean up payroll-prod of ${kvName}` }),
+                .getByRole("button", {
+                  name: `Clean up payroll-prod of contoso-payments.vault.azure.net / ${kvName}`,
+                }),
             ).toBeVisible();
           },
         );
@@ -969,10 +984,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     test("a Rotation binding's page", async ({ page }) => {
       // Rotating, with Write now, and one client secret superseded before: a
       // real one's client secrets differ on every run, as above.
-      const day = 24 * 60 * 60 * 1000;
       const kvName = "contoso-payroll-reporting-client-secret";
-      const now = sample.seededOn + 6 * 60 * 60 * 1000;
-      const at = (days: number) => new Date(now + days * day).toISOString();
       const vault = registeredVault({});
       const path = `${sample.appRegistration}/bindings/4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d`;
       const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
@@ -988,18 +1000,23 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               extraRecipients: ["payroll-oncall@contoso.example", "vendor@fabrikam.example"],
               blockedExtraRecipients: ["vendor@fabrikam.example"],
               rotationQueued: true,
-              rotation: { startedAt: at(0), createdAt: at(0), writesAt: at(0.008), writeNow: null },
-              lastAttemptAt: at(-150),
-              lastRotatedAt: at(-150),
+              rotation: {
+                startedAt: fromNow(0),
+                createdAt: fromNow(0),
+                writesAt: fromNow(0.008),
+                writeNow: null,
+              },
+              lastAttemptAt: fromNow(-150),
+              lastRotatedAt: fromNow(-150),
               currentClientSecret: managedSecret(
                 {
                   id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e60",
                   keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                   displayName: `Lookout: ${kvName} 2026-06-28 · 6a1b2c3d`,
                   hint: "b7T",
-                  endAt: at(29),
+                  endAt: fromNow(29),
                 },
-                at(-150),
+                fromNow(-150),
                 null,
               ),
               supersededClientSecrets: [
@@ -1009,31 +1026,33 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                     keyId: "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                     displayName: "payroll-reporting",
                     hint: "Kp9",
-                    endAt: at(8),
+                    endAt: fromNow(8),
                   },
-                  at(-300),
-                  at(-150),
+                  fromNow(-300),
+                  fromNow(-150),
                 ),
               ],
               note: {
                 body: "Read at startup by the payroll reporting job.",
                 version: 1,
-                updatedAt: at(-30),
+                updatedAt: fromNow(-30),
                 updatedBy: { id: vault.id, displayName: "Avery Operator" },
               },
-              createdAt: at(-300),
-              updatedAt: at(0),
+              createdAt: fromNow(-300),
+              updatedAt: fromNow(0),
             }),
           }),
       );
       await page.route(
         (url) => url.pathname.endsWith(`/key-vaults/${vault.id}`),
-        (route) =>
-          route.fulfill({ json: { vault, teamBindings: [], bindings: [], bindingsTotal: 0 } }),
+        (route) => route.fulfill({ json: { vault, teamBindings: [], teamDefaults: [] } }),
       );
       await compare(page, "binding-page", path, async () => {
-        await title(page, kvName)();
-        await expect(page.getByRole("button", { name: `Write now to ${kvName}` })).toBeVisible();
+        // The title, under the line that names its vault.
+        await title(page, new RegExp(` ${kvName}$`))();
+        await expect(
+          page.getByRole("button", { name: `Write now to ${vault.name} / ${kvName}` }),
+        ).toBeVisible();
         await expect(page.getByText("Healthy", { exact: true })).toBeVisible();
       });
     });
@@ -1044,10 +1063,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       // Idle, with two superseded client secrets: the one an interrupted
       // rotation left, marked and with no restart hint, and the one the
       // rotation after it really replaced, which keeps its hint (#272).
-      const day = 24 * 60 * 60 * 1000;
       const kvName = "contoso-payroll-reporting-client-secret";
-      const now = sample.seededOn + 6 * 60 * 60 * 1000;
-      const at = (days: number) => new Date(now + days * day).toISOString();
       const path = `${sample.appRegistration}/bindings/4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d`;
       const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
       const leftName = `Lookout: ${kvName} 2026-06-28 · 8a1b2c3d`;
@@ -1058,10 +1074,10 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             keyId: "8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
             displayName: leftName,
             hint: "m3P",
-            endAt: at(29),
+            endAt: fromNow(29),
           },
-          at(-150),
-          at(-150),
+          fromNow(-150),
+          fromNow(-150),
         ),
         interruptedRotation: true,
       };
@@ -1072,17 +1088,17 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             json: rotationBinding({
               appRegistrationId: sample.appRegistration.split("/").at(-1),
               keyVaultSecretName: kvName,
-              lastAttemptAt: at(-150),
-              lastRotatedAt: at(-150),
+              lastAttemptAt: fromNow(-150),
+              lastRotatedAt: fromNow(-150),
               currentClientSecret: managedSecret(
                 {
                   id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e60",
                   keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                   displayName: `Lookout: ${kvName} 2026-06-28 · 6a1b2c3d`,
                   hint: "b7T",
-                  endAt: at(29),
+                  endAt: fromNow(29),
                 },
-                at(-150),
+                fromNow(-150),
                 null,
               ),
               supersededClientSecrets: [
@@ -1093,19 +1109,20 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                     keyId: "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
                     displayName: "payroll-reporting",
                     hint: "Kp9",
-                    endAt: at(8),
+                    endAt: fromNow(8),
                   },
-                  at(-300),
-                  at(-150),
+                  fromNow(-300),
+                  fromNow(-150),
                 ),
               ],
-              createdAt: at(-300),
-              updatedAt: at(-150),
+              createdAt: fromNow(-300),
+              updatedAt: fromNow(-150),
             }),
           }),
       );
       const ready = async () => {
-        await title(page, kvName)();
+        // The title, under the line that names its vault.
+        await title(page, new RegExp(` ${kvName}$`))();
         await expect(page.getByText("Interrupted rotation", { exact: true })).toBeVisible();
       };
       await compare(page, "binding-page-interrupted", path, ready);
@@ -1122,6 +1139,213 @@ test.describe("the key pages", { tag: "@visual" }, () => {
 
     test("a Team", async ({ page }) => {
       await compare(page, "team", sample.team, title(page, "Payments"));
+    });
+
+    // The Overview's Your Teams, with a Team of a 100-character name, which
+    // Avery owns, and one Avery is a Team member of (ui-review-at-scale.md
+    // §5.5): headings that wrap and the role under the name at 1280px, and
+    // a block for each Team at 390px. Avery shows as a plain member of the
+    // Organization, so To decide is only on the Team she owns: a dash on the
+    // other at 1280px, and no line in its block at 390px.
+    test("the Overview's Your Teams", async ({ page }) => {
+      const base = sample.defaults.replace(/\/defaults$/, "");
+      const slug = base.split("/").at(-1) ?? "";
+      const teamId = sample.team.split("/").at(-1) ?? "";
+      const memberOf = "b0b0b0b0-0000-4000-8000-000000000001";
+      const long =
+        "Payments Enterprise Site Reliability and IoT Modernisation Working Group Integration Service EMEA";
+      // The Organization, as a plain member sees it.
+      await page.route(
+        (url) => url.pathname === `/api/v1/orgs/${slug}`,
+        async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const response = await route.fetch();
+          const body = (await response.json()) as { role: string };
+          await route.fulfill({ response, json: { ...body, role: "member" } });
+        },
+      );
+      // The Overview's own list of Avery's Teams, and no other request for
+      // Teams, such as a count (countOnly), which has no rows.
+      await page.route(
+        (url) =>
+          url.pathname === `/api/v1/orgs/${slug}/teams` &&
+          url.searchParams.get("mine") === "true" &&
+          url.searchParams.get("limit") === "10" &&
+          url.searchParams.get("countOnly") !== "true",
+        async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const response = await route.fetch();
+          const body = (await response.json()) as {
+            teams: { id: string; name: string; myRole: string | null; canManage: boolean }[];
+            total: number;
+          };
+          const payments = body.teams.find((t) => t.id === teamId);
+          // Unchanged without Payments, so the Data Platform check below
+          // fails rather than the request.
+          if (!payments) return route.fulfill({ response });
+          body.teams = [
+            {
+              ...payments,
+              id: memberOf,
+              name: "Data Platform",
+              myRole: "member",
+              canManage: false,
+            },
+            { ...payments, name: long },
+          ];
+          body.total = 2;
+          await route.fulfill({ response, json: body });
+        },
+      );
+      // The Team Avery is a member of counts as Payments does.
+      await page.route(
+        (url) => url.pathname.startsWith("/api/") && url.search.includes(memberOf),
+        (route) => route.continue({ url: route.request().url().replaceAll(memberOf, teamId) }),
+      );
+      const yourTeams = page
+        .getByRole("main")
+        .locator("section")
+        .filter({ has: page.getByRole("heading", { name: "Your Teams", level: 2 }) });
+      for (const colorScheme of themes) {
+        for (const viewport of widths) {
+          await page.emulateMedia({ colorScheme });
+          await page.setViewportSize(viewport);
+          await page.goto(base);
+          // Only the route above lists Data Platform, on every load.
+          await expect(
+            yourTeams.getByRole("link", { name: "Data Platform", exact: true }),
+          ).toBeVisible();
+          await expect(yourTeams.getByRole("link", { name: long, exact: true })).toBeVisible();
+          await page.waitForLoadState("networkidle");
+          await expect(yourTeams.locator(".animate-pulse")).toHaveCount(0);
+          // Off the rows, so none is tinted as under the pointer.
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await expect
+            .soft(yourTeams)
+            .toHaveScreenshot(`overview-your-teams-${String(viewport.width)}-${colorScheme}.png`);
+        }
+      }
+    });
+
+    // Requests, To decide, and Notifications' From your Teams, with long
+    // names (ui-review-at-scale.md §5.4, §5.6): the Request column takes the
+    // spare width, its name two lines over the kind's Pill and the Team;
+    // Requested by is 170px, two lines; a Team's name is two lines, its
+    // role's Pill under it.
+    test("Requests and From your Teams, with long names", async ({ page }) => {
+      const base = sample.defaults.replace(/\/defaults$/, "");
+      const slug = base.split("/").at(-1) ?? "";
+      const teamId = sample.team.split("/").at(-1) ?? "";
+      const longTeam =
+        "Payments Enterprise Site Reliability and IoT Modernisation Working Group Integration Service EMEA";
+      const longApp =
+        "Contoso Enterprise Resource Planning Integration Service for the Image Resizer Consolidation Programme (EU Data Boundary, Multi-region Active-Active Failover) Production";
+      const longPerson =
+        "Amara Meyer-Thompson (Contractor, Enterprise Identity and Access Management Platform Engineering, EMEA)";
+      const at = "2026-11-17T09:41:00Z";
+      const team = { id: teamId, name: longTeam };
+      const pending = {
+        status: "pending",
+        createdAt: at,
+        decidedAt: null,
+        decidedBy: null,
+        reason: null,
+        automatic: false,
+        canDecide: true,
+        canCancel: false,
+      };
+      const requests = [
+        {
+          kind: "claim",
+          claimRequest: {
+            ...pending,
+            id: "5e5e5e5e-0000-4000-8000-000000000001",
+            appRegistration: {
+              id: sample.appRegistration.split("/").at(-1),
+              displayName: longApp,
+              appId: "e1e1e1e1-0000-4000-8000-000000000001",
+              entraTenantId: tenantId,
+            },
+            team,
+            requestedBy: { id: "a1a1a1a1-0000-4000-8000-000000000001", displayName: longPerson },
+            justification: "We run the nightly export.",
+          },
+        },
+        {
+          kind: "membership",
+          membershipRequest: {
+            ...pending,
+            id: "6f6f6f6f-0000-4000-8000-000000000001",
+            team: { id: teamId, name: "Payments" },
+            requestedBy: { id: "a1a1a1a1-0000-4000-8000-000000000002", displayName: "Alex Chen" },
+            message: "I run the payments batch.",
+          },
+        },
+      ];
+      // To decide's list and the counts, and nothing else of Requests'.
+      await page.route(
+        (url) =>
+          url.pathname === `/api/v1/orgs/${slug}/requests` &&
+          (url.searchParams.get("tab") ?? "decide") === "decide",
+        (route) =>
+          route.request().method() === "GET"
+            ? route.fulfill({
+                json: { requests, total: requests.length, nextCursor: null, closeMatches: false },
+              })
+            : route.fallback(),
+      );
+      await page.route(
+        (url) => url.pathname === `/api/v1/orgs/${slug}/requests/counts`,
+        (route) =>
+          route.request().method() === "GET"
+            ? route.fulfill({ json: { toDecide: requests.length, yours: 0, teams: 0, decided: 0 } })
+            : route.fallback(),
+      );
+      // From your Teams: Payments with the long name.
+      await page.route(
+        (url) => url.pathname === `/api/v1/orgs/${slug}/team-email`,
+        async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const response = await route.fetch();
+          // An error answer goes to the page as it is.
+          if (!response.ok()) return route.fulfill({ response });
+          const body = (await response.json()) as {
+            teams?: { team: { id: string; name: string } }[];
+          };
+          for (const t of body.teams ?? []) if (t.team.id === teamId) t.team.name = longTeam;
+          await route.fulfill({ response, json: body });
+        },
+      );
+      const toDecide = page.getByRole("table", { name: "Requests to decide" });
+      const fromYourTeams = page.getByRole("region", { name: "From your Teams" });
+      for (const colorScheme of themes) {
+        for (const viewport of widths) {
+          await page.emulateMedia({ colorScheme });
+          await page.setViewportSize(viewport);
+          await page.goto(`${base}/requests`);
+          await expect(toDecide.getByRole("link", { name: longApp, exact: true })).toBeVisible();
+          await expect(toDecide.getByText("Alex Chen").first()).toBeVisible();
+          await page.waitForLoadState("networkidle");
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await expect
+            .soft(toDecide)
+            .toHaveScreenshot(`requests-to-decide-${String(viewport.width)}-${colorScheme}.png`);
+
+          await page.goto(`${base}/notifications`);
+          await expect(
+            fromYourTeams.getByRole("link", { name: longTeam, exact: true }),
+          ).toBeVisible();
+          await page.waitForLoadState("networkidle");
+          await expect(fromYourTeams.locator(".animate-pulse")).toHaveCount(0);
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await expect
+            .soft(fromYourTeams)
+            .toHaveScreenshot(`from-your-teams-${String(viewport.width)}-${colorScheme}.png`);
+        }
+      }
     });
 
     // Stacked at 390px; three columns at 1280px (#365).
@@ -1190,6 +1414,53 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             .getByRole("combobox", { name: "Orphan handling" }),
         ).toBeVisible(),
       );
+    });
+
+    // 64 Teams set their own Lifetime, one with a 100-character name, 6
+    // Locked: the count, and the dialog it opens (ui-review-at-scale.md
+    // §5.3), at each width in each theme.
+    test("Defaults, the Teams that set their own Lifetime", async ({ page }) => {
+      const long =
+        "Enterprise Site Reliability and IoT Modernisation Working Group Integration Service for the Image R";
+      const names = [
+        long,
+        ...Array.from(
+          { length: 63 },
+          (_, i) => `Payments Platform ${String(i + 1).padStart(2, "0")} Operations`,
+        ),
+      ];
+      await page.route(
+        (url) => url.pathname.endsWith("/defaults/overrides"),
+        (route) =>
+          route.fulfill({
+            json: {
+              overrides: [],
+              teamDefaults: names.map((team, i) => ({
+                teamId: `a0a0a0a0-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+                team,
+                field: "lifetimeDays",
+                days: i % 3 === 0 ? 90 : 365,
+                locked: i % 10 === 1,
+              })),
+            },
+          }),
+      );
+      for (const colorScheme of themes) {
+        for (const viewport of widths) {
+          await page.emulateMedia({ colorScheme });
+          await page.setViewportSize(viewport);
+          await page.goto(sample.defaults);
+          await page.getByRole("button", { name: "64 Teams" }).click();
+          const dialog = page.getByRole("dialog", { name: "Teams that set their own Lifetime" });
+          await expect(dialog.getByRole("status")).toHaveText("64 Teams · 7 Locked");
+          // Off the rows, so none is tinted as under the pointer.
+          await page.mouse.move(0, 0);
+          await page.evaluate(() => document.fonts.ready);
+          await expect
+            .soft(dialog)
+            .toHaveScreenshot(`defaults-teams-dialog-${String(viewport.width)}-${colorScheme}.png`);
+        }
+      }
     });
 
     test("Entra tenants", async ({ page }) => {
@@ -1339,16 +1610,36 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               ],
               total: 2,
               bindingsTotal: 19,
+              nextCursor: null,
             },
           }),
       );
-      await compare(page, "key-vaults", sample.keyVaults, async () => {
-        await expect(page.getByText("2 unregistered vaults · 19 Rotation bindings")).toBeVisible();
-        await expect(page.getByText("Allowed", { exact: true })).toBeVisible();
-        await expect(page.getByRole("status").filter({ hasText: /Registered vault/ })).toHaveText(
-          "3 Registered vaults · 46 Rotation bindings · 1 failing",
-        );
-      });
+      await compare(
+        page,
+        "key-vaults",
+        sample.keyVaults,
+        async () => {
+          await expect(
+            page.getByText("2 unregistered vaults · 19 Rotation bindings"),
+          ).toBeVisible();
+          await expect(page.getByText("Allowed", { exact: true })).toBeVisible();
+          await expect(page.getByRole("status").filter({ hasText: /Registered vault/ })).toHaveText(
+            "3 Registered vaults · 46 Rotation bindings · 1 failing",
+          );
+        },
+        widths,
+        // In this browser, whose fonts and dates are CI's: the Vaults table
+        // fits at 1280px, and is blocks on a phone (direction.md §3, Tables).
+        async () => {
+          const box = page
+            .getByRole("table", { name: "Registered vaults", exact: true })
+            .locator("xpath=..");
+          expect(
+            await box.evaluate((b) => b.scrollWidth - b.clientWidth),
+            "how far the Vaults table scrolls sideways",
+          ).toBe(0);
+        },
+      );
     });
 
     test("Key Vault connections", async ({ page }) => {
@@ -1478,6 +1769,36 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                 { teamId: vaultTeam(1, "").id, teamName: "Payments", bindings: 38 },
                 { teamId: vaultTeam(3, "").id, teamName: "Operations", bindings: 3 },
               ],
+            },
+          }),
+      );
+      // Its Rotation bindings are a list of their own: the first page of 43,
+      // and the page after it, which the foot may fetch ahead, of 25, so
+      // its button says the same whether it has.
+      await page.route(
+        (url) =>
+          url.pathname.endsWith(`/key-vaults/${vault.id}/bindings`) &&
+          url.pathname.includes("/api/") &&
+          url.searchParams.has("cursor"),
+        (route) =>
+          route.fulfill({
+            json: {
+              bindings: Array.from({ length: 25 }, (_, i) =>
+                vaultBinding(10 + i, `more-${String(i + 1)}`, "Payments"),
+              ),
+              total: 43,
+              nextCursor: "after-31",
+            },
+          }),
+      );
+      await page.route(
+        (url) =>
+          url.pathname.endsWith(`/key-vaults/${vault.id}/bindings`) &&
+          url.pathname.includes("/api/") &&
+          !url.searchParams.has("cursor"),
+        (route) =>
+          route.fulfill({
+            json: {
               bindings: [
                 vaultBinding(1, "badge-printer", "Identity", { registered: false }),
                 vaultBinding(2, "door-sync", "Identity", { registered: false }),
@@ -1499,7 +1820,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                 }),
                 vaultBinding(6, "deploy-runner", "Operations", { state: "paused" }),
               ],
-              bindingsTotal: 43,
+              total: 43,
+              nextCursor: "next",
             },
           }),
       );

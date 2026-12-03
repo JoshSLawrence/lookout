@@ -120,7 +120,7 @@ All of it is what a rotation does today. What's different is only what state the
 
 - **Retries.** The job retries up to 5 times, over a few minutes *(inference: River's default backoff)*. Then the binding is Failing, Rotation failed goes once to its Recipients and every Organization admin, and the scheduler tries hourly. Rotate now tries at once. No new rule.
 - **A binding that never gets its first client secret stays**, Failing, until someone fixes the cause or deletes the binding. Lookout doesn't delete it: the binding is where the error is shown, and what the person set up. Deleting it leaves nothing behind in Entra or the vault.
-- **Its page says where it stands** (mockup 5). Above the last error: "This Rotation binding has no client secret yet. Nothing is in the vault from it." Under it, the two ways out: Rotate now, once the cause is fixed, or Delete the binding.
+- **Its page says where it stands** (mockup 5). Above the last error: "This Rotation binding has no client secret yet." Under it, the two ways out: Rotate now, once the cause is fixed, or Delete the binding.
 
 ## 8. What the person sees
 

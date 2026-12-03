@@ -223,11 +223,18 @@ func TestMasterListPerformance(t *testing.T) {
 		"superseded client secrets still working": true, "rotating within 30 days": true,
 		"Managed": true, "Partially managed": true, "has exempt client secrets": true,
 		"has client secrets without expiry warnings": true,
+		"search": true, "search, by name": true, "search of two words": true, "search of one letter": true,
+		"search by application ID": true,
 	}
-	// The index each filter that starts from a small table must read it by.
+	// The index each filter that starts from a small table must read it by,
+	// and a search of 3 letters or more, the trigram index on search_text.
 	startsFrom := map[string]string{
 		"has client secrets without expiry warnings": "exemptions_without_warnings_idx",
 		"no client secrets without expiry warnings":  "exemptions_without_warnings_idx",
+		"search":                   "app_registrations_search_trgm_idx",
+		"search, by name":          "app_registrations_search_trgm_idx",
+		"search of two words":      "app_registrations_search_trgm_idx",
+		"search by application ID": "app_registrations_search_trgm_idx",
 	}
 	for _, tc := range []struct {
 		name string
@@ -244,7 +251,15 @@ func TestMasterListPerformance(t *testing.T) {
 		{"by next expiry", entra.ListOptions{Sort: entra.SortNextExpiry}, false},
 		{"by next expiry, descending", entra.ListOptions{Sort: entra.SortNextExpiry, Descending: true}, false},
 		{"by client secret count", entra.ListOptions{Sort: entra.SortClientSecretCount, Descending: true}, false},
-		{"name", entra.ListOptions{Filter: entra.Filter{Name: "payroll"}}, true},
+		// A search is best match first, so it sorts its matches rather than
+		// walk the names in order; with a sort chosen, the planner may do
+		// either. A search of one letter matches nearly every one, the most
+		// a ranked list sorts.
+		{"search", entra.ListOptions{Filter: entra.Filter{Name: "payroll"}}, false},
+		{"search, by name", entra.ListOptions{Sort: entra.SortName, Filter: entra.Filter{Name: "payroll"}}, false},
+		{"search of two words", entra.ListOptions{Filter: entra.Filter{Name: "payroll 1f"}}, false},
+		{"search of one letter", entra.ListOptions{Filter: entra.Filter{Name: "a"}}, false},
+		{"search by application ID", entra.ListOptions{Filter: entra.Filter{Name: perfAppID(t, pool, m)[:13]}}, false},
 		{"Entra tenant", entra.ListOptions{Filter: entra.Filter{EntraTenantID: new(firstTenant(t, pool, m))}}, false},
 		{"Team", entra.ListOptions{Filter: entra.Filter{TeamID: &team}}, false},
 		{"unclaimed", entra.ListOptions{Filter: entra.Filter{Claimed: &no}}, true},
@@ -350,6 +365,19 @@ func TestMasterListPerformance(t *testing.T) {
 		perftest.CheckBudget(t, "the page", elapsed, perfBudget)
 	})
 
+	// A search nothing matches lists the closest instead, as quickly.
+	t.Run("close matches", func(t *testing.T) {
+		var page entra.AppRegistrationPage
+		elapsed := bestOf(3, func() {
+			page, _ = list(entra.ListOptions{Filter: entra.Filter{Name: "payrolk"}, Size: entra.DefaultPageSize})
+		})
+		t.Logf("%d close matches in %s", len(page.Items), elapsed)
+		if !page.CloseMatches || len(page.Items) != 20 || page.Total != 0 {
+			t.Errorf("close matches %v, %d of %d; want 20 close matches, of none", page.CloseMatches, len(page.Items), page.Total)
+		}
+		perftest.CheckBudget(t, "close matches", elapsed, perfBudget)
+	})
+
 	// The Overview's summary, which counts every client secret, of the
 	// Organization and of its Team, answers within the same budget, with a
 	// plan that it stays within as the Organization grows.
@@ -373,6 +401,18 @@ func TestMasterListPerformance(t *testing.T) {
 			checkSummaryPlan(ctx, t, pool, m, tc.team)
 		})
 	}
+}
+
+// perfAppID is an application (client) ID of one of the Organization's
+// app registrations.
+func perfAppID(t *testing.T, pool *pgxpool.Pool, m tenancy.Membership) string {
+	t.Helper()
+	var id string
+	if err := pool.QueryRow(t.Context(), `SELECT app_id::text FROM app_registrations WHERE organization_id = $1 ORDER BY id LIMIT 1`,
+		m.OrgID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 func firstTenant(t *testing.T, pool *pgxpool.Pool, m tenancy.Membership) uuid.UUID {

@@ -1,10 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 
-import { orgQuery } from "../../api/queries";
 import { TabbedPage } from "../../components/TabbedPage";
-import { ErrorAlert, Loading, PageHeader, pageWidth, tabStyles } from "../../components/ui";
-import { AdminsOnly } from "./MembersPage";
+import { tabStyles } from "../../components/ui";
+import { AdminGate, AdminsOnly } from "./AdminGate";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -16,40 +15,43 @@ import { useOrgSlug } from "./useOrgSlug";
  */
 export function KeyVaultsLayout() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
-  // Nothing for admins only until the role is known.
-  if (!org.data) {
-    return (
-      <main className={`${pageWidth} py-8`}>
-        <PageHeader title="Key Vaults" />
-        <ErrorAlert error={org.error} />
-        {!org.isError && <Loading />}
-      </main>
-    );
-  }
-  if (org.data.role !== "admin") return <KeyVaultsAdminsOnly />;
   return (
-    <TabbedPage
-      title="Key Vaults"
-      description="The Key Vaults that Rotation bindings write to. Register a vault once, choose the connection Lookout reaches it with, and share it with the Teams that may bind to it."
-      tabs={
-        <>
-          <Link
-            to="/o/$orgSlug/key-vaults"
-            params={{ orgSlug }}
-            activeOptions={{ exact: true }}
-            className={tabStyles}
-          >
-            Vaults
-          </Link>
-          <Link to="/o/$orgSlug/key-vaults/connections" params={{ orgSlug }} className={tabStyles}>
-            Connections
-          </Link>
-        </>
-      }
-    >
-      <Outlet />
-    </TabbedPage>
+    <KeyVaultsGate>
+      <TabbedPage
+        title="Key Vaults"
+        description="The Key Vaults that Rotation bindings write to."
+        tabs={
+          <>
+            <Link
+              to="/o/$orgSlug/key-vaults"
+              params={{ orgSlug }}
+              activeOptions={{ exact: true }}
+              className={tabStyles}
+            >
+              Vaults
+            </Link>
+            <Link
+              to="/o/$orgSlug/key-vaults/connections"
+              params={{ orgSlug }}
+              className={tabStyles}
+            >
+              Connections
+            </Link>
+          </>
+        }
+      >
+        <Outlet />
+      </TabbedPage>
+    </KeyVaultsGate>
+  );
+}
+
+/** A Key Vaults page, for Organization admins: anyone else is told what the pages are. */
+export function KeyVaultsGate({ children }: { children: ReactNode }) {
+  return (
+    <AdminGate title="Key Vaults" notice={() => <KeyVaultsNotice />}>
+      {children}
+    </AdminGate>
   );
 }
 
@@ -57,10 +59,16 @@ export function KeyVaultsLayout() {
 export function KeyVaultsAdminsOnly() {
   return (
     <AdminsOnly title="Key Vaults">
-      <p>
-        Only Organization admins can see the Organization’s Registered vaults and how Lookout
-        reaches them. Ask an Organization admin to share a vault with your Team.
-      </p>
+      <KeyVaultsNotice />
     </AdminsOnly>
+  );
+}
+
+function KeyVaultsNotice() {
+  return (
+    <p>
+      Only Organization admins can see the Organization’s Registered vaults and how Lookout reaches
+      them. Ask an Organization admin to share a vault with your Team.
+    </p>
   );
 }

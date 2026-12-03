@@ -150,7 +150,12 @@ func TestCreateBindingWithANewClientSecret(t *testing.T) {
 	}
 
 	// Rotated says it's the first, and replaced nothing.
-	if to := h.mailTo("First client secret: Contoso HR Portal → " + hrName); !slices.Equal(to, []string{"blake@contoso.example"}) {
+	// Its subject names the binding vault first, as the app does (#502).
+	vault := strings.TrimSuffix(strings.TrimPrefix(got.VaultUri, "https://"), "/")
+	if got.RegisteredVault != nil {
+		vault = got.RegisteredVault.Name
+	}
+	if to := h.mailTo("First client secret: Contoso HR Portal → " + vault + " / " + hrName); !slices.Equal(to, []string{"blake@contoso.example"}) {
 		t.Errorf("the first Rotated went to %v", to)
 	}
 	text := strings.Join(strings.Fields(h.lastText("First client secret: Contoso HR Portal")), " ")

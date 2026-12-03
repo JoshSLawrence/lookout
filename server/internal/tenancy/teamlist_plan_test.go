@@ -93,19 +93,19 @@ func TestTeamListPlansUseTheIndexes(t *testing.T) {
 		what  string
 		typed string
 		mine  bool
-		after *teamCursor
+		after *listCursor
 		close bool
 		index string
 	}{
 		{what: "the first page of Your Teams", mine: true, index: yours},
-		{what: "a later page of Your Teams", mine: true, after: &teamCursor{Name: "8", ID: uuid.New()}, index: yours},
+		{what: "a later page of Your Teams", mine: true, after: &listCursor{Name: "8", ID: uuid.New()}, index: yours},
 		{what: "a search of Your Teams", typed: "pay", mine: true, index: yours},
 		{what: "close matches among Your Teams", typed: "paymnts", mine: true, close: true, index: yours},
 		{what: "the first page, by name", index: "teams_organization_lower_name_key"},
-		{what: "a later page, by name", after: &teamCursor{Name: "8", ID: uuid.New()}, index: "teams_organization_lower_name_key"},
+		{what: "a later page, by name", after: &listCursor{Name: "8", ID: uuid.New()}, index: "teams_organization_lower_name_key"},
 		{what: "a search for pay", typed: "pay", index: "teams_search_trgm_idx"},
 		{what: "a search for two words", typed: "payments 2", index: "teams_search_trgm_idx"},
-		{what: "a later page of a search", typed: "pay", after: &teamCursor{Tier: 1, Name: "payments 2", ID: uuid.New()}, index: "teams_search_trgm_idx"},
+		{what: "a later page of a search", typed: "pay", after: &listCursor{Tier: 1, Name: "payments 2", ID: uuid.New()}, index: "teams_search_trgm_idx"},
 		{what: "close matches for paymnts", typed: "paymnts", close: true, index: "teams_search_trgm_idx"},
 	} {
 		q, err := search.Parse(tc.typed)

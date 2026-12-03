@@ -59,20 +59,18 @@ shard_seconds() {
 
 log_step "ci:shard-seconds"
 shard_seconds 10 20 >/dev/null
-expect "a file is timed as the newest run, the highest ID, took it" 20 "$(node -e 'console.log(require(process.argv[1])["smoke.spec.ts"])' "$work/out.json")"
-expect "a file's seconds are rounded" 2 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
+expect "a file is timed at the most a run took, 20s, and a quarter more" 25 "$(node -e 'console.log(require(process.argv[1])["smoke.spec.ts"])' "$work/out.json")"
+expect "a file's seconds are rounded, 1.875 to 2" 2 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
 expect "a file no run ran keeps its estimate" \
   "$(node -e 'console.log(require(process.argv[1])["bindings.spec.ts"])' "$root/web/e2e/shard-seconds.json")" \
   "$(node -e 'console.log(require(process.argv[1])["bindings.spec.ts"])' "$work/out.json")"
 expect "a file that isn't in web/e2e is left out" undefined "$(node -e 'console.log(require(process.argv[1])["a.spec.ts"])' "$work/out.json")"
-# The task sorts the runs, newest first, by ID: so whatever order they're
-# named in, run 20 is the newest, and mail.spec.ts takes its one test's
-# 1.5s, rounded, not run 9's two tests' 9s.
+# Run 9, the oldest, had a second test of mail.spec.ts: 9s, and a quarter
+# more, whatever order the runs are named in.
 shard_seconds 9 10 20 >/dev/null
-expect "the newest run is the highest ID, named last" 2 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
+expect "the most any run took counts, an older one's too" 11 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
 cp "$work/out.json" "$work/out-9-10-20.json"
 shard_seconds 20 10 9 >/dev/null
-expect "or named first" 2 "$(node -e 'console.log(require(process.argv[1])["mail.spec.ts"])' "$work/out.json")"
 if cmp -s "$work/out-9-10-20.json" "$work/out.json"; then
   log_ok "the order the runs are named in doesn't change the estimates"
 else

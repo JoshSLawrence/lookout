@@ -4,7 +4,7 @@ import { ArrowRight, Building2, Ellipsis, Pencil, Plug, Plus, Trash2 } from "luc
 import { useLayoutEffect, useRef, useState, useEffectEvent, type ReactNode } from "react";
 
 import type { ConnectionTest, EntraTenant, SignInApproval } from "../../api/client";
-import { entraTenantsQuery, orgQuery, registerEntraTenant } from "../../api/queries";
+import { entraTenantsQuery, registerEntraTenant } from "../../api/queries";
 import {
   EditEntraTenantDialog,
   RemoveEntraTenantDialog,
@@ -51,7 +51,8 @@ import {
 import { formatLag } from "../../labels";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
-import { AdminsOnly } from "./MembersPage";
+import { AdminsOnly } from "./AdminGate";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /** How often the page reloads sync status while it's open. */
@@ -70,8 +71,7 @@ type Tested = { name: string; result: ConnectionTest } | { name: string; error: 
  */
 export function EntraTenantsPage() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
-  const isAdmin = org.data?.role === "admin";
+  const isAdmin = useOrg().role === "admin";
   const tenants = useQuery({
     ...entraTenantsQuery(orgSlug),
     refetchInterval: REFRESH_MS,
@@ -79,7 +79,7 @@ export function EntraTenantsPage() {
   });
   const [tested, setTested] = useState<Tested | null>(null);
 
-  if (org.data && !isAdmin) {
+  if (!isAdmin) {
     return (
       <AdminsOnly title="Entra tenants">
         <p>
@@ -99,7 +99,7 @@ export function EntraTenantsPage() {
       <PageHeader
         title="Entra tenants"
         description="The Entra directories Lookout reads, each through its Entra connection."
-        actions={isAdmin ? <RegisterDialog orgSlug={orgSlug} /> : undefined}
+        actions={<RegisterDialog orgSlug={orgSlug} />}
       />
       <ErrorAlert error={tenants.error} />
       {tested && (
@@ -227,7 +227,7 @@ function TenantTable({
       {tenants === undefined ? (
         <>
           <p className="sr-only">Loading Entra tenants…</p>
-          <Table head={columns}>
+          <Table head={columns} label="Entra tenants">
             <SkeletonRows columns={columns.length} />
           </Table>
         </>

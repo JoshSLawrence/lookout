@@ -1,6 +1,22 @@
-{{define "preheader"}}Decide on the Requests page · {{.TeamName}} Team · {{.AppRegistrationName}}. {{.RequestedBy}}’s justification is inside.{{end}}
+{{define "preheader"}}
+{{- if .Count}}Decide each on the Requests page · {{.TeamName}} Team · {{many .Count "app registration"}}. {{.RequestedBy}}’s justification is inside.
+{{- else}}Decide on the Requests page · {{.TeamName}} Team · {{.AppRegistrationName}}. {{.RequestedBy}}’s justification is inside.
+{{- end}}
+{{- end}}
 
 {{- define "content" -}}
+{{- if .Count -}}
+{{template "eyebrow" (eyebrow (pill "accent" "Requests pending") (printf "%s Team · %s" .TeamName (many .Count "app registration")))}}
+{{template "title" (printf "The %s Team wants to claim %s" .TeamName (many .Count "app registration"))}}
+{{template "lede" (rich (printf "%s asked for the %s Team to claim these %s,, all at once. An Organization admin approves or denies each one." .RequestedBy .TeamName (many .Count "app registration")))}}
+{{template "deftable" (deftable "Claim requests"
+  (row "Team" "text" .TeamName)
+  (row "Requested by" "text" .RequestedBy)
+  (nameRows "App registration" .AppRegistrations))}}
+{{- if .More}}
+{{template "detail" (printf "…and %s more" (digits .More))}}
+{{- end}}
+{{- else -}}
 {{template "eyebrow" (eyebrow (pill "accent" "Request pending") (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "The %s Team wants to claim %s" .TeamName .AppRegistrationName)}}
 {{template "lede" (rich (printf "%s asked for the %s Team to claim the app registration " .RequestedBy .TeamName) (strong .AppRegistrationName) ". They aren’t one of its Entra owners, so an Organization admin must approve or deny the request.")}}
@@ -8,6 +24,7 @@
   (row "Team" "text" .TeamName)
   (row "App registration" "text" .AppRegistrationName)
   (row "Requested by" "text" .RequestedBy))}}
+{{- end}}
 {{template "callout" (callout "neutral" "Justification" .Justification)}}
 {{template "button" (button "Open the Requests page" .RequestsURL)}}
 {{- end}}

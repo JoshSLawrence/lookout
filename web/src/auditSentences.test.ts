@@ -85,6 +85,114 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
       `Released ${A} from ${T}: moved to Identity`,
     ],
     [
+      "a transfer, naming both Teams and what changed",
+      entry({
+        action: "app_registration.transferred",
+        target: { type: "app_registration", id: appId },
+        teamId: "t2",
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+          exemptions: 1,
+          ownValuesCleared: 1,
+          bindings: [
+            { bindingId, vaultShared: false, changes: [{ value: "lifetime" }] },
+            { bindingId: "b2", vaultShared: null, changes: [] },
+          ],
+        },
+      }),
+      `Transferred ${A} from ${T} to [Identity](team t2), with 2 Rotation bindings and 1 exemption: 1 with setting changes, 1 own value cleared, 1 on a vault not shared with Identity`,
+    ],
+    [
+      "a transfer with nothing on it",
+      entry({
+        action: "app_registration.transferred",
+        target: { type: "app_registration", id: appId },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+          exemptions: 0,
+          ownValuesCleared: 0,
+          bindings: [],
+        },
+      }),
+      `Transferred ${A} from ${T} to [Identity](team t2), with no Rotation bindings`,
+    ],
+    [
+      "a transfer by an accepted Transfer request",
+      entry({
+        action: "app_registration.transferred",
+        target: { type: "app_registration", id: appId },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+          method: "transfer_request",
+          transferRequestId: "x1",
+          exemptions: 0,
+          bindings: [],
+        },
+      }),
+      `Transferred ${A} from ${T} to [Identity](team t2), with no Rotation bindings, by an accepted transfer request`,
+    ],
+    [
+      "a Transfer request sent",
+      entry({
+        action: "transfer_request.submitted",
+        target: { type: "transfer_request", id: "x1" },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+        },
+      }),
+      `Asked [Identity](team t2) to take ${A} from ${T}`,
+    ],
+    [
+      "a Transfer request accepted, linking the request",
+      entry({
+        action: "transfer_request.accepted",
+        target: { type: "transfer_request", id: "x1" },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+        },
+      }),
+      `Accepted the [transfer request](transfer_request x1) for ${A}, from ${T} to [Identity](team t2)`,
+    ],
+    [
+      "a Transfer request declined, with a reason",
+      entry({
+        action: "transfer_request.declined",
+        target: { type: "transfer_request", id: "x1" },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+          reason: "We don't run this service.",
+        },
+      }),
+      `Declined the [transfer request](transfer_request x1) for ${A}, from ${T} to [Identity](team t2): “We don't run this service.”`,
+    ],
+    [
+      "a Transfer request cancelled automatically, its receiving Team gone",
+      entry({
+        action: "transfer_request.cancelled",
+        target: { type: "transfer_request", id: "x1" },
+        details: {
+          appRegistration: app,
+          teamId: { from: teamId, to: "t2" },
+          team: { from: "Payments", to: "Identity" },
+          automatic: true,
+          reason: "The Identity Team was deleted.",
+        },
+      }),
+      `Cancelled the [transfer request](transfer_request x1) for ${A}, from ${T} to [Identity](team t2), automatically: The Identity Team was deleted.`,
+    ],
+    [
       "a claim request, by its Team's ID in its details where the entry has none",
       entry({
         action: "claim_request.approved",
@@ -857,7 +965,8 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Changed the Rotation binding ${B} of ${A}, moving it to ${V}`,
+      // Named as it was, vault first, as the move says where it went.
+      `Changed the Rotation binding [Payments dev / payroll](rotation_binding ${appId}/${bindingId}) of ${A}, moving it to ${V}`,
       3,
     ],
     [
@@ -878,7 +987,7 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Changed the Rotation binding ${B} of ${A}`,
+      `Changed the Rotation binding [Payments prod / payroll](rotation_binding ${appId}/${bindingId}) of ${A}`,
       2,
     ],
     [
@@ -1509,5 +1618,172 @@ describe("the client secrets a deleted Rotation binding left", () => {
       about: [app],
       anyOf: ["k2", "k3"],
     });
+  });
+});
+
+// A Key Vault secret's name is unique only within its vault, so a sentence
+// names a Rotation binding vault first, "contoso-prod / test-secret": by
+// the Registered vault the entry records, where the reader may know it, or
+// else by its vault URI's host; an entry with neither, written before
+// entries recorded the vault, names it alone (ui-review-at-scale.md §5.8).
+describe("a Rotation binding, named vault first (#398)", () => {
+  const onVault = {
+    ...binding,
+    keyVaultSecretName: "test-secret",
+    vaultUri: "https://kv-prod.vault.azure.net/",
+    registeredVaultId: "v1",
+    registeredVault: "contoso-prod",
+  };
+  // As a reader outside its Team gets it, or an entry from before.
+  const unregistered = {
+    ...binding,
+    keyVaultSecretName: "test-secret",
+    vaultUri: "https://kv-prod.vault.azure.net/",
+  };
+  const P = `[contoso-prod / test-secret](rotation_binding ${appId}/${bindingId})`;
+  const H = `[kv-prod.vault.azure.net / test-secret](rotation_binding ${appId}/${bindingId})`;
+
+  it.each([
+    ["rotation_binding.rotated", {}, `Rotated ${A}’s client secret into ${P}`],
+    ["rotation_binding.rotation_failed", {}, `Rotation of ${A} into ${P} failed`],
+    [
+      "rotation_binding.rotation_refused",
+      { untagged: true },
+      `Refused to rotate ${A} into ${P}: something other than Lookout wrote its latest version; the binding is failing`,
+    ],
+    ["rotation_binding.rotation_forced", {}, `Forced a rotation of ${A} into ${P}`],
+    [
+      "rotation_binding.write_now_requested",
+      {},
+      `Asked Lookout to write ${P} to Key Vault without waiting`,
+    ],
+    [
+      "rotation_binding.broken",
+      {},
+      `The Rotation binding ${P} of ${A} is broken: its current client secret is gone from Entra`,
+    ],
+    [
+      "rotation_binding.recovered",
+      {},
+      `The Rotation binding ${P} of ${A} is no longer broken: its current client secret is in Entra`,
+    ],
+    ["rotation_binding.paused", {}, `Paused the Rotation binding ${P}: ${A} was deleted in Entra`],
+    [
+      "rotation_binding.resumed",
+      {},
+      `Resumed the Rotation binding ${P}: ${A} was restored in Entra`,
+    ],
+    [
+      "rotation_binding.extra_address_added",
+      { address: "oncall@contoso.example" },
+      `Added oncall@contoso.example to the Rotation binding ${P} of ${A}`,
+    ],
+  ])("names it in %s", (action, more, want) => {
+    expect(marked(entry({ action, details: { ...onVault, ...more } }))).toBe(want);
+    // By its host where the entry names no Registered vault.
+    expect(marked(entry({ action, details: { ...unregistered, ...more } }))).toBe(
+      want.replaceAll(P, H),
+    );
+    // Alone where it names no vault at all.
+    expect(marked(entry({ action, details: { ...binding, ...more } }))).toBe(
+      want.replaceAll(P, `[payroll](rotation_binding ${appId}/${bindingId})`),
+    );
+  });
+
+  it("gives what draws it the binding, and only where it has a vault", () => {
+    const part = (details: Record<string, unknown>) =>
+      auditSentence(entry({ action: "rotation_binding.rotated", details })).find(
+        (p) => typeof p !== "string" && p.type === "rotation_binding",
+      );
+    expect(part(onVault)).toMatchObject({
+      name: "contoso-prod / test-secret",
+      binding: {
+        registeredVault: { name: "contoso-prod" },
+        vaultUri: "https://kv-prod.vault.azure.net/",
+        keyVaultSecretName: "test-secret",
+      },
+    });
+    expect(part(unregistered)).toMatchObject({
+      binding: { registeredVault: null, vaultUri: "https://kv-prod.vault.azure.net/" },
+    });
+    expect(part(binding)).not.toHaveProperty("binding");
+  });
+
+  it("names it on a Note", () => {
+    const e = entry({
+      action: "note.edited",
+      target: { type: "rotation_binding", id: bindingId },
+      details: { ...onVault, bindingId },
+    });
+    expect(marked(e)).toBe(`Edited the Note on the Rotation binding ${P} of ${A}`);
+  });
+
+  it("names it alone where creating it names its Registered vault, and vault first where not", () => {
+    const created = (details: Record<string, unknown>) =>
+      marked(entry({ action: "rotation_binding.created", details: { ...details, adopted: true } }));
+    expect(created(onVault)).toBe(
+      `Bound ${A} to the Key Vault secret [test-secret](rotation_binding ${appId}/${bindingId}) in [contoso-prod](key_vault v1), adopting its current client secret`,
+    );
+    expect(created(unregistered)).toBe(
+      `Bound ${A} to the Key Vault secret ${H}, adopting its current client secret`,
+    );
+  });
+
+  it("names a deleted one, which is gone, as plain text, vault first where nothing else names it", () => {
+    const deleted = (details: Record<string, unknown>) =>
+      marked(entry({ action: "rotation_binding.deleted", details: { ...details, kept: {} } }));
+    expect(deleted(onVault)).toBe(
+      `Deleted the Rotation binding test-secret of ${A} in [contoso-prod](key_vault v1): the binding had no client secret yet`,
+    );
+    expect(deleted(unregistered)).toBe(
+      `Deleted the Rotation binding kv-prod.vault.azure.net / test-secret of ${A}: the binding had no client secret yet`,
+    );
+  });
+
+  it("names each override a Lock cleared vault first", () => {
+    const e = entry({
+      action: "app_registration.overrides_cleared",
+      target: { type: "app_registration", id: appId },
+      details: {
+        appRegistration: app,
+        appRegistrationId: appId,
+        cleared: [
+          {
+            kind: "rotation_binding",
+            id: "b1",
+            appRegistration: app,
+            keyVaultSecretName: "test-secret",
+            vaultUri: "https://kv-prod.vault.azure.net/",
+            registeredVault: "contoso-prod",
+            field: "rotationThresholdDays",
+            old: 20,
+          },
+          // An unregistered one, as entries record it now.
+          {
+            kind: "rotation_binding",
+            id: "b2",
+            appRegistration: app,
+            keyVaultSecretName: "test-secret",
+            vaultUri: "https://kv-dev.vault.azure.net/",
+            registeredVaultId: null,
+            registeredVault: null,
+            field: "lifetimeDays",
+            old: 90,
+          },
+          // One from before entries recorded the vault.
+          {
+            kind: "rotation_binding",
+            id: "b3",
+            appRegistration: app,
+            keyVaultSecretName: "old-secret",
+            field: "headsUpOffsetDays",
+            old: 45,
+          },
+        ],
+      },
+    });
+    expect(describeAuditEntry(e)).toContain(
+      "rotation threshold 20 days on the Rotation binding contoso-prod / test-secret of Payroll API; Lifetime 90 days on the Rotation binding kv-dev.vault.azure.net / test-secret of Payroll API; heads-up offset 45 days on the Rotation binding old-secret of Payroll API",
+    );
   });
 });

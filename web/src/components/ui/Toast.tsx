@@ -54,9 +54,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext value={toaster}>
       {children}
+      {/* Fixed to the window's right edge, so it stays put as a dialog locks the page (index.css). */}
       <section
         aria-label="Notifications"
         aria-live="polite"
+        data-scroll-lock-fixed
         className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[360px] max-w-[calc(100vw-32px)] flex-col gap-2"
       >
         {toasts.map((t) => (

@@ -12,7 +12,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -90,7 +89,10 @@ func (s *Service) ForceCleanup(ctx context.Context, m tenancy.Membership, appReg
 		if _, err := q.RequestCleanup(ctx, dbq.RequestCleanupParams{BindingID: b.ID, KeyID: keyID}); err != nil {
 			return fmt.Errorf("ask for the cleanup: %w", err)
 		}
-		d := bindingDetails(app, b)
+		d, err := bindingDetails(ctx, q, m.OrgID, app, b)
+		if err != nil {
+			return err
+		}
 		d["keyId"] = keyID.String()
 		d["expiresAt"] = tracked.EndAt
 		superseded, err := q.ListSupersededClientSecrets(ctx, b.ID)
@@ -183,10 +185,6 @@ func (s *Service) Repair(ctx context.Context, m tenancy.Membership, appRegistrat
 			if slices.Contains(tracked, secret.KeyID) {
 				return ErrAlreadyManaged
 			}
-			// Managed from now on, it's no Expired client secret to clean up.
-			if err := expiredcleanup.Yield(ctx, q, app.ID, &secret.KeyID); err != nil {
-				return err
-			}
 			if _, err := retireCurrent(ctx, q, b.ID, app.ID, row.CurrentKeyID, true); err != nil {
 				return err
 			}
@@ -210,7 +208,10 @@ func (s *Service) Repair(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return err
 		}
-		d := bindingDetails(app, b)
+		d, err := bindingDetails(ctx, q, m.OrgID, app, b)
+		if err != nil {
+			return err
+		}
 		d["method"] = "adopt"
 		if ended != nil {
 			d["exemptionEnded"] = ended

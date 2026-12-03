@@ -12,12 +12,71 @@ import (
 	"github.com/google/uuid"
 )
 
+const clearAppBindingOverrides = `-- name: ClearAppBindingOverrides :execrows
+UPDATE rotation_bindings b SET
+    lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE b.lifetime_days END,
+    rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE b.rotation_threshold_days END,
+    heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE b.heads_up_offset_days END,
+    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE b.deletion_warning_offset_days END
+WHERE b.organization_id = $5 AND b.app_registration_id = $6
+  AND (($1::boolean AND b.lifetime_days IS NOT NULL)
+    OR ($2::boolean AND b.rotation_threshold_days IS NOT NULL)
+    OR ($3::boolean AND b.heads_up_offset_days IS NOT NULL)
+    OR ($4::boolean AND b.deletion_warning_offset_days IS NOT NULL))
+`
+
+type ClearAppBindingOverridesParams struct {
+	Lifetime              bool
+	RotationThreshold     bool
+	HeadsUpOffset         bool
+	DeletionWarningOffset bool
+	OrganizationID        uuid.UUID
+	AppRegistrationID     uuid.UUID
+}
+
+// Clears, from an app registration's Rotation bindings, their own values of
+// those the flags name: on a transfer, the values its receiving Team
+// Locks, as locking a Team default clears them (ClearTeamLockedBindingOverrides).
+func (q *Queries) ClearAppBindingOverrides(ctx context.Context, arg ClearAppBindingOverridesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearAppBindingOverrides,
+		arg.Lifetime,
+		arg.RotationThreshold,
+		arg.HeadsUpOffset,
+		arg.DeletionWarningOffset,
+		arg.OrganizationID,
+		arg.AppRegistrationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countExemptionsOfApp = `-- name: CountExemptionsOfApp :one
+SELECT count(*)::integer FROM exemptions
+WHERE organization_id = $1 AND app_registration_id = $2
+`
+
+type CountExemptionsOfAppParams struct {
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+}
+
+// How many exemptions an app registration has: its own and its client
+// secrets'.
+func (q *Queries) CountExemptionsOfApp(ctx context.Context, arg CountExemptionsOfAppParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countExemptionsOfApp, arg.OrganizationID, arg.AppRegistrationID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const decideClaimRequest = `-- name: DecideClaimRequest :one
 UPDATE claim_requests
 SET status = $1, decided_at = now(), decided_by = $2::uuid,
     reason = $3::text, automatic = $4
 WHERE organization_id = $5 AND id = $6 AND status = 'pending'
-RETURNING id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic
+RETURNING id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic, bulk_action_id
 `
 
 type DecideClaimRequestParams struct {
@@ -54,6 +113,7 @@ func (q *Queries) DecideClaimRequest(ctx context.Context, arg DecideClaimRequest
 		&i.DecidedBy,
 		&i.Reason,
 		&i.Automatic,
+		&i.BulkActionID,
 	)
 	return i, err
 }
@@ -163,7 +223,7 @@ func (q *Queries) GetClaimForUpdate(ctx context.Context, arg GetClaimForUpdatePa
 }
 
 const getClaimRequestForUpdate = `-- name: GetClaimRequestForUpdate :one
-SELECT id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic FROM claim_requests
+SELECT id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic, bulk_action_id FROM claim_requests
 WHERE organization_id = $1 AND id = $2
 FOR UPDATE
 `
@@ -190,6 +250,7 @@ func (q *Queries) GetClaimRequestForUpdate(ctx context.Context, arg GetClaimRequ
 		&i.DecidedBy,
 		&i.Reason,
 		&i.Automatic,
+		&i.BulkActionID,
 	)
 	return i, err
 }
@@ -224,10 +285,20 @@ WITH recent AS (
     SELECT c.created_at FROM claim_requests c
     WHERE c.organization_id = $2::uuid AND c.requested_by = $3::uuid
       AND c.created_at > now() - make_interval(secs => $1::integer)
+      AND c.bulk_action_id IS NULL
+    UNION ALL
+    SELECT b.started_at FROM bulk_actions b
+    WHERE b.organization_id = $2::uuid AND b.account_id = $3::uuid
+      AND b.action = 'app_registrations.request'
+      AND b.started_at > now() - make_interval(secs => $1::integer)
     UNION ALL
     SELECT m.created_at FROM membership_requests m
     WHERE m.organization_id = $2::uuid AND m.requested_by = $3::uuid
       AND m.created_at > now() - make_interval(secs => $1::integer)
+    UNION ALL
+    SELECT t.created_at FROM transfer_requests t
+    WHERE t.organization_id = $2::uuid AND t.requested_by = $3::uuid
+      AND t.created_at > now() - make_interval(secs => $1::integer)
 )
 SELECT count(*)::integer AS submitted,
     greatest(ceil(extract(epoch FROM
@@ -246,10 +317,11 @@ type GetRecentRequestsByRow struct {
 	RetryAfterSeconds int32
 }
 
-// How many Requests, claim requests and Membership requests together, an
-// Account submitted in the Organization in the last window_secs seconds,
+// How many Requests, claim requests, Membership requests and Transfer
+// requests together, an Account submitted in the Organization in the last window_secs seconds,
 // and how many whole seconds until the oldest of them leaves the window.
-// Both kinds share one budget.
+// Every kind shares one budget. A bulk Request counts once, as it started
+// (D11), and the claim requests its rows submitted not at all.
 func (q *Queries) GetRecentRequestsBy(ctx context.Context, arg GetRecentRequestsByParams) (GetRecentRequestsByRow, error) {
 	row := q.db.QueryRow(ctx, getRecentRequestsBy, arg.WindowSecs, arg.OrganizationID, arg.RequestedBy)
 	var i GetRecentRequestsByRow
@@ -294,9 +366,9 @@ func (q *Queries) InsertClaim(ctx context.Context, arg InsertClaimParams) (Claim
 }
 
 const insertClaimRequest = `-- name: InsertClaimRequest :one
-INSERT INTO claim_requests (organization_id, app_registration_id, team_id, team_name, requested_by, justification)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic
+INSERT INTO claim_requests (organization_id, app_registration_id, team_id, team_name, requested_by, justification, bulk_action_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic, bulk_action_id
 `
 
 type InsertClaimRequestParams struct {
@@ -306,10 +378,12 @@ type InsertClaimRequestParams struct {
 	TeamName          string
 	RequestedBy       *uuid.UUID
 	Justification     string
+	BulkActionID      *uuid.UUID
 }
 
 // The unique index on pending requests refuses a Team's second pending
 // request for the same app registration.
+// bulk_action_id is the bulk Request that submits it, if one does.
 func (q *Queries) InsertClaimRequest(ctx context.Context, arg InsertClaimRequestParams) (ClaimRequest, error) {
 	row := q.db.QueryRow(ctx, insertClaimRequest,
 		arg.OrganizationID,
@@ -318,6 +392,7 @@ func (q *Queries) InsertClaimRequest(ctx context.Context, arg InsertClaimRequest
 		arg.TeamName,
 		arg.RequestedBy,
 		arg.Justification,
+		arg.BulkActionID,
 	)
 	var i ClaimRequest
 	err := row.Scan(
@@ -334,6 +409,7 @@ func (q *Queries) InsertClaimRequest(ctx context.Context, arg InsertClaimRequest
 		&i.DecidedBy,
 		&i.Reason,
 		&i.Automatic,
+		&i.BulkActionID,
 	)
 	return i, err
 }
@@ -477,7 +553,7 @@ func (q *Queries) ListClaimRequests(ctx context.Context, arg ListClaimRequestsPa
 }
 
 const listPendingClaimRequestsOfAppForUpdate = `-- name: ListPendingClaimRequestsOfAppForUpdate :many
-SELECT id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic FROM claim_requests
+SELECT id, organization_id, app_registration_id, team_id, team_name, requested_by, justification, status, created_at, decided_at, decided_by, reason, automatic, bulk_action_id FROM claim_requests
 WHERE organization_id = $1 AND app_registration_id = $2 AND status = 'pending'
 ORDER BY created_at, id
 FOR UPDATE
@@ -513,6 +589,7 @@ func (q *Queries) ListPendingClaimRequestsOfAppForUpdate(ctx context.Context, ar
 			&i.DecidedBy,
 			&i.Reason,
 			&i.Automatic,
+			&i.BulkActionID,
 		); err != nil {
 			return nil, err
 		}
@@ -525,7 +602,7 @@ func (q *Queries) ListPendingClaimRequestsOfAppForUpdate(ctx context.Context, ar
 }
 
 const listPendingClaimRequestsOfTeamForUpdate = `-- name: ListPendingClaimRequestsOfTeamForUpdate :many
-SELECT claim_requests.id, claim_requests.organization_id, claim_requests.app_registration_id, claim_requests.team_id, claim_requests.team_name, claim_requests.requested_by, claim_requests.justification, claim_requests.status, claim_requests.created_at, claim_requests.decided_at, claim_requests.decided_by, claim_requests.reason, claim_requests.automatic, a.display_name AS app_registration_name, a.entra_tenant_id
+SELECT claim_requests.id, claim_requests.organization_id, claim_requests.app_registration_id, claim_requests.team_id, claim_requests.team_name, claim_requests.requested_by, claim_requests.justification, claim_requests.status, claim_requests.created_at, claim_requests.decided_at, claim_requests.decided_by, claim_requests.reason, claim_requests.automatic, claim_requests.bulk_action_id, a.display_name AS app_registration_name, a.entra_tenant_id
 FROM claim_requests
 JOIN app_registrations a ON a.id = claim_requests.app_registration_id
 WHERE claim_requests.organization_id = $1 AND claim_requests.team_id = $2
@@ -553,6 +630,7 @@ type ListPendingClaimRequestsOfTeamForUpdateRow struct {
 	DecidedBy           *uuid.UUID
 	Reason              *string
 	Automatic           bool
+	BulkActionID        *uuid.UUID
 	AppRegistrationName string
 	EntraTenantID       uuid.UUID
 }
@@ -582,6 +660,7 @@ func (q *Queries) ListPendingClaimRequestsOfTeamForUpdate(ctx context.Context, a
 			&i.DecidedBy,
 			&i.Reason,
 			&i.Automatic,
+			&i.BulkActionID,
 			&i.AppRegistrationName,
 			&i.EntraTenantID,
 		); err != nil {
@@ -622,6 +701,80 @@ func (q *Queries) ListTeamClaimsForUpdate(ctx context.Context, arg ListTeamClaim
 			return nil, err
 		}
 		items = append(items, app_registration_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTransferBindings = `-- name: ListTransferBindings :many
+
+SELECT b.id, b.vault_uri, b.key_vault_secret_name, b.state,
+    b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days,
+    b.registered_vault_id, v.name AS registered_vault_name,
+    coalesce(v.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = v.id AND s.organization_id = v.organization_id AND s.team_id = $1
+    ), false)::boolean AS vault_shared
+FROM rotation_bindings b
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
+WHERE b.organization_id = $2 AND b.app_registration_id = $3
+ORDER BY b.created_at, b.id
+`
+
+type ListTransferBindingsParams struct {
+	ToTeamID          uuid.UUID
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+}
+
+type ListTransferBindingsRow struct {
+	ID                        uuid.UUID
+	VaultUri                  string
+	KeyVaultSecretName        string
+	State                     string
+	LifetimeDays              *int32
+	RotationThresholdDays     *int32
+	HeadsUpOffsetDays         *int32
+	DeletionWarningOffsetDays *int32
+	RegisteredVaultID         *uuid.UUID
+	RegisteredVaultName       *string
+	VaultShared               bool
+}
+
+// Transfers (#408): a claimed app registration moving to another Team,
+// with its Rotation bindings, exemptions and Notes.
+// An app registration's Rotation bindings as a transfer to the Team
+// to_team_id lists them, oldest first: each one's own values, its state,
+// the Registered vault it's on, if it's on one, and whether that vault is
+// shared with the receiving Team: false for an unregistered vault, which
+// isn't shared with anyone.
+func (q *Queries) ListTransferBindings(ctx context.Context, arg ListTransferBindingsParams) ([]ListTransferBindingsRow, error) {
+	rows, err := q.db.Query(ctx, listTransferBindings, arg.ToTeamID, arg.OrganizationID, arg.AppRegistrationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTransferBindingsRow
+	for rows.Next() {
+		var i ListTransferBindingsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.VaultUri,
+			&i.KeyVaultSecretName,
+			&i.State,
+			&i.LifetimeDays,
+			&i.RotationThresholdDays,
+			&i.HeadsUpOffsetDays,
+			&i.DeletionWarningOffsetDays,
+			&i.RegisteredVaultID,
+			&i.RegisteredVaultName,
+			&i.VaultShared,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -676,4 +829,35 @@ func (q *Queries) TeamRequestedRecently(ctx context.Context, arg TeamRequestedRe
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const transferClaim = `-- name: TransferClaim :execrows
+UPDATE claims SET team_id = $1, method = 'transfer', claimed_by = $2, claimed_at = now()
+WHERE organization_id = $3 AND app_registration_id = $4 AND team_id = $5
+`
+
+type TransferClaimParams struct {
+	ToTeamID          uuid.UUID
+	ClaimedBy         *uuid.UUID
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+	FromTeamID        uuid.UUID
+}
+
+// Moves a claim from the Team from_team_id to the Team to_team_id, which
+// now claims the app registration by transfer, as of now. Its exemptions
+// follow, by their foreign key's ON UPDATE CASCADE. No row means the claim
+// isn't the giving Team's any more.
+func (q *Queries) TransferClaim(ctx context.Context, arg TransferClaimParams) (int64, error) {
+	result, err := q.db.Exec(ctx, transferClaim,
+		arg.ToTeamID,
+		arg.ClaimedBy,
+		arg.OrganizationID,
+		arg.AppRegistrationID,
+		arg.FromTeamID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

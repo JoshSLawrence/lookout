@@ -23,6 +23,7 @@ type Account struct {
 	DefaultOrganizationID    *uuid.UUID
 	Upn                      *string
 	SearchText               *string
+	SearchName               *string
 }
 
 type AppRegistration struct {
@@ -41,6 +42,7 @@ type AppRegistration struct {
 	ConnectionReleasedAt  *time.Time
 	ClientSecretsRereadAt *time.Time
 	SearchText            *string
+	SearchName            *string
 }
 
 type AppRegistrationView struct {
@@ -107,6 +109,7 @@ type AuditEntry struct {
 	AppRegistrationID *uuid.UUID
 	TeamID            *uuid.UUID
 	EntraTenantID     *uuid.UUID
+	OtherTeamID       *uuid.UUID
 }
 
 type BindingClientSecret struct {
@@ -143,6 +146,53 @@ type BindingPolicyView struct {
 	DeletionWarningOffsetLockedBy string
 }
 
+type BulkAction struct {
+	ID             uuid.UUID
+	OrganizationID uuid.UUID
+	AccountID      *uuid.UUID
+	Action         string
+	Selection      []byte
+	ExpiredBefore  time.Time
+	Status         string
+	PreparedAt     time.Time
+	StartedAt      *time.Time
+	StoppedAt      *time.Time
+	StoppedBy      *uuid.UUID
+	EndedAt        *time.Time
+	TeamID         *uuid.UUID
+	TeamName       *string
+	OwnersReadAt   *time.Time
+	Justification  *string
+	Reason         *string
+}
+
+type BulkActionItem struct {
+	BulkActionID  uuid.UUID
+	Position      int32
+	ObjectID      uuid.UUID
+	Name          string
+	EntraTenantID *uuid.UUID
+	State         string
+	Reason        *string
+	Message       *string
+	Writes        int32
+	KeyIds        []uuid.UUID
+	Attempts      int32
+	Retries       int32
+	LeaseUntil    *time.Time
+	NotBefore     *time.Time
+	AskedAt       *time.Time
+	Outcomes      []byte
+	FinishedAt    *time.Time
+	ObjectKind    *string
+	Takes         []byte
+}
+
+type BulkWriteBudget struct {
+	EntraTenantID uuid.UUID
+	FullAt        time.Time
+}
+
 type Certificate struct {
 	ID                uuid.UUID
 	AppRegistrationID uuid.UUID
@@ -175,6 +225,7 @@ type ClaimRequest struct {
 	DecidedBy         *uuid.UUID
 	Reason            *string
 	Automatic         bool
+	BulkActionID      *uuid.UUID
 }
 
 type ClientSecret struct {
@@ -347,28 +398,6 @@ type Exemption struct {
 	UpdatedAt         time.Time
 }
 
-type ExpiredClientSecretCleanup struct {
-	AppRegistrationID uuid.UUID
-	KeyID             uuid.UUID
-	OrganizationID    uuid.UUID
-	RequestedBy       *uuid.UUID
-	RequestedAt       *time.Time
-	TeamID            *uuid.UUID
-	Lease             *uuid.UUID
-	LeaseUntil        *time.Time
-	DeletingAt        *time.Time
-	DeletingRole      *string
-	DisplayName       *string
-	Hint              *string
-	EndAt             *time.Time
-	Recoveries        int32
-	UnclearTries      int32
-	BadRequestSaid    *string
-	Tries             int32
-	CleanupError      *string
-	FailedAt          *time.Time
-}
-
 type Invitation struct {
 	ID             uuid.UUID
 	OrganizationID uuid.UUID
@@ -497,6 +526,8 @@ type NotificationEvent struct {
 	EntraTenantID        *uuid.UUID
 	TeamID               *uuid.UUID
 	AppRegistrationName  *string
+	BulkActionID         *uuid.UUID
+	Held                 bool
 }
 
 type Organization struct {
@@ -789,4 +820,22 @@ type TeamRotationDefault struct {
 	Version                     int32
 	UpdatedBy                   *uuid.UUID
 	UpdatedAt                   time.Time
+}
+
+type TransferRequest struct {
+	ID                uuid.UUID
+	OrganizationID    uuid.UUID
+	AppRegistrationID uuid.UUID
+	FromTeamID        *uuid.UUID
+	FromTeamName      string
+	ToTeamID          *uuid.UUID
+	ToTeamName        string
+	RequestedBy       *uuid.UUID
+	Note              *string
+	Status            string
+	CreatedAt         time.Time
+	DecidedAt         *time.Time
+	DecidedBy         *uuid.UUID
+	Reason            *string
+	Automatic         bool
 }

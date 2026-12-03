@@ -131,6 +131,16 @@ export function attentionCount(bindings: Pick<RotationBinding, "state">[]): numb
   return bindings.filter(needsAttention).length;
 }
 
+/**
+ * Whether an app registration's row in a list has a line about its
+ * Rotation bindings (BindingsHint): not one that's unclaimed and has none.
+ */
+export function hasBindingsHint(
+  app: Pick<AppRegistration, "rotationBindings" | "teamId">,
+): boolean {
+  return app.rotationBindings.total > 0 || !!app.teamId;
+}
+
 /** "3 need attention", or "1 needs attention". */
 export function needAttention(count: number): string {
   return `${String(count)} ${count === 1 ? "needs" : "need"} attention`;

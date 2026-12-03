@@ -631,6 +631,69 @@ describe("the places an audit sentence links to (#294, slice 6)", () => {
     ]);
   });
 
+  it("opens a bulk action's result page, where its list is, from its first count (#467)", () => {
+    const id = "b0b0b0b0-0000-4000-8000-000000000001";
+    const bulk = { type: "bulk_action", id } as const;
+    const of = (action: AuditEntry["action"], details: Record<string, unknown>) =>
+      at({ action, target: bulk, details });
+    const cleanup = of("bulk_action.finished", {
+      action: "app_registrations.clean_up_expired",
+      done: 596,
+      clientSecretsDeleted: 668,
+      failed: 0,
+    });
+    expect(places(cleanup, [bulk])).toEqual([
+      {
+        label: "596 app registrations, bulk action",
+        to: "/o/$orgSlug/bulk-actions/$bulkActionId",
+        params: { orgSlug: "contoso", bulkActionId: id },
+        search: {},
+      },
+    ]);
+    expect(linked(cleanup, [bulk])?.parts).toEqual([
+      "Cleaned up 668 expired client secrets on ",
+      "596 app registrations",
+      "",
+    ]);
+    // Each action's under its own list.
+    const decide = of("bulk_action.started", { action: "requests.approve", rows: 40, skipped: 2 });
+    expect(linked(decide, [bulk])).toMatchObject({
+      parts: ["Started approving ", "40 requests", ", skipping 2"],
+      to: "/o/$orgSlug/requests/bulk-actions/$bulkActionId",
+    });
+    const teams = of("bulk_action.stopped", { action: "teams.delete", done: 1, notStarted: 2 });
+    expect(linked(teams, [bulk])).toMatchObject({
+      parts: ["Stopped deleting Teams: ", "1 Team", " deleted, 2 not started"],
+      to: "/o/$orgSlug/teams/bulk-actions/$bulkActionId",
+    });
+    const invitations = of("bulk_action.finished", { action: "invitations.revoke", done: 3 });
+    expect(linked(invitations, [bulk])?.to).toBe("/o/$orgSlug/members/bulk-actions/$bulkActionId");
+    // A Team's members' is under the Team while it's there, and under
+    // Members once it's gone.
+    const team = of("bulk_action.started", {
+      action: "team_members.remove",
+      rows: 12,
+      skipped: 0,
+      team: "Payments",
+      teamId,
+    });
+    expect(linked(team, [bulk, { type: "team", id: teamId }])).toMatchObject({
+      parts: ["Started removing ", "12 members", " from the Payments Team"],
+      to: "/o/$orgSlug/teams/$teamId/bulk-actions/$bulkActionId",
+      params: { orgSlug: "contoso", teamId, bulkActionId: id },
+    });
+    expect(linked(team, [bulk])).toMatchObject({
+      to: "/o/$orgSlug/members/bulk-actions/$bulkActionId",
+      params: { orgSlug: "contoso", bulkActionId: id },
+    });
+    // Plain once its result page has gone, 30 days after it ended, or for a
+    // reader who may not open it: the page's objects don't have it.
+    expect(linked(cleanup, [])).toBeUndefined();
+    expect(describeAuditEntry(cleanup)).toBe(
+      "Cleaned up 668 expired client secrets on 596 app registrations",
+    );
+  });
+
   it(`links names before words, so that words are left plain past ${String(maxLinks)}`, () => {
     const e = at({
       action: "team.rotation_defaults_changed",

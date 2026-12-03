@@ -271,7 +271,7 @@ func (q *Queries) ListAccountSubscriptions(ctx context.Context, arg ListAccountS
 
 const listSubscriberRecipients = `-- name: ListSubscriberRecipients :many
 WITH ev AS (
-    SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name FROM notification_events WHERE notification_events.id = $1
+    SELECT id, organization_id, kind, addresses, data, created_at, to_organization_admins, to_team_owners_of, to_team_members_of, app_registration_id, key_ids, entra_tenant_id, team_id, app_registration_name, bulk_action_id, held FROM notification_events WHERE notification_events.id = $1
 ), matched AS (
     SELECT s.account_id
     FROM subscriptions s

@@ -29,6 +29,7 @@ import {
   pagedListCheckDeadlineMs,
   pagedListGcMs,
   patchPagedLists,
+  removeFromPagedLists,
   usePagedList,
   type PagedRows,
 } from "./usePagedList";
@@ -69,6 +70,8 @@ let listSize = 60;
 let edits = new Map<string, string>();
 /** Items, as they are now, that the server has taken out of the list. */
 let taken = new Set<string>();
+/** Items the server has added at the top of the list since. */
+let addedFirst: string[] = [];
 /** How many rows the list drew in its first render, each time it was mounted. */
 let drawnOnMount: (number | undefined)[] = [];
 
@@ -95,7 +98,7 @@ async function fetchPage(filter: string, cursor: string, limit: number): Promise
     failCursor = undefined;
     throw new Error("Older items didn’t load.");
   }
-  const all = items(filter)
+  const all = [...addedFirst, ...items(filter)]
     .map((i) => edits.get(i) ?? i)
     .filter((i) => !taken.has(i));
   const from = cursor === "" ? 0 : Number(cursor);
@@ -174,8 +177,6 @@ function List() {
     {
       items: (p) => p.items,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${String(added)} more items shown. Showing ${String(shown)} of ${String(total)}.`,
       noun: { one: "item", many: "items" },
       // What a row is before a change renames it.
       id: (i) => i.split(",")[0] ?? i,
@@ -349,6 +350,7 @@ beforeEach(() => {
   listSize = 60;
   edits = new Map();
   taken = new Set();
+  addedFirst = [];
   drawnOnMount = [];
   FakeObserver.all = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
@@ -419,6 +421,26 @@ describe("usePagedList", () => {
     // Rows at a time stays, with the way back.
     expect(screen.getByRole("combobox", { name: "Rows at a time" })).toBeInTheDocument();
     expect(asked).toHaveLength(3);
+  });
+
+  it("shows a row once when its place moves past the cursor between two pages", async () => {
+    renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    // A row comes in before the cursor, so the page after it starts with
+    // the last row already shown: Item 25, again.
+    addedFirst = ["Item 00"];
+    footNear();
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+    expect(await screen.findByRole("button", { name: "Show 24 more" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Show 24 more" }));
+    expect(rows()).toHaveLength(49);
+    expect(screen.getAllByRole("link", { name: "Item 25" })).toHaveLength(1);
+    expect(new Set(rows().map((r) => r.textContent)).size).toBe(49);
+    expect(screen.getByRole("link", { name: "Item 26" })).toHaveFocus();
+    // The count is still the first page's, until a check finds the new one.
+    expect(footStatus()).toHaveTextContent("24 more items shown. Showing 49 of 60.");
   });
 
   it("waits for a page that wasn't fetched ahead, saying it's loading", async () => {
@@ -1452,6 +1474,75 @@ describe("Coming back to a list", () => {
       expect(notice()).toBeInTheDocument();
     });
     expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^54 items$/);
+  });
+
+  it.each([
+    { what: "on the first page", item: "Item 10" },
+    { what: "past the first page", item: "Item 30" },
+  ])(
+    "takes out at once a row the person removed $what, and counts it quietly",
+    async ({ item }) => {
+      const { queryClient } = renderList();
+      await screen.findByRole("link", { name: "Item 01" });
+      footNear();
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+      await waitFor(() => {
+        expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+      });
+      await settle();
+      const before = asked.length;
+      act(() => {
+        taken.add(item);
+        removeFromPagedLists(queryClient, ["items"], item, {
+          ...itemRows,
+          total: (page) => page.total,
+        });
+        void queryClient.invalidateQueries({ queryKey: ["items"] });
+      });
+      // Gone at once, with the rows after it moved up.
+      expect(screen.queryByRole("link", { name: item })).toBeNull();
+      expect(rows()).toHaveLength(49);
+      // One check, not every page again, and its count is the server's.
+      await waitFor(() => {
+        expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^59 items$/);
+      });
+      await settle();
+      expect(notice()).toBeNull();
+      expect(asked.length - before).toBeLessThanOrEqual(2);
+      expect(asked.slice(before)[0]).toEqual({ filter: "Item", cursor: "", limit: 25 });
+    },
+  );
+
+  it("still notices another's change beside a row the person removed", async () => {
+    const { queryClient } = renderList();
+    await screen.findByRole("link", { name: "Item 01" });
+    footNear();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show 25 more" })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Show 25 more" }));
+    await waitFor(() => {
+      expect(asked).toContainEqual({ filter: "Item", cursor: "50", limit: 25 });
+    });
+    await settle();
+    // Someone else took two out meanwhile: more than the one removed.
+    taken.add("Item 41");
+    taken.add("Item 42");
+    act(() => {
+      taken.add("Item 10");
+      removeFromPagedLists(queryClient, ["items"], "Item 10", {
+        ...itemRows,
+        total: (page) => page.total,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    });
+    await waitFor(() => {
+      expect(notice()).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(/^57 items$/);
   });
 
   it("notices others' changes beyond what the person's own could have made (P3)", async () => {

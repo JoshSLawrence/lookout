@@ -3,11 +3,10 @@ import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import { KeyRound } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
-import { ApiError, type KeyVaultConnection } from "../../api/client";
+import { type KeyVaultConnection, isNotFound, loadFailed } from "../../api/client";
 import {
   keyVaultConnectionQuery,
   keyVaultConnectionsQuery,
-  orgQuery,
   registeredVaultsQuery,
   setKeyVaultConnectionSelfRotation,
 } from "../../api/queries";
@@ -57,7 +56,7 @@ import { vaultHost } from "../../keyVaults";
 import { plural } from "../../labels";
 import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
-import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
+import { KeyVaultsGate } from "./KeyVaultsLayout";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -75,19 +74,11 @@ export function KeyVaultConnectionPage() {
       "KeyVaultConnectionPage is only for /o/$orgSlug/key-vaults/connections/$connectionId",
     );
   }
-  const org = useQuery(orgQuery(orgSlug));
-  // Nothing for admins only until the role is known.
-  if (!org.data) {
-    return (
-      <main className={`${pageWidth} py-8`}>
-        <PageHeader title="Key Vault connection" />
-        <ErrorAlert error={org.error} />
-        {!org.isError && <Loading />}
-      </main>
-    );
-  }
-  if (org.data.role !== "admin") return <KeyVaultsAdminsOnly />;
-  return <ConnectionLoader key={connectionId} orgSlug={orgSlug} connectionId={connectionId} />;
+  return (
+    <KeyVaultsGate>
+      <ConnectionLoader key={connectionId} orgSlug={orgSlug} connectionId={connectionId} />
+    </KeyVaultsGate>
+  );
 }
 
 function ConnectionLoader({ orgSlug, connectionId }: { orgSlug: string; connectionId: string }) {
@@ -99,15 +90,16 @@ function ConnectionLoader({ orgSlug, connectionId }: { orgSlug: string; connecti
       </main>
     );
   }
-  const notFound = connection.error instanceof ApiError && connection.error.status === 404;
   // A reload that fails for a moment leaves the page, and any dialog open on
   // it, as it was.
-  if (connection.isError && (connection.data === undefined || notFound)) {
+  if (loadFailed(connection) || connection.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader
           title={
-            notFound ? "Key Vault connection not found" : "Couldn’t load the Key Vault connection"
+            isNotFound(connection.error)
+              ? "Key Vault connection not found"
+              : "Couldn’t load the Key Vault connection"
           }
         />
         <ErrorAlert error={connection.error} />
@@ -494,7 +486,7 @@ function VaultsTab({
                 </Cell>
                 {!compact && (
                   <>
-                    <Cell className="min-w-40">
+                    <Cell className="min-w-48">
                       <SharedWith orgSlug={orgSlug} vault={v} />
                     </Cell>
                     <Cell className="whitespace-nowrap">

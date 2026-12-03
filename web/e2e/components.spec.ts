@@ -1,14 +1,29 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { defaultPalette, palettes } from "../src/palettes";
+import { defaultPalette, palettes, type Palette } from "../src/palettes";
 import { blocksOf, type Theme } from "../src/test/cssTokens";
 import { axeViolations } from "./axe";
-import { openGallery } from "./gallery";
-import { requireScreenshotBrowser } from "./helpers";
+import { pageReady, requireScreenshotBrowser } from "./helpers";
 
 // The component gallery, /dev/components, on the Vite dev server (see the
 // components project in playwright.config.ts): every UI component in every
 // variant, in every colour scheme and both themes.
+
+/** Opens the gallery in palette, and waits for its fonts. */
+async function openGallery(page: Page, palette: Palette = palettes[0]) {
+  await page.goto("/dev/components");
+  // Vite compiles the gallery on its first load, which can take longer than
+  // the default 5 seconds.
+  await expect(page.getByRole("heading", { name: "Component gallery" })).toBeVisible(pageReady);
+  if (palette.id !== defaultPalette) {
+    await page
+      .getByRole("group", { name: "Colour scheme" })
+      .getByRole("button", { name: palette.name })
+      .click();
+    await expect(page.locator("html")).toHaveAttribute("data-palette", palette.id);
+  }
+  await page.evaluate(() => document.fonts.ready);
+}
 
 /** Opens the list of the gallery's choose-one Combobox, and returns its input. */
 async function openTeams(page: Page) {
@@ -30,8 +45,11 @@ for (const palette of palettes) {
         requireScreenshotBrowser(testInfo);
         await page.setViewportSize({ width: 1280, height: 900 });
         await openGallery(page, palette);
+        // Regenerating takes two identical shots of the whole page, longer
+        // than the default 5 seconds.
         await expect(page).toHaveScreenshot(`gallery-${palette.id}-${theme}.png`, {
           fullPage: true,
+          timeout: 20_000,
         });
       });
 
@@ -117,11 +135,26 @@ for (const palette of palettes) {
           expect(await axeViolations(page)).toEqual([]);
         });
 
+        // Each overlay open, in the default scheme only, in both themes: a
+        // scheme changes only colours, and contrast.test.ts checks each
+        // scheme on every pair of tokens the overlays draw (#433).
+        if (palette.id !== defaultPalette) return;
+
         test("with a dialog open", async ({ page }) => {
           await page.getByRole("button", { name: "Claim…" }).click();
           await expect(
             page.getByRole("dialog", { name: "Claim the app registration Payroll API" }),
           ).toBeVisible();
+          expect(await axeViolations(page)).toEqual([]);
+        });
+
+        test("with a count's list open in a dialog", async ({ page }) => {
+          await page.getByRole("button", { name: "12 Teams" }).click();
+          const dialog = page.getByRole("dialog", { name: "Teams that set their own Lifetime" });
+          await expect(dialog.getByRole("status")).toHaveText("12 Teams · 2 Locked");
+          expect(await axeViolations(page)).toEqual([]);
+          await dialog.getByRole("searchbox", { name: "Search Teams" }).fill("commerce");
+          await expect(dialog.getByRole("status")).toHaveText("2 of 12 Teams · “commerce”");
           expect(await axeViolations(page)).toEqual([]);
         });
 
@@ -334,6 +367,52 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+// A numeric column's heading wraps to two lines rather than widening the
+// table, and a Table's container clips what's placed absolutely inside it,
+// such as words only a screen reader hears, so it can't widen the page
+// (direction.md §3, Tables; ui-review-at-scale.md §5.5).
+test("a numeric column's heading wraps to two lines, and words only a screen reader hears don't widen the page", async ({
+  page,
+}) => {
+  /** Each heading of the table labelled label: its text and how many lines its text takes. */
+  const lines = (label: string) =>
+    page.getByRole("table", { name: label, exact: true }).evaluate((table) =>
+      [...table.querySelectorAll("th")].map((th) => {
+        // The row is as tall as its tallest heading, so count the text's lines.
+        const text = document.createRange();
+        text.selectNodeContents(th);
+        const tops = new Set([...text.getClientRects()].map((r) => Math.round(r.top)));
+        return `${th.textContent}: ${String(tops.size)}`;
+      }),
+    );
+  /** How far the table labelled label scrolls sideways inside its container. */
+  const scrolls = (label: string) =>
+    page.getByRole("table", { name: label, exact: true }).evaluate((table) => {
+      const box = table.parentElement;
+      return box ? box.scrollWidth - box.clientWidth : 0;
+    });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openGallery(page);
+  const wrapped = [
+    "Team: 1",
+    "App registrations: 2",
+    "Expiring in 30 days, unmanaged: 2",
+    "Unmanaged client secrets: 2",
+    "To decide: 1",
+  ];
+  expect(await lines("Example Teams")).toEqual(wrapped);
+  expect(await scrolls("Example Teams")).toBe(0);
+
+  // On a phone the 360px one scrolls inside its box, and the page doesn't,
+  // though a share's sr-only words are at the far end of its rows.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openGallery(page);
+  expect(await lines("Example Teams, 360px wide")).toEqual(wrapped);
+  expect(await scrolls("Example Teams, 360px wide")).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
 
 test("a stat card's Pills stay inside it on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -618,7 +697,7 @@ test("a linked name's focus ring isn't clipped, and focusing it scrolls nothing 
   for (const [link, cut] of [
     [names.getByRole("link", { name: "Payments" }), false],
     [names.getByRole("link", { name: /^Enterprise Site Reliability/ }), true],
-    // One line, as the App registration lists' Team.
+    // One line, cut.
     [page.getByTestId("names-one-line").getByRole("link"), true],
   ] as const) {
     // From the keyboard, so the ring is :focus-visible's.
@@ -710,7 +789,6 @@ test("a one-line name that fits has no title, and one that's cut has, even with 
   page,
 }) => {
   await openGallery(page);
-  await page.evaluate(() => document.fonts.ready);
   for (const [id, seen] of [
     ["names-one-line-fits", "Payments"],
     ["names-one-line-sr-only", "Billing"],
@@ -742,6 +820,115 @@ test("a one-line name that fits has no title, and one that's cut has, even with 
   await expect(page.getByTestId("names-one-line-sr-only").getByRole("link")).toHaveAccessibleName(
     "Billing , opens the Team’s page",
   );
+});
+
+test("a breadcrumb keeps a crumb you can click to 26 characters, and cuts the open page first", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openGallery(page);
+  /** Each crumb in the bar: its text, whether it's cut, its tooltip, and where it ends. */
+  const crumbs = (bar: string) =>
+    page.getByTestId(bar).evaluate((box) => {
+      // The bar's inner edge, where the trail can end.
+      const style = getComputedStyle(box);
+      const inner =
+        box.getBoundingClientRect().right -
+        parseFloat(style.borderRightWidth) -
+        parseFloat(style.paddingRight);
+      return [...box.querySelectorAll<HTMLElement>("[data-name]")].map((name) => {
+        const c = name.firstElementChild as HTMLElement;
+        const text = c.firstChild as Text;
+        const first = document.createRange();
+        first.setStart(text, 0);
+        first.setEnd(text, Math.min(26, text.length));
+        const { width, right } = c.getBoundingClientRect();
+        return {
+          text: c.textContent,
+          cut: c.scrollWidth > c.clientWidth,
+          title: name.getAttribute("title"),
+          width,
+          // How wide its first 26 characters are.
+          first26: first.getBoundingClientRect().width,
+          // How far short of the bar's inner edge its li ends.
+          short: inner - (name.closest("li")?.getBoundingClientRect().right ?? 0),
+          inBar: right <= inner + 0.5,
+        };
+      });
+    });
+
+  // As wide as the top bar at 1280px.
+  type Crumb = Awaited<ReturnType<typeof crumbs>>[number];
+  const wide = await crumbs("breadcrumb-1");
+  expect(wide).toHaveLength(4);
+  const [org, apps, app, open] = wide as [Crumb, Crumb, Crumb, Crumb];
+  for (const c of [org, apps]) {
+    expect(c, `${c.text} is whole`).toMatchObject({ cut: false, title: null });
+  }
+  expect(app, "a long crumb you can click is cut").toMatchObject({ cut: true, title: app.text });
+  expect(app.width, "after 26 characters").toBeGreaterThanOrEqual(app.first26);
+  expect(open, "the open page is cut").toMatchObject({ cut: true, title: open.text });
+  expect(Math.abs(open.short), "the open page takes what's left").toBeLessThan(1);
+
+  // In a narrow bar, the open page has given way first, to a few
+  // characters, and then the crumbs you can click.
+  const narrow = await crumbs("breadcrumb-2");
+  expect(narrow).toHaveLength(4);
+  const [, , parent, last] = narrow as [Crumb, Crumb, Crumb, Crumb];
+  expect(last.cut).toBe(true);
+  expect(last.width, "the open page keeps a few characters").toBeGreaterThan(10);
+  expect(last.width, "the open page gave way first").toBeLessThan(60);
+  expect(parent.cut, "then the crumbs you can click").toBe(true);
+  expect(narrow.every((c) => c.inBar)).toBe(true);
+
+  // Short names are whole, with no tooltip.
+  for (const c of await crumbs("breadcrumb-3")) {
+    expect(c, `${c.text} is whole`).toMatchObject({ cut: false, title: null });
+  }
+});
+
+// A title with a line above it, as a Rotation binding's, has its Pills
+// after its last line, as a word would: about 10px after it where the line
+// has room for them, else at the start of the next line, where the gap
+// before them collapses (direction.md §3, Page header).
+test("a title's Pills follow its last line, and start the next one at its edge", async ({
+  page,
+}) => {
+  await openGallery(page);
+  const heading = page.getByRole("heading", {
+    level: 1,
+    name: /^Key Vault Northwind .* test-secret$/,
+  });
+  await expect(heading).toBeVisible();
+  /** Where the Pills fall with the heading's box w pixels wider than the title. */
+  const place = (w: number) =>
+    heading.evaluate((h, extra) => {
+      const box = h.parentElement as HTMLElement;
+      const range = document.createRange();
+      range.selectNodeContents(h.lastChild as Text);
+      const lines = [...range.getClientRects()];
+      const last = lines[lines.length - 1] as DOMRect;
+      box.style.width = `${String(last.right - box.getBoundingClientRect().left + extra)}px`;
+      const pills = h.nextElementSibling?.nextElementSibling as HTMLElement;
+      const first = (pills.firstElementChild as HTMLElement).getBoundingClientRect();
+      const now = [...range.getClientRects()].at(-1) as DOMRect;
+      return {
+        sameLine: first.top < now.bottom && first.bottom > now.top,
+        gap: first.left - now.right,
+        fromLeft: first.left - box.getBoundingClientRect().left,
+        pillsWidth: pills.getBoundingClientRect().width,
+      };
+    }, w);
+
+  // No room after the title: the Pills start the next line, at its edge.
+  const wrapped = await place(4);
+  expect(wrapped.sameLine, "the Pills wrap").toBe(false);
+  expect(Math.abs(wrapped.fromLeft), "the wrapped Pills' indent").toBeLessThanOrEqual(0.5);
+  // Room for them: about 10px after the title's last line.
+  const beside = await place(16 + wrapped.pillsWidth);
+  expect(beside.sameLine, "the Pills follow the title").toBe(true);
+  expect(beside.gap).toBeGreaterThanOrEqual(6);
+  expect(beside.gap).toBeLessThanOrEqual(14);
 });
 
 test("a link in running text is underlined", async ({ page }) => {
@@ -804,4 +991,49 @@ test("a vault picker's list starts with the vault chosen in view, and the page d
   await expect(list.getByRole("radio", { name: "Vault 9" })).toBeChecked();
   expect(await shown("Vault 9")).toBe(true);
   expect(await shown("Vault 1")).toBe(false);
+});
+
+// A binding's name on one cut line keeps 12 characters of its vault, or its
+// whole text where that's narrower, so the slash follows the vault's text by
+// a space, cut or not: 13 narrow letters are narrower than 13ch, and a box
+// of 13ch would leave a gap before the slash (ui-review-at-scale.md §5.8).
+test("a binding's name on one line has the slash a space after its vault, cut or not", async ({
+  page,
+}) => {
+  await openGallery(page);
+  const links = page.getByTestId("binding-names-one-line").getByRole("link");
+  await expect(links).toHaveCount(5);
+  const measured = await links.evaluateAll((all) =>
+    all.map((a) => {
+      const [vault, separator] = [...(a.firstElementChild?.children ?? [])];
+      if (!vault || !separator?.firstChild) throw new Error("no vault or slash");
+      const text = document.createRange();
+      text.selectNodeContents(vault);
+      const slash = document.createRange();
+      const at = separator.textContent.indexOf("/");
+      slash.setStart(separator.firstChild, at);
+      slash.setEnd(separator.firstChild, at + 1);
+      const box = vault.getBoundingClientRect();
+      // Cut, the vault's text runs past its box, which ends in an ellipsis.
+      const end = Math.min(box.right, text.getBoundingClientRect().right);
+      return {
+        vault: vault.textContent,
+        cut: vault.scrollWidth > vault.clientWidth,
+        gap: slash.getBoundingClientRect().left - end,
+      };
+    }),
+  );
+  expect(measured.map((m) => [m.vault, m.cut])).toEqual([
+    ["contoso-prod", false],
+    ["Northwind subsidiary Key Vault for the EMEA data platform migration", true],
+    ["kv-payroll-scratch.vault.azure.net", true],
+    ["kv-ui-lit-dev", false],
+    // 12 wide letters are never cut, though the box is short of room.
+    ["WMWMWMWMWMWM", false],
+  ]);
+  for (const m of measured) {
+    // One space of 12px text, and no more.
+    expect(m.gap, m.vault).toBeGreaterThan(1);
+    expect(m.gap, m.vault).toBeLessThan(6);
+  }
 });

@@ -456,6 +456,7 @@ func listTeamOverrides(ctx context.Context, q *dbq.Queries, orgID, teamID uuid.U
 		out[i] = RotationOverride{
 			Kind: OverrideOfBinding, ID: r.ID, AppRegistrationID: r.AppRegistrationID, AppRegistration: r.AppRegistrationName,
 			KeyVaultSecretName: r.KeyVaultSecretName, Field: r.Field, Days: int(r.Days),
+			VaultURI: r.VaultUri, RegisteredVaultID: r.RegisteredVaultID, RegisteredVault: r.RegisteredVaultName,
 			team: &team, entraTenant: r.EntraTenantID,
 		}
 	}

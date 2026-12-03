@@ -30,6 +30,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
@@ -252,7 +253,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("%s isn't a GUID: set it to the client ID of the sign-in app registration: %w", config.EnvSignInClientID, err)
 	}
 	mux := http.NewServeMux()
-	httpapi.Register(mux, &httpapi.Server{
+	err = httpapi.Register(mux, &httpapi.Server{
 		Version:        version.Version,
 		ProjectLinks:   cfg.ProjectLinks,
 		Log:            log,
@@ -278,11 +279,15 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		OptOuts:             optout.New(pool),
 		ExtraAddresses:      extraaddress.New(pool, recorder),
 		Orphans:             orphans.New(pool),
+		Bulk:                bulk.New(pool, jobs, log),
 		SignInStarts:        httpapi.NewSignInStartLimiter(nil),
 		MemberSearches:      httpapi.NewMemberSearchLimiter(nil),
 		AuditExports:        httpapi.NewAuditExportLimiter(pool.Config().MaxConns),
 		ClientIP:            clientip.Resolver{TrustedProxies: cfg.TrustedProxies},
 	})
+	if err != nil {
+		return fmt.Errorf("serve the API: %w", err)
+	}
 	ops.Register(mux, reg, ops.UnlessStopping(ctx, readiness(pool)), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log, apiDrainTimeout, func() {
 		log.InfoContext(ctx, "stopping: /readyz answers 503 before api stops taking requests", "delay", apiUnreadyDelay)
@@ -296,6 +301,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 func newBindings(cfg config.Config, pool *pgxpool.Pool, set providers.Set, jobs *river.Client[pgx.Tx], log *slog.Logger) *bindings.Service {
 	s := bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log)
 	s.PropagationWait = cfg.PropagationWait
+	s.Graph, s.PublicBaseURL = set.Azure.Graph, cfg.PublicBaseURL
 	return s
 }
 
@@ -397,7 +403,20 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler, digests, checks)
+	// Bulk Claims claim as one Claim does, checking a Team owner's Entra
+	// ownership against the mirror, so they never read Entra (ADR-0004), and
+	// bulk Requests request as one Request does; bulk Approves, Denies and
+	// Cancels decide or cancel claim requests and Membership requests as one
+	// does; bulk Deletes delete Teams as one Delete Team does, releasing what
+	// each claims; bulk Removes remove members, and bulk Revokes and Resends
+	// revoke and resend Invitations, as one does. Their rows' emails go once
+	// each ends.
+	claimer := claims.New(pool, entra.New(pool, cfg.MasterKey, set.Azure.Graph, log), recorder, cfg.PublicBaseURL, log)
+	teams := tenancy.New(pool, notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}, log,
+		tenancy.WithTeamReleaser(claimer),
+		tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}))
+	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler, digests, checks,
+		worker.WithClaims(claimer, teams, recorder))
 	if err != nil {
 		return err
 	}

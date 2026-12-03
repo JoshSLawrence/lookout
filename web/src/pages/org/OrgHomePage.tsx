@@ -1,23 +1,19 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import { Users } from "lucide-react";
-import { type ReactNode } from "react";
+import { Fragment, useRef, type ReactNode } from "react";
 
 import type {
   AppRegistrationSummary,
-  ClaimRequest,
   ConnectionAttention,
   ConnectionCounts,
-  MembershipRequest,
   Team,
 } from "../../api/client";
 import {
   appRegistrationSummaryQuery,
-  claimRequestsQuery,
   expiringWithinDays,
-  membershipRequestsQuery,
-  orgQuery,
   yourTeamsQuery,
+  requestCountsQuery,
 } from "../../api/queries";
 import {
   CountValue,
@@ -32,11 +28,11 @@ import {
   Cell,
   EmptyState,
   ErrorAlert,
+  ListBody,
   Name,
   PageHeader,
-  Pill,
   Section,
-  SkeletonRows,
+  Skeleton,
   StatCard,
   StatCardGrid,
   Table,
@@ -50,12 +46,10 @@ import {
 } from "../../components/ui";
 import { connectionList, connectionPage } from "../../connectionPages";
 import { counted, teamRoleLabel } from "../../labels";
-import { toDecideCount } from "../../requests";
 import { formatShare, severity, severityWord, type Severity } from "../../severity";
+import { useWidth } from "../../useWidth";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
-
-// The Requests lists load at most this many of each kind at once.
-const requestsLimit = 100;
 
 type Summary = UseQueryResult<AppRegistrationSummary>;
 
@@ -69,17 +63,12 @@ type Summary = UseQueryResult<AppRegistrationSummary>;
  */
 export function OrgHomePage() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
+  const org = useOrg();
   const teams = useQuery(yourTeamsQuery(orgSlug));
-  // OrgLayout shows this page only once the Organization has loaded.
-  const isAdmin = org.data?.role === "admin";
+  const isAdmin = org.role === "admin";
   // One call counts both Organization sections and, for an Organization
   // admin, what stops the connections.
-  const summary = useQuery({
-    ...appRegistrationSummaryQuery(orgSlug, { includeConnections: isAdmin }),
-    enabled: org.data !== undefined,
-  });
-  if (!org.data) return null;
+  const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { includeConnections: isAdmin }));
 
   // Whether the Account is a Team owner, once its Teams have loaded. If
   // they don't, its Requests count is its own.
@@ -103,7 +92,7 @@ export function OrgHomePage() {
   return (
     <main className={`${pageWidth} py-8`}>
       <PageHeader
-        title={org.data.name}
+        title={org.name}
         description="What needs attention in your Teams and across this Organization’s Entra tenants. Open a count for the list behind it."
       />
       {isAdmin && <ConnectionsCallout orgSlug={orgSlug} connections={summary.data?.connections} />}
@@ -622,19 +611,16 @@ function RequestsCount({
   isAdmin: boolean;
   ownsATeam: boolean | undefined;
 }) {
-  const claims = useQuery(claimRequestsQuery(orgSlug, "pending"));
-  const memberships = useQuery(membershipRequestsQuery(orgSlug, "pending"));
-  const failed = claims.isError || memberships.isError;
-  const loaded = claims.data !== undefined && memberships.data !== undefined;
+  const counts = useQuery(requestCountsQuery(orgSlug));
+  const failed = counts.isError;
+  const loaded = counts.data !== undefined;
 
-  const toDecide = toDecideCount(claims.data, memberships.data);
+  const toDecide = counts.data?.toDecide ?? 0;
   // Whether it decides anything: an Organization admin, an owner of one of
   // its Teams (of the ten the Overview lists), or anyone the server lets
   // decide a pending Request.
   const decider = isAdmin || toDecide > 0 || ownsATeam;
-  const truncated =
-    (claims.data?.length ?? 0) >= requestsLimit || (memberships.data?.length ?? 0) >= requestsLimit;
-  const show = (n: number) => (truncated ? `${n.toLocaleString()}+` : n);
+  const show = (n: number) => n.toLocaleString();
   const link: LinkProps = { to: "/o/$orgSlug/requests", params: { orgSlug } };
 
   if (decider === true) {
@@ -648,9 +634,7 @@ function RequestsCount({
       />
     );
   }
-  const yours = (rs: readonly ClaimRequest[] | readonly MembershipRequest[] | undefined) =>
-    (rs ?? []).filter((r) => r.canCancel).length;
-  const yourCount = yours(claims.data) + yours(memberships.data);
+  const yourCount = counts.data?.yours ?? 0;
   // Until its Teams load, it's not yet known which the count is.
   if (decider === undefined && !failed) {
     return <StatCard label="Requests" detail="" count={undefined} failed={false} link={link} />;
@@ -667,6 +651,20 @@ function RequestsCount({
 }
 
 // --- Your Teams -------------------------------------------------------------
+
+/**
+ * Under 800px of the table's own width, each Team is a block: its name, a
+ * line of your role and its app registrations, then its counts with their
+ * labels, so the table never scrolls sideways (direction.md §3, Tables).
+ * Not 640px, as elsewhere: with To decide, the full table needs about 725px
+ * with three-digit counts (the Team's 192px, each numeric column's two-line
+ * heading, and their padding), and 752px, its border included, with
+ * five-digit counts in every column. So between 640px and that, as in a
+ * 960px window beside the sidebar, it scrolled and hid To decide. 800px
+ * leaves room for a few pixels more of a Pill or a column, or six-digit
+ * counts (ui-review-at-scale.md, As built: slice 6).
+ */
+const COMPACT_WIDTH = 800;
 
 /**
  * The Account's Teams, up to the first ten by name, each with its claimed
@@ -686,87 +684,83 @@ function YourTeams({
   // admins every Team's.
   const decides = (team: Team) => isAdmin || team.myRole === "owner";
   const showToDecide = (teams.data?.teams ?? []).some(decides);
-  const memberships = useQuery(membershipRequestsQuery(orgSlug, "pending"));
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  // Unmeasured, such as before the first layout, assume room for all.
+  const compact = width !== 0 && width < COMPACT_WIDTH;
 
-  const head: Column[] = [
-    "Team",
-    "Your role",
-    { label: "App registrations", kind: "num" },
-    { label: expiredLabel, kind: "num" },
-    { label: expiringLabel, kind: "num" },
-    { label: "Unmanaged client secrets", kind: "num" },
-    ...(showToDecide ? [{ label: "To decide", kind: "num" as const }] : []),
-  ];
-
-  let body: ReactNode;
-  if (teams.data === undefined) {
-    body = !teams.isError && (
-      <>
-        <p className="sr-only">Loading your Teams…</p>
-        <Table head={head}>
-          <SkeletonRows columns={head.length} />
-        </Table>
-      </>
-    );
-  } else if (teams.data.teams.length === 0) {
-    body = (
-      <EmptyState
-        icon={Users}
-        title="You’re not on a Team yet"
-        action={
-          <Link
-            to="/o/$orgSlug/teams"
-            params={{ orgSlug }}
-            search={{ mine: false }}
-            className={buttonStyles("primary", "sm")}
-          >
-            Browse Teams
-          </Link>
-        }
-      >
-        Ask to join one, or create your own. Team members get the expiry emails for the app
-        registrations their Team claims.
-      </EmptyState>
-    );
-  } else {
-    body = (
-      <>
-        <Table head={head}>
-          {teams.data.teams.map((team) => (
-            <YourTeamRow
-              key={team.id}
-              orgSlug={orgSlug}
-              team={team}
-              toDecide={
-                !showToDecide
-                  ? undefined
-                  : decides(team)
-                    ? { requests: memberships.data, failed: memberships.isError }
-                    : null
-              }
-            />
-          ))}
-        </Table>
-        {teams.data.total > teams.data.teams.length && (
-          <p className="mt-2.5 text-sm">
-            <Link
-              to="/o/$orgSlug/teams"
-              params={{ orgSlug }}
-              search={{ mine: true }}
-              className={cx("font-medium", linkStyles)}
-            >
-              See all your Teams
-            </Link>
-          </p>
-        )}
-      </>
-    );
-  }
+  // The Team's column takes the spare width; the numeric headings wrap to
+  // two lines rather than widening the table (Table).
+  const head: Column[] = compact
+    ? ["Team"]
+    : [
+        { label: "Team", className: "w-full" },
+        { label: "App registrations", kind: "num" },
+        { label: expiredLabel, kind: "num" },
+        { label: expiringLabel, kind: "num" },
+        { label: "Unmanaged client secrets", kind: "num" },
+        ...(showToDecide ? [{ label: "To decide", kind: "num" as const }] : []),
+      ];
 
   return (
     <Section title="Your Teams" className="first-of-type:mt-0">
       <ErrorAlert error={teams.error} />
-      {body}
+      <div ref={root}>
+        <ListBody
+          rows={teams.data?.teams}
+          failed={teams.isError}
+          head={head}
+          label="Your Teams"
+          loading="Loading your Teams…"
+          empty={
+            <EmptyState
+              icon={Users}
+              title="You’re not on a Team yet"
+              action={
+                <Link
+                  to="/o/$orgSlug/teams"
+                  params={{ orgSlug }}
+                  search={{ mine: false }}
+                  className={buttonStyles("primary", "sm")}
+                >
+                  Browse Teams
+                </Link>
+              }
+            >
+              Ask to join one, or create your own. Team members get the expiry emails for the app
+              registrations their Team claims.
+            </EmptyState>
+          }
+        >
+          {(rows) => (
+            <>
+              <Table head={head} label="Your Teams">
+                {rows.map((team) => (
+                  <YourTeamRow
+                    key={team.id}
+                    orgSlug={orgSlug}
+                    team={team}
+                    toDecide={showToDecide ? decides(team) : undefined}
+                    compact={compact}
+                  />
+                ))}
+              </Table>
+              {(teams.data?.total ?? 0) > rows.length && (
+                <p className="mt-2.5 text-sm">
+                  <Link
+                    to="/o/$orgSlug/teams"
+                    params={{ orgSlug }}
+                    search={{ mine: true }}
+                    className={cx("font-medium", linkStyles)}
+                  >
+                    See all your Teams
+                  </Link>
+                </p>
+              )}
+            </>
+          )}
+        </ListBody>
+      </div>
     </Section>
   );
 }
@@ -774,78 +768,84 @@ function YourTeams({
 /**
  * One of the Account's Teams in numbers, from one count of the Team's. If
  * it fails, its cells say so, and the rest of the table still shows.
+ * Compact, it's a block: the name, a line of your role and its app
+ * registrations, then each count under its label.
  */
 function YourTeamRow({
   orgSlug,
   team,
   toDecide,
+  compact,
 }: {
   orgSlug: string;
   team: Team;
   /**
-   * The pending Membership requests to count those for this Team in;
-   * null when the Account doesn't decide for it; undefined for no column.
+   * Whether the Account decides who joins this Team, when the column
+   * counts how many ask; undefined for no column.
    */
-  toDecide: { requests: MembershipRequest[] | undefined; failed: boolean } | null | undefined;
+  toDecide: boolean | undefined;
+  compact: boolean;
 }) {
   // The same counts, and so the same query, as the Team page's At a glance.
   const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { teamId: team.id }));
   const s = summary.data;
   const failed = summary.isError;
+  const role = team.myRole && teamRoleLabel[team.myRole];
+  const expired = (
+    <ExpiredCount orgSlug={orgSlug} teamId={team.id} in={team.name} summary={s} failed={failed} />
+  );
+  const expiring = (
+    <ExpiringCount orgSlug={orgSlug} teamId={team.id} in={team.name} summary={s} failed={failed} />
+  );
+  const unmanaged = <UnmanagedCount summary={s} failed={failed} />;
+
+  if (compact) {
+    // To decide only where the Account decides, as a member's would be a dash.
+    const counts: [string, ReactNode][] = [
+      [expiredLabel, expired],
+      [expiringLabel, expiring],
+      ["Unmanaged client secrets", unmanaged],
+    ];
+    if (toDecide) counts.push(["To decide", <ToDecide orgSlug={orgSlug} team={team} />]);
+    return (
+      <tr>
+        <Cell className="w-full max-w-0">
+          <TeamName orgSlug={orgSlug} team={team} />
+          <span className="block text-xs text-fg-3">
+            {role && <>{role} · </>}
+            <AppRegistrationsCount summary={s} failed={failed} />
+          </span>
+          <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-[13px]">
+            {counts.map(([label, count]) => (
+              <Fragment key={label}>
+                <dt className="text-fg-2">{label}</dt>
+                <dd className="m-0 text-right whitespace-nowrap tabular-nums">{count}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </Cell>
+      </tr>
+    );
+  }
 
   return (
     <tr>
       <Cell>
-        {/* At least as wide as the one line it had, so the table can't
-            squeeze it to a few characters, and breaking anywhere, so a name
-            with no spaces can't widen the table. */}
-        <Name className="min-w-48" anywhere>
-          <Link
-            to="/o/$orgSlug/teams/$teamId"
-            params={{ orgSlug, teamId: team.id }}
-            className={cx("font-medium", dataLinkStyles)}
-          >
-            {team.name}
-          </Link>
-        </Name>
-      </Cell>
-      <Cell>
-        {team.myRole && (
-          <Pill tone={team.myRole === "owner" ? "accent" : "neutral"}>
-            {teamRoleLabel[team.myRole]}
-          </Pill>
-        )}
+        <TeamName orgSlug={orgSlug} team={team} />
+        {role && <span className="block text-xs text-fg-3">{role}</span>}
       </Cell>
       <Cell num>
         <CountValue count={s?.appRegistrations.total} failed={failed} />
       </Cell>
-      <Cell num>
-        <ExpiredCount
-          orgSlug={orgSlug}
-          teamId={team.id}
-          in={team.name}
-          summary={s}
-          failed={failed}
-        />
-      </Cell>
-      <Cell num>
-        <ExpiringCount
-          orgSlug={orgSlug}
-          teamId={team.id}
-          in={team.name}
-          summary={s}
-          failed={failed}
-        />
-      </Cell>
-      <Cell num>
-        <UnmanagedCount summary={s} failed={failed} />
-      </Cell>
+      <Cell num>{expired}</Cell>
+      <Cell num>{expiring}</Cell>
+      <Cell num>{unmanaged}</Cell>
       {toDecide !== undefined && (
         <Cell num>
-          {toDecide === null ? (
-            <span className="text-fg-3">—</span>
+          {toDecide ? (
+            <ToDecide orgSlug={orgSlug} team={team} />
           ) : (
-            <ToDecide orgSlug={orgSlug} team={team} {...toDecide} />
+            <span className="text-fg-3">—</span>
           )}
         </Cell>
       )}
@@ -853,26 +853,65 @@ function YourTeamRow({
   );
 }
 
-/** How many people are asking to join the Team, linking to their Membership requests. */
-function ToDecide({
-  orgSlug,
-  team,
-  requests,
+/** A Team's name, a link to its page, at most two lines (direction.md §3, Names). */
+function TeamName({ orgSlug, team }: { orgSlug: string; team: Team }) {
+  return (
+    // At least as wide as the one line it had, so the table can't squeeze
+    // it to a few characters, and breaking anywhere, so a name with no
+    // spaces can't widen the table.
+    <Name className="min-w-48" anywhere>
+      <Link
+        to="/o/$orgSlug/teams/$teamId"
+        params={{ orgSlug, teamId: team.id }}
+        className={cx("font-medium", dataLinkStyles)}
+      >
+        {team.name}
+      </Link>
+    </Name>
+  );
+}
+
+/**
+ * "420 app registrations", for the line under a Team's name in its block.
+ * While it loads, a placeholder, which a screen reader hears as "Counting
+ * app registrations"; if it failed, a dash, heard as "Couldn’t count its
+ * app registrations". So the line reads as words in each.
+ */
+function AppRegistrationsCount({
+  summary,
   failed,
 }: {
-  orgSlug: string;
-  team: Team;
-  requests: MembershipRequest[] | undefined;
+  summary: AppRegistrationSummary | undefined;
   failed: boolean;
 }) {
-  const count = requests?.filter((r) => r.team.id === team.id && r.canDecide).length;
-  // The list stops at requestsLimit, so past it there may be more, as the
-  // Requests card says too.
-  const truncated = (requests?.length ?? 0) >= requestsLimit;
-  if (count === undefined || (count === 0 && !truncated)) {
-    return <CountValue count={count} failed={failed} />;
+  if (summary) return <>{counted(summary.appRegistrations.total, "app registration")}</>;
+  if (failed) {
+    return (
+      <>
+        <span aria-hidden>– app registrations</span>
+        <span className="sr-only">Couldn’t count its app registrations</span>
+      </>
+    );
   }
-  const shown = `${count.toLocaleString()}${truncated ? "+" : ""}`;
+  return (
+    <>
+      <span className="sr-only">Counting </span>
+      <span className="inline-flex align-middle">
+        <Skeleton className="h-3 w-6" />
+      </span>{" "}
+      app registrations
+    </>
+  );
+}
+
+/** How many people are asking to join the Team, linking to their Membership requests. */
+function ToDecide({ orgSlug, team }: { orgSlug: string; team: Team }) {
+  const counts = useQuery(requestCountsQuery(orgSlug, { kind: "membership", teamId: team.id }));
+  const count = counts.data?.toDecide;
+  if (count === undefined || count === 0) {
+    return <CountValue count={count} failed={counts.isError} />;
+  }
+  const shown = count.toLocaleString();
   return (
     <Link
       to="/o/$orgSlug/requests"

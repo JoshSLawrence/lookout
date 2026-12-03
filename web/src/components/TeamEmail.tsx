@@ -1,18 +1,9 @@
-import {
-  type Mutation,
-  type MutationKey,
-  type QueryClient,
-  useMutation,
-  useMutationState,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Lock, Plus } from "lucide-react";
+import { Lock } from "lucide-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
-  ApiError,
   type ExtraAddressAllowedDomains,
   type MyTeamEmail,
   type MyTeamEmailList,
@@ -26,23 +17,26 @@ import {
   addTeamExtraAddress,
   myTeamEmailQuery,
   removeTeamExtraAddress,
-  setTeamExtraAddress,
   teamEmailQuery,
 } from "../api/queries";
-import {
-  allowedHelp,
-  blockedNote,
-  domainProblem,
-  noDomainsNote,
-  noneAllowed,
-} from "../extraAddresses";
+import { blockedNote } from "../extraAddresses";
 import {
   describeDigestSchedule,
   teamEmailGroupKinds,
   teamEmailGroupLabel,
   teamRoleLabel,
 } from "../labels";
-import { teamEmailKey, teamEmailPartName, teamReceivesOf } from "../notificationSettings";
+import {
+  extraAddressKey,
+  extraAddressPartName,
+  extraAddressReceivesOf,
+  saveMyTeamEmail,
+  teamEmailKey,
+  teamEmailPartName,
+  teamReceivesOf,
+} from "../notificationSettings";
+import { AddExtraAddress, AddedNotice } from "./AddExtraAddress";
+import { useRemoveExtraAddress, type ExtraAddressList } from "./useRemoveExtraAddress";
 import { stopOutcome, type StopOutcome, type StopSearch } from "../teamEmailStop";
 import {
   Button,
@@ -50,14 +44,13 @@ import {
   Card,
   Cell,
   Checkbox,
-  ConfirmDialog,
   DefinitionList,
   Dialog,
   DialogClose,
   ErrorAlert,
-  Field,
-  Input,
+  Name,
   Pill,
+  SAVE_TIMEOUT_MS,
   Skeleton,
   Switch,
   Table,
@@ -66,6 +59,7 @@ import {
   dataLinkStyles,
   linkStyles,
   useToast,
+  withinTime,
   type SettingsFormState,
 } from "./ui";
 
@@ -85,7 +79,9 @@ const rowGrid =
  *
  * An email footer's stop link (stopLink) highlights its Team's row and
  * asks, in a Dialog, before it turns that group off; nothing changes until
- * "Turn off" is pressed, which saves it at once, through the form. A link
+ * "Turn off" is pressed, an action, which saves that group off at once,
+ * after any save of the form under way, leaving the form's changes as
+ * they are. A link
  * it can't act on, for a Team the Account isn't on, a group already off or
  * a Team owner's Needs attention, says why in a Callout instead. Once read,
  * onStopLinkRead takes it out of the URL.
@@ -210,11 +206,11 @@ export function YourTeamsEmail({
           {owned.length > 0 && (
             <p className="flex items-start gap-2.5 border-t border-border px-[18px] py-3 text-[12.5px] text-fg-2">
               <Lock aria-hidden size={14} className="mt-0.5 shrink-0 text-fg-3" />
-              <span>
+              {/* It names no Team: each Team owner's row says so in its Pill. */}
+              <span className="min-w-0">
                 <strong className="font-semibold text-fg">Always sent:</strong> Membership requests
-                and Claim request decisions for {listOf(owned.map((t) => t.team.name))}, because
-                you’re a Team owner there. A Team digest you send yourself with Send now always
-                arrives too.
+                and Claim request decisions for the Teams you own. A Team digest you send yourself
+                with Send now always arrives too.
               </span>
             </p>
           )}
@@ -317,82 +313,6 @@ function listOf(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
 }
 
-/** One change to one group, and all three as they are with it. */
-interface Change {
-  group: TeamEmailGroup;
-  receives: TeamEmailReceives;
-}
-
-/**
- * The groups of the newest save under exactly this key that's still out,
- * in the order they were pressed: what the user chose last. A load while
- * it's out still has what was there before, so the page shows this, and
- * builds the next save on it, rather than what's cached.
- */
-function usePendingReceives(mutationKey: MutationKey): TeamEmailReceives | undefined {
-  return useMutationState({
-    filters: { mutationKey, exact: true, status: "pending" },
-    select: (m) => (m.state.variables as Change | undefined)?.receives,
-  }).at(-1);
-}
-
-/** The same as usePendingReceives, read when a switch is pressed. */
-function pendingReceives(
-  queryClient: QueryClient,
-  mutationKey: MutationKey,
-): TeamEmailReceives | undefined {
-  const newest = queryClient
-    .getMutationCache()
-    .findAll({ mutationKey, exact: true, status: "pending" })
-    .at(-1);
-  return (newest?.state.variables as Change | undefined)?.receives;
-}
-
-/**
- * The saves under exactly this key that were out before change, oldest
- * first, for onMutate, where change is the save being made: they finish
- * first, one at a time.
- */
-function savesAhead(
-  queryClient: QueryClient,
-  mutationKey: MutationKey,
-  change: Change,
-): readonly Mutation[] {
-  const pending = queryClient
-    .getMutationCache()
-    .findAll({ mutationKey, exact: true, status: "pending" });
-  const at = pending.findIndex((m) => m.state.variables === change);
-  return at === -1 ? pending : pending.slice(0, at);
-}
-
-/**
- * What a refused save puts back: what the newest of the saves ahead of it
- * that succeeded saved, since what it read from the cache before may be
- * older, put there by a load while they were out; otherwise what the
- * page showed before it.
- */
-function rollbackTo(
-  ahead: readonly Mutation[],
-  before: TeamEmailReceives | undefined,
-): TeamEmailReceives | undefined {
-  const saved = ahead.filter((m) => m.state.status === "success").at(-1);
-  return (saved?.state.variables as Change | undefined)?.receives ?? before;
-}
-
-/**
- * Runs reload once no mutation under key is out, for a mutation's
- * onSettled: a load while another is out would bring back what that one
- * replaced. It checks a turn later, once this one has finished, since two
- * that finish in the same turn each still count the other in onSettled.
- * If both see none out, it loads twice, which is harmless. Not awaited: a
- * slow load mustn't hold back the toast or the error.
- */
-function whenNoneOut(queryClient: QueryClient, mutationKey: MutationKey, reload: () => unknown) {
-  setTimeout(() => {
-    if (queryClient.isMutating({ mutationKey }) === 0) void reload();
-  });
-}
-
 function TeamEmailRow({
   orgSlug,
   form,
@@ -428,31 +348,44 @@ function TeamEmailRow({
   // Why its last Save didn't save it, under it, as the bar says too.
   const failed = form.errorOf(teamEmailPartName(name));
   /**
-   * Saves a stop link's group off at once, as the dialog was the question,
-   * and only that: any other change on the page stays unsaved, for the
-   * bar. A save already under way ends first, so this one isn't lost. The
-   * person came from an email, so a toast says what stopped, as well as
-   * the bar.
+   * Saves a stop link's group off at once, as the dialog was the question:
+   * an action, not a change of the form's, whose other changes on the page
+   * stay unsaved, for the bar. A save of the form under way ends first, so
+   * the two don't race, and this one is built from what it saved. The
+   * dialog stays open while it's sent, and says why if it fails. The
+   * person came from an email, so a toast says what stopped.
    */
-  const turnOff = async (group: TeamEmailGroup) => {
-    // The switch gets focus back after, as it's disabled while the form saves.
-    const target = switchOf(group);
-    if (target) form.noteFocus(target);
-    // After any save under way, as the save under way from now: a way out
-    // pressed meanwhile waits for it too, and asks if it fails.
-    await form.saveOnlyAfterSave({ [teamEmailKey(teamId, group)]: false });
-    // Said only once what's saved has it off: not if the save failed, or
-    // the Team has gone from the list.
-    const savedNow = queryClient
-      .getQueryData<MyTeamEmailList>(myTeamEmailQuery(orgSlug).queryKey)
-      ?.teams.find((t) => t.team.id === teamId)?.receives[group];
-    if (savedNow === false) {
+  const turnOff = useMutation({
+    mutationFn: async (group: TeamEmailGroup) => {
+      // Each wait has a save's time limit, so a hang becomes a failure the
+      // dialog says, and it can be closed.
+      const saving = form.afterSave();
+      if (saving)
+        await withinTime(
+          saving.catch(() => false),
+          SAVE_TIMEOUT_MS,
+        );
+      const list = queryClient.getQueryData<MyTeamEmailList>(myTeamEmailQuery(orgSlug).queryKey);
+      const now = list ? list.teams.find((t) => t.team.id === teamId) : team;
+      // The Team has left the list meanwhile, as the Account has left it:
+      // there's nothing of it to turn off.
+      if (!now) return null;
+      return withinTime(
+        saveMyTeamEmail(queryClient, orgSlug, teamId, { ...now.receives, [group]: false }),
+        SAVE_TIMEOUT_MS,
+      );
+    },
+    onSuccess: (saved, group) => {
+      if (!saved) return;
+      // Its counts of who gets the Team's email, as after the form's save.
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
+      onStopClosed?.();
       toast.show({
         title: `${teamEmailGroupLabel[group]} from the ${name} Team turned off.`,
         tone: "success",
       });
-    }
-  };
+    },
+  });
   /** What had focus as the stop dialog opened, such as a dialog under it. */
   const openedFrom = useRef<Element | null>(null);
   /**
@@ -467,10 +400,6 @@ function TeamEmailRow({
     if (target?.closest("[aria-hidden=true], [inert]")) {
       if (from instanceof HTMLElement && from.isConnected) {
         event.preventDefault();
-        // The stop dialog goes in sendOnly's flushSync, before the form is
-        // saving, so what had focus can take it back; then, as the question
-        // turns busy and disables it, LeaveDialog moves focus to Keep
-        // editing.
         from.focus({ preventScroll: true });
       }
       return;
@@ -494,7 +423,8 @@ function TeamEmailRow({
         <Dialog
           open
           onOpenChange={(open) => {
-            if (!open) onStopClosed?.();
+            // Not while Turn off is sent: the dialog shows how that ends.
+            if (!open && !turnOff.isPending) onStopClosed?.();
           }}
           onOpenAutoFocus={() => {
             openedFrom.current = document.activeElement;
@@ -505,38 +435,46 @@ function TeamEmailRow({
           footer={
             <>
               <DialogClose>
-                <Button>Keep getting them</Button>
+                <Button disabled={turnOff.isPending}>Keep getting them</Button>
               </DialogClose>
               <Button
                 variant="primary"
+                loading={turnOff.isPending}
+                loadingLabel="Turning off…"
+                // Focus stays on it while it's sent, and after a failure.
+                keepFocus
                 onClick={() => {
-                  const group = confirmStop;
-                  onStopClosed?.();
-                  void turnOff(group);
+                  if (!turnOff.isPending) turnOff.mutate(confirmStop);
                 }}
               >
                 Turn off
               </Button>
             </>
           }
-        />
+        >
+          {/* Nothing until a try fails, so the dialog has no empty body. */}
+          {turnOff.error ? <ErrorAlert error={turnOff.error} /> : undefined}
+        </Dialog>
       )}
       <div className={rowGrid}>
+        {/* The Team's name, two lines at most, as its page has it whole
+            (direction.md, Names); under it, its role's Pill, which never
+            shares the name's line, then what its digest does. */}
         <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-2">
+          <Name>
             <Link
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId }}
               search={{ tab: "notifications" }}
-              className={cx(dataLinkStyles, "text-[13.5px] font-semibold [overflow-wrap:anywhere]")}
+              className={cx(dataLinkStyles, "text-[13.5px] font-semibold")}
             >
               {name}
             </Link>
-            <Pill tone={team.role === "owner" ? "accent" : "neutral"}>
+          </Name>
+          <p className="text-[12.5px] text-fg-2">
+            <Pill tone={team.role === "owner" ? "accent" : "neutral"} className="mr-2 align-[1px]">
               {teamRoleLabel[team.role]}
             </Pill>
-          </div>
-          <p className="text-[12.5px] text-fg-2">
             Team digest: {describeDigestSchedule({ ...team.digest, timeZone })}{" "}
             {off === 0 ? "You get everything." : `${String(off)} turned off.`}
           </p>
@@ -584,19 +522,29 @@ function TeamEmailRow({
  * "Who gets this Team's email", on the Team's Notifications tab, for its
  * Team members and Organization admins. A Team member sees how many get
  * each group; Team owners and Organization admins also see each member's
- * choices, read-only, since only the member can change them.
+ * choices, read-only, since only the member can change them, and the
+ * Team's extra addresses, whose switches are settings of the tab's form.
  */
 export function TeamEmailCard({
   orgSlug,
   teamId,
   teamName,
   myId,
+  form,
+  onRemoving,
 }: {
   orgSlug: string;
   teamId: string;
   teamName: string;
   /** The signed-in Account's id, to mark their own row. */
   myId: string | undefined;
+  /** The Notifications tab's settings form, which saves the extra addresses' switches. */
+  form: SettingsFormState;
+  /**
+   * Hears an address's removal start, once it's confirmed, and end, if it
+   * failed: until then, the form leaves its switches out.
+   */
+  onRemoving: (addressId: string, removing: boolean) => void;
 }) {
   const email = useQuery(teamEmailQuery(orgSlug, teamId));
   const e = email.data;
@@ -648,6 +596,8 @@ export function TeamEmailCard({
           addresses={e.extraAddresses}
           limit={e.extraAddressLimit ?? 20}
           allowed={e.allowedDomains ?? { anyDomain: false, domains: [] }}
+          form={form}
+          onRemoving={onRemoving}
         />
       )}
     </Card>
@@ -799,8 +749,10 @@ export function AddressText({ address }: { address: string }) {
 /**
  * A Team's extra addresses, for its Team owners and Organization admins:
  * mailboxes with no Lookout Account that get the groups of the Team's
- * email switched on for them. Each switch saves at once. Nobody else sees
- * them, which the server enforces.
+ * email switched on for them. The switches are settings of the tab's form,
+ * saved with its one Save, a request for each address that changed; Add
+ * and Remove happen in their dialogs, at once. Nobody else sees them,
+ * which the server enforces.
  */
 function ExtraAddresses({
   orgSlug,
@@ -809,6 +761,8 @@ function ExtraAddresses({
   addresses,
   limit,
   allowed,
+  form,
+  onRemoving,
 }: {
   orgSlug: string;
   teamId: string;
@@ -817,6 +771,8 @@ function ExtraAddresses({
   limit: number;
   /** The domains they may be in. */
   allowed: ExtraAddressAllowedDomains;
+  form: SettingsFormState;
+  onRemoving: (addressId: string, removing: boolean) => void;
 }) {
   return (
     <section
@@ -836,7 +792,7 @@ function ExtraAddresses({
             Organization admins see these.
           </p>
         </div>
-        <AddExtraAddress
+        <AddTeamExtraAddress
           orgSlug={orgSlug}
           teamId={teamId}
           teamName={teamName}
@@ -871,6 +827,8 @@ function ExtraAddresses({
                 teamId={teamId}
                 teamName={teamName}
                 address={a}
+                form={form}
+                onRemoving={onRemoving}
               />
             ))}
           </ul>
@@ -921,44 +879,23 @@ function ExtraAddressStatus({ address }: { address: TeamExtraAddress }) {
 }
 
 /**
- * The start of the key of every save, addition and removal of a Team's
- * extra addresses, so each can tell whether another is still out.
+ * Where a Team's extra addresses are listed: reloading the Team once one is
+ * added or removed, for what that also changes, such as the Team digest's
+ * count of recipients.
  */
-const extraAddressesKey = (orgSlug: string, teamId: string) => [
-  "orgs",
-  orgSlug,
-  "teams",
-  teamId,
-  "email",
-  "addresses",
-];
-
-/**
- * Reloads the Team once the last change to its extra addresses is in, for
- * what a change also changes, such as the Team digest's count of
- * recipients. For a change's onSettled.
- */
-function refreshAfterExtraAddress(queryClient: QueryClient, orgSlug: string, teamId: string) {
-  whenNoneOut(queryClient, extraAddressesKey(orgSlug, teamId), () =>
-    queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] }),
-  );
-}
-
-/**
- * The list with added in it, where the server puts it: by address, ignoring
- * case. The reload after puts it exactly where the server does.
- */
-function withAdded(list: TeamExtraAddress[], added: TeamExtraAddress): TeamExtraAddress[] {
-  const key = (x: TeamExtraAddress) => x.address.toLowerCase();
-  const rest = list.filter((x) => x.id !== added.id);
-  const at = rest.findIndex((x) => key(x).localeCompare(key(added)) > 0);
-  return at === -1 ? [...rest, added] : [...rest.slice(0, at), added, ...rest.slice(at)];
-}
-
-/** One change to one group of an extra address, and all three as they are with it. */
-interface ExtraChange {
-  group: TeamEmailGroup;
-  receives: TeamEmailReceives;
+function teamExtraAddresses(
+  queryClient: QueryClient,
+  orgSlug: string,
+  teamId: string,
+): ExtraAddressList<TeamEmail, TeamExtraAddress> {
+  return {
+    queryKey: teamEmailQuery(orgSlug, teamId).queryKey,
+    update: (old, change) =>
+      old.extraAddresses ? { ...old, extraAddresses: change(old.extraAddresses) } : old,
+    afterwards: () => {
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
+    },
+  };
 }
 
 function ExtraAddressRow({
@@ -966,97 +903,31 @@ function ExtraAddressRow({
   teamId,
   teamName,
   address,
+  form,
+  onRemoving,
 }: {
   orgSlug: string;
   teamId: string;
   teamName: string;
   address: TeamExtraAddress;
+  form: SettingsFormState;
+  /** Hears its removal start, once it's confirmed, and end, whatever it did. */
+  onRemoving: (addressId: string, removing: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const toast = useToast();
-  const emailKey = teamEmailQuery(orgSlug, teamId).queryKey;
-  const mutationKey = [...extraAddressesKey(orgSlug, teamId), address.id];
-  /** What the page shows this address gets. */
-  const receives = usePendingReceives(mutationKey) ?? address.receives;
-  /**
-   * What the page shows this address gets now, which a change is made
-   * from: the row's props can be a render behind.
-   */
-  const current = () =>
-    pendingReceives(queryClient, mutationKey) ??
-    queryClient.getQueryData<TeamEmail>(emailKey)?.extraAddresses?.find((x) => x.id === address.id)
-      ?.receives ??
-    address.receives;
-  /** Puts receives in the cached list for this address, as the page shows it. */
-  const show = (receives: TeamEmailReceives) => {
-    queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
-      old?.extraAddresses
-        ? {
-            ...old,
-            extraAddresses: old.extraAddresses.map((x) =>
-              x.id === address.id ? { ...x, receives } : x,
-            ),
-          }
-        : old,
-    );
-  };
-  const refresh = () => {
-    refreshAfterExtraAddress(queryClient, orgSlug, teamId);
-  };
-  const save = useMutation({
-    mutationKey,
-    // One save at a time for each address, in the order they were made.
-    scope: { id: `team-extra-address-${address.id}` },
-    mutationFn: ({ receives }: ExtraChange) =>
-      setTeamExtraAddress(orgSlug, teamId, address.id, receives),
-    onMutate: async (change) => {
-      const ahead = savesAhead(queryClient, mutationKey, change);
-      await queryClient.cancelQueries({ queryKey: emailKey });
-      const before = queryClient
-        .getQueryData<TeamEmail>(emailKey)
-        ?.extraAddresses?.find((x) => x.id === address.id)?.receives;
-      show(change.receives);
-      return { before, ahead };
-    },
-    onError: (_error, _change, context) => {
-      const back = context && rollbackTo(context.ahead, context.before);
-      if (back) show(back);
-    },
-    onSuccess: async (_saved, { group, receives }) => {
-      // A load still in flight may have read the address before this was
-      // saved, so it's dropped, and the newest save puts what it saved in
-      // the cache, over what a load or a rollback left there.
-      await queryClient.cancelQueries({ queryKey: emailKey });
-      if (queryClient.isMutating({ mutationKey, exact: true }) === 1) show(receives);
-      toast.show({
-        title: `${teamEmailGroupLabel[group]} to ${address.address} turned ${receives[group] ? "on" : "off"}.`,
-        tone: "success",
-      });
-    },
-    onSettled: refresh,
-  });
-  const remove = useMutation({
-    mutationKey: [...mutationKey, "remove"],
-    mutationFn: () => removeTeamExtraAddress(orgSlug, teamId, address.id),
-    onSuccess: async () => {
-      // A load still in flight may have read it before it was removed.
-      await queryClient.cancelQueries({ queryKey: emailKey });
-      toast.show({
-        title: `Removed ${address.address}.`,
-        description: `It gets nothing more from the ${teamName} Team.`,
-        tone: "success",
-      });
-      // Gone at once, though the reload may wait for another change.
-      queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
-        old?.extraAddresses
-          ? { ...old, extraAddresses: old.extraAddresses.filter((x) => x.id !== address.id) }
-          : old,
-      );
-    },
-    onSettled: refresh,
+  /** What the page shows this address gets: what's saved, with any change over it. */
+  const receives = extraAddressReceivesOf(form.values, address.id);
+  const remove = useRemoveExtraAddress({
+    address,
+    list: teamExtraAddresses(queryClient, orgSlug, teamId),
+    send: () => removeTeamExtraAddress(orgSlug, teamId, address.id),
+    gone: `It gets nothing more from the ${teamName} Team.`,
+    onRemoving,
   });
   const blocked = address.blocked !== undefined;
   const label = address.address;
+  // Why its last Save didn't save it, under it, as the bar says too.
+  const failed = form.errorOf(extraAddressPartName(label)) ?? remove.error;
   return (
     <li aria-label={label} className="border-t border-border first:border-t-0">
       <div className={extraRowGrid}>
@@ -1079,31 +950,23 @@ function ExtraAddressRow({
               label={`${teamEmailGroupLabel[g]} to ${label}`}
               labelHidden
               checked={receives[g]}
-              disabled={blocked || remove.isPending}
+              changed={form.isChanged(extraAddressKey(address.id, g))}
+              disabled={blocked || remove.pending}
               onCheckedChange={(on) => {
-                save.mutate({ group: g, receives: { ...current(), [g]: on } });
+                form.set(extraAddressKey(address.id, g), on);
               }}
             />
           </div>
         ))}
         <div className="flex @min-[600px]:justify-end">
-          <ConfirmDialog
-            label="Remove"
-            size="xs"
-            triggerVariant="ghost"
-            triggerLabel={`Remove ${label}`}
-            confirmLabel={`Remove ${label}`}
-            description={`It stops getting the ${teamName} Team’s email at once. Lookout doesn’t email it to say so.`}
-            disabled={remove.isPending}
-            onConfirm={() => {
-              remove.mutate();
-            }}
-          />
+          {remove.button(
+            `It stops getting the ${teamName} Team’s email at once. Lookout doesn’t email it to say so.`,
+          )}
         </div>
       </div>
-      {(save.error ?? remove.error) && (
+      {failed && (
         <div className="-mt-1 pb-3">
-          <ErrorAlert error={save.error ?? remove.error} />
+          <ErrorAlert error={failed} />
         </div>
       )}
     </li>
@@ -1114,11 +977,9 @@ function ExtraAddressRow({
 const newAddressReceives: TeamEmailReceives = { digest: true, routine: false, attention: false };
 
 /**
- * Add an address: a dialog for one email address and the groups it gets,
- * the Team digest only to start. The server checks everything again; the
- * dialog only catches what it can before sending.
+ * Add an address, with the groups it gets: the Team digest only to start.
  */
-function AddExtraAddress({
+function AddTeamExtraAddress({
   orgSlug,
   teamId,
   teamName,
@@ -1133,137 +994,36 @@ function AddExtraAddress({
   full: boolean;
 }) {
   const queryClient = useQueryClient();
-  const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const [address, setAddress] = useState("");
   const [receives, setReceives] = useState<TeamEmailReceives>(newAddressReceives);
-  const [problem, setProblem] = useState<string | undefined>();
-  const add = useMutation({
-    mutationKey: [...extraAddressesKey(orgSlug, teamId), "add"],
-    mutationFn: () => addTeamExtraAddress(orgSlug, teamId, address.trim(), receives),
-    onSuccess: async (added) => {
-      const emailKey = teamEmailQuery(orgSlug, teamId).queryKey;
-      // A load still in flight may have read the list before it was added.
-      await queryClient.cancelQueries({ queryKey: emailKey });
-      toast.show({
-        title: `Added ${added.extraAddress.address}.`,
-        description: added.noticeSent
-          ? "Lookout is emailing it now, to say it was added and what it will get."
-          : "Lookout told it about this Team’s email in the last day, so it isn’t emailed again.",
-        tone: "success",
-      });
-      setOpen(false);
-      // Shown at once, though the reload may wait for another change.
-      queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
-        old?.extraAddresses
-          ? { ...old, extraAddresses: withAdded(old.extraAddresses, added.extraAddress) }
-          : old,
-      );
-    },
-    onSettled: () => {
-      refreshAfterExtraAddress(queryClient, orgSlug, teamId);
-    },
-  });
-  // Errors about the address itself go under the field; others in an alert.
-  const fieldCodes = [
-    "invalid_address",
-    "already_listed",
-    "is_organization_member",
-    "domain_not_allowed",
-  ];
-  const fieldError =
-    problem ??
-    (add.error instanceof ApiError && fieldCodes.includes(add.error.code)
-      ? add.error.message
-      : undefined);
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        if (o) {
-          setAddress("");
-          setReceives(newAddressReceives);
-        }
-        setProblem(undefined);
-        add.reset();
-        setOpen(o);
-      }}
-      trigger={
-        <Button
-          size="sm"
-          icon={Plus}
-          disabled={full || noneAllowed(allowed)}
-          title={noneAllowed(allowed) ? noDomainsNote : undefined}
-        >
-          Add an address
-        </Button>
-      }
+    <AddExtraAddress
+      list={teamExtraAddresses(queryClient, orgSlug, teamId)}
+      send={(address) => addTeamExtraAddress(orgSlug, teamId, address, receives)}
+      allowed={allowed}
+      full={full}
       title={`Add an address to the ${teamName} Team’s email`}
       description="For a distribution list or shared mailbox with no Lookout Account. People who sign in should join the Team instead, so they can choose for themselves."
-      form={{
-        label: "Add an extra address",
-        onSubmit: () => {
-          const a = address.trim();
-          if (!/^[^\s@<>,]+@[^\s@<>,]+$/.test(a)) {
-            setProblem("Enter one email address, such as it-team@contoso.example.");
-            return;
-          }
-          const outside = domainProblem(allowed, a);
-          if (outside) {
-            setProblem(outside);
-            return;
-          }
-          setProblem(undefined);
-          add.mutate();
-        },
+      mailbox="it-team"
+      toldAbout="this Team’s email"
+      onOpen={() => {
+        setReceives(newAddressReceives);
       }}
-      footer={
-        <>
-          <DialogClose>
-            <Button>Cancel</Button>
-          </DialogClose>
-          <Button type="submit" variant="primary" loading={add.isPending} loadingLabel="Adding…">
-            Add address
-          </Button>
-        </>
-      }
     >
-      <div className="flex flex-col gap-4">
-        <Field label="Email address" help={allowedHelp(allowed)} error={fieldError}>
-          <Input
-            // Not type=email: the browser would refuse some addresses before
-            // the dialog could say why, in its own words.
-            inputMode="email"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={`it-team@${allowed.domains.at(0) ?? "contoso.example"}`}
-            value={address}
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-2 text-xs font-medium text-fg-2">It gets</legend>
+        {groups.map((g) => (
+          <Checkbox
+            key={g}
+            label={teamEmailGroupLabel[g]}
+            help={teamEmailGroupKinds[g]}
+            checked={receives[g]}
             onChange={(e) => {
-              setAddress(e.target.value);
-              setProblem(undefined);
+              setReceives({ ...receives, [g]: e.target.checked });
             }}
           />
-        </Field>
-        <fieldset className="flex flex-col gap-3">
-          <legend className="mb-2 text-xs font-medium text-fg-2">It gets</legend>
-          {groups.map((g) => (
-            <Checkbox
-              key={g}
-              label={teamEmailGroupLabel[g]}
-              help={teamEmailGroupKinds[g]}
-              checked={receives[g]}
-              onChange={(e) => {
-                setReceives({ ...receives, [g]: e.target.checked });
-              }}
-            />
-          ))}
-        </fieldset>
-        <Callout tone="info">
-          Lookout emails this address once now, to say it was added, what it will get and who can
-          remove it.
-        </Callout>
-        {fieldError === undefined && <ErrorAlert error={add.error} />}
-      </div>
-    </Dialog>
+        ))}
+      </fieldset>
+      <AddedNotice />
+    </AddExtraAddress>
   );
 }

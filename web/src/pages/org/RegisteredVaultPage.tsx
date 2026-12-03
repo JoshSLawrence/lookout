@@ -1,17 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import { KeyRound, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import {
   ApiError,
   type RegisteredVault,
   type RegisteredVaultBinding,
+  type RegisteredVaultBindingList,
   type RegisteredVaultDetail,
+  isNotFound,
+  loadFailed,
 } from "../../api/client";
 import {
   keyVaultConnectionsQuery,
-  orgQuery,
+  registeredVaultBindingsQuery,
   registeredVaultQuery,
   removeRegisteredVault,
   testRegisteredVault,
@@ -24,6 +27,7 @@ import {
   SharedWith,
   SharingFields,
 } from "../../components/KeyVaults";
+import { CountButton, ListDialog } from "../../components/ListDialog";
 import { HealthPill, LastTested, VaultFailedCheck } from "../../components/VaultHealth";
 import {
   Button,
@@ -37,7 +41,11 @@ import {
   ErrorAlert,
   Field,
   Input,
+  ListBody,
+  ListFoot,
+  ListStatus,
   Loading,
+  Name,
   PageHeader,
   Pill,
   Table,
@@ -61,7 +69,10 @@ import {
   type SharingDraft,
 } from "../../keyVaults";
 import { clearsTeamDefaultVault, plural } from "../../labels";
+import { usePagedList, type PagedList } from "../../usePagedList";
+import { useWidth } from "../../useWidth";
 import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -75,11 +86,10 @@ export function RegisteredVaultPage() {
   if (vaultId === undefined) {
     throw new Error("RegisteredVaultPage is only for /o/$orgSlug/key-vaults/$vaultId");
   }
-  const org = useQuery(orgQuery(orgSlug));
-  const isAdmin = org.data?.role === "admin";
+  const isAdmin = useOrg().role === "admin";
   const detail = useQuery({ ...registeredVaultQuery(orgSlug, vaultId), enabled: isAdmin });
 
-  if (org.data && !isAdmin) return <KeyVaultsAdminsOnly />;
+  if (!isAdmin) return <KeyVaultsAdminsOnly />;
   if (detail.isPending) {
     return (
       <main className={`${pageWidth} py-8`}>
@@ -87,22 +97,48 @@ export function RegisteredVaultPage() {
       </main>
     );
   }
-  if (detail.isError) {
-    const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+  // A reload that fails for a moment leaves the page, and any dialog open on
+  // it, as it was.
+  if (loadFailed(detail) || detail.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader
-          title={notFound ? "Registered vault not found" : "Couldn’t load the Registered vault"}
+          title={
+            isNotFound(detail.error)
+              ? "Registered vault not found"
+              : "Couldn’t load the Registered vault"
+          }
         />
         <ErrorAlert error={detail.error} />
       </main>
     );
   }
-  return <VaultDetail key={vaultId} orgSlug={orgSlug} detail={detail.data} />;
+  return <VaultDetail key={vaultId} orgSlug={orgSlug} detail={detail.data} error={detail.error} />;
 }
 
-function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredVaultDetail }) {
+function VaultDetail({
+  orgSlug,
+  detail,
+  error,
+}: {
+  orgSlug: string;
+  detail: RegisteredVaultDetail;
+  /** Why the last reload failed, while what last loaded is shown. */
+  error: Error | null;
+}) {
   const { vault } = detail;
+  // Its Rotation bindings, a paged list of their own (lists-at-scale.md
+  // slice 9). Every vault's share one rows at a time.
+  const paged = usePagedList(
+    "vault-bindings",
+    (rows) => registeredVaultBindingsQuery(orgSlug, vault.id, rows),
+    {
+      items: (p) => p.bindings,
+      total: (p) => p.total,
+      noun: { one: "Rotation binding", many: "Rotation bindings" },
+      id: (b) => b.id,
+    },
+  );
   const queryClient = useQueryClient();
   const reload = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
   const test = useMutation({
@@ -150,6 +186,12 @@ function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredV
           </>
         }
       />
+      {/* A reload that keeps failing: what's shown is what last loaded. */}
+      {error && (
+        <div className="mb-5">
+          <ErrorAlert error={error} />
+        </div>
+      )}
       <div className="flex flex-col gap-3">
         <Card>
           <DefinitionList
@@ -180,10 +222,17 @@ function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredV
           {!test.data && <VaultFailedCheck vault={vault} />}
         </Card>
         {vault.unregisteredBindingCount > 0 && (
-          <UnregisteredCallout orgSlug={orgSlug} detail={detail} onReview={showBindings} />
+          <UnregisteredCallout
+            orgSlug={orgSlug}
+            detail={detail}
+            firstPage={
+              paged.query.isPlaceholderData ? undefined : paged.query.data?.pages[0]?.bindings
+            }
+            onReview={showBindings}
+          />
         )}
       </div>
-      <BindingsSection orgSlug={orgSlug} detail={detail} heading={bindings} />
+      <BindingsSection orgSlug={orgSlug} detail={detail} paged={paged} heading={bindings} />
     </main>
   );
 }
@@ -247,16 +296,19 @@ function Tested({ vault }: { vault: RegisteredVault }) {
 function UnregisteredCallout({
   orgSlug,
   detail,
+  firstPage,
   onReview,
 }: {
   orgSlug: string;
   detail: RegisteredVaultDetail;
+  /** The first page of the vault's Rotation bindings, once loaded. */
+  firstPage: RegisteredVaultBinding[] | undefined;
   onReview: () => void;
 }) {
   const { sharing, unregisteredBindingCount: n } = detail.vault;
   const one = n === 1;
-  // They're listed first, but only the first of them when there are many.
-  const listed = detail.bindings.filter((b) => !b.registered);
+  // They're listed first, but only those on the first page when there are many.
+  const listed = (firstPage ?? []).filter((b) => !b.registered);
   const teams = new Map<string, string>();
   for (const b of listed) {
     if (b.teamId !== null && b.teamName !== null) teams.set(b.teamId, b.teamName);
@@ -299,19 +351,32 @@ function UnregisteredCallout({
   );
 }
 
-const head: Column[] = ["App registration", "Key Vault secret", "Team", "State"];
+/** From this width of the table's container, each column has a cell; below it, each binding is a block. */
+const WIDE_WIDTH = 860;
+
+const wideHead: Column[] = ["App registration", "Key Vault secret", "Team", "State"];
+const blockHead: Column[] = ["Rotation binding"];
 
 function BindingsSection({
   orgSlug,
   detail,
+  paged,
   heading,
 }: {
   orgSlug: string;
   detail: RegisteredVaultDetail;
+  paged: PagedList<RegisteredVaultBinding, RegisteredVaultBindingList>;
   heading: RefObject<HTMLHeadingElement | null>;
 }) {
-  const { bindings, bindingsTotal } = detail;
-  const perTeam = detail.teamBindings.map((t) => `${t.teamName} ${String(t.bindings)}`);
+  const list = paged.query;
+  const bindings = paged.items;
+  const total = paged.foot.total;
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  // Unmeasured, such as before the first layout, assume room for all.
+  const wide = width === 0 || width >= WIDE_WIDTH;
+  const head = wide ? wideHead : blockHead;
+  const { failingBindingCount: failing, unregisteredBindingCount: unregistered } = detail.vault;
   return (
     <section aria-labelledby="bindings" className="mt-7">
       <h2
@@ -321,75 +386,237 @@ function BindingsSection({
         className="mb-2.5 flex scroll-mt-16 items-center gap-2 text-heading"
       >
         Rotation bindings
-        {bindingsTotal > 0 && <Pill>{bindingsTotal}</Pill>}
+        {total !== undefined && total > 0 && <Pill>{total}</Pill>}
       </h2>
-      {bindings.length === 0 ? (
-        <EmptyState icon={KeyRound} title="No Rotation bindings yet">
-          Nothing writes to this vault. Its Rotation bindings will be listed here.
-        </EmptyState>
-      ) : (
-        <Table
+      <ErrorAlert error={list.error} />
+      <div ref={root}>
+        <ListBody
+          rows={bindings}
+          failed={list.isError}
           head={head}
           label={`Rotation bindings on ${detail.vault.name}`}
-          foot={
-            <tr>
-              <td colSpan={head.length} className="px-2.5 py-2">
-                {[
-                  `Showing ${String(bindings.length)} of ${String(bindingsTotal)}`,
-                  ...perTeam,
-                ].join(" · ")}
-              </td>
-            </tr>
+          loading="Loading Rotation bindings…"
+          empty={
+            <EmptyState icon={KeyRound} title="No Rotation bindings yet">
+              Nothing writes to this vault. Its Rotation bindings will be listed here.
+            </EmptyState>
           }
         >
-          {bindings.map((b) => (
-            <BindingRow key={b.id} orgSlug={orgSlug} binding={b} />
-          ))}
-        </Table>
-      )}
+          {(bindings) => (
+            <>
+              {/* What matters of them, and their Teams as a count once there
+                are more than three (direction.md, Counts that stand for a
+                list). Those that reach its URI as an unregistered vault are
+                in the count, and said apart. */}
+              <ListStatus
+                count={total}
+                noun="Rotation binding"
+                qualifiers={[
+                  failing > 0 && `${failing.toLocaleString()} failing`,
+                  detail.teamBindings.length > 0 && (
+                    <BindingTeams key="teams" orgSlug={orgSlug} detail={detail} />
+                  ),
+                  unregistered > 0 && `${unregistered.toLocaleString()} unregistered`,
+                ]}
+                loaded={paged.status}
+              />
+              <Table head={head} label={`Rotation bindings on ${detail.vault.name}`}>
+                {bindings.map((b) =>
+                  wide ? (
+                    <BindingRow key={b.id} orgSlug={orgSlug} binding={b} />
+                  ) : (
+                    <BindingBlock key={b.id} orgSlug={orgSlug} binding={b} />
+                  ),
+                )}
+              </Table>
+              <ListFoot foot={paged.foot} />
+            </>
+          )}
+        </ListBody>
+      </div>
     </section>
   );
 }
 
+/**
+ * The Teams whose Rotation bindings are on the vault, with how many each:
+ * up to three named, or a count that opens them, with a search, as each
+ * has a number to compare.
+ */
+function BindingTeams({ orgSlug, detail }: { orgSlug: string; detail: RegisteredVaultDetail }) {
+  const teams = detail.teamBindings;
+  if (teams.length <= 3) {
+    return teams.map((t, i) => (
+      <Fragment key={t.teamId}>
+        {i > 0 && " · "}
+        <TeamLink orgSlug={orgSlug} teamId={t.teamId}>
+          {t.teamName}
+        </TeamLink>
+        {/* A no-break space, so a Team's count never wraps away from it. */}
+        {"\u00a0"}
+        {t.bindings.toLocaleString()}
+      </Fragment>
+    ));
+  }
+  const count = plural(teams.length, "Team");
+  return (
+    <ListDialog
+      trigger={
+        <CountButton aria-label={`${count} with Rotation bindings on this vault`}>
+          {count}
+        </CountButton>
+      }
+      title="Teams with Rotation bindings on this vault"
+      searchLabel="Search Teams"
+      placeholder="Team name contains…"
+      noun="Team"
+      head={["Team", { label: "Rotation bindings", kind: "num" }]}
+      rows={teams.map((t) => ({
+        key: t.teamId,
+        search: [t.teamName],
+        cells: (
+          <>
+            <Cell>
+              <Name anywhere className="min-w-32">
+                <TeamLink orgSlug={orgSlug} teamId={t.teamId}>
+                  {t.teamName}
+                </TeamLink>
+              </Name>
+            </Cell>
+            <Cell num>{t.bindings.toLocaleString()}</Cell>
+          </>
+        ),
+      }))}
+    />
+  );
+}
+
+function TeamLink({
+  orgSlug,
+  teamId,
+  children,
+}: {
+  orgSlug: string;
+  teamId: string;
+  children: ReactNode;
+}) {
+  return (
+    <Link to="/o/$orgSlug/teams/$teamId" params={{ orgSlug, teamId }} className={dataLinkStyles}>
+      {children}
+    </Link>
+  );
+}
+
+function SecretLink({ orgSlug, binding: b }: { orgSlug: string; binding: RegisteredVaultBinding }) {
+  return (
+    <Link
+      to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+      params={{ orgSlug, appRegistrationId: b.appRegistrationId, bindingId: b.id }}
+      className={cx("font-mono text-xs", dataLinkStyles)}
+    >
+      {b.keyVaultSecretName}
+    </Link>
+  );
+}
+
+function AppLink({ orgSlug, binding: b }: { orgSlug: string; binding: RegisteredVaultBinding }) {
+  return (
+    <Link
+      to="/o/$orgSlug/app-registrations/$appRegistrationId"
+      params={{ orgSlug, appRegistrationId: b.appRegistrationId }}
+      className={cx("font-medium", dataLinkStyles)}
+    >
+      {b.appRegistrationName}
+    </Link>
+  );
+}
+
+function StatePills({ binding: b }: { binding: RegisteredVaultBinding }) {
+  return (
+    <>
+      <span className="flex flex-wrap gap-1.5">
+        <BindingStatePills binding={b} />
+        {!b.registered && <Pill tone="outline">Unregistered vault</Pill>}
+      </span>
+      <BindingStateLine binding={b} />
+    </>
+  );
+}
+
+/**
+ * A binding where the table is wide: the Key Vault secret's name on one
+ * line, cut, as in the app registration page's table, as it takes the
+ * column the rest leave; the other names two lines at most.
+ */
 function BindingRow({ orgSlug, binding: b }: { orgSlug: string; binding: RegisteredVaultBinding }) {
   return (
     <tr>
-      <Cell className="min-w-44">
-        <Link
-          to="/o/$orgSlug/app-registrations/$appRegistrationId"
-          params={{ orgSlug, appRegistrationId: b.appRegistrationId }}
-          className={cx("font-medium", dataLinkStyles)}
-        >
-          {b.appRegistrationName}
-        </Link>
+      <Cell>
+        <Name anywhere className="min-w-44">
+          <AppLink orgSlug={orgSlug} binding={b} />
+        </Name>
         <span className="block text-xs text-fg-3">{b.entraTenantName}</span>
       </Cell>
-      <Cell className="min-w-40 font-mono text-xs [overflow-wrap:anywhere]">
-        <Link
-          to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
-          params={{ orgSlug, appRegistrationId: b.appRegistrationId, bindingId: b.id }}
-          className={dataLinkStyles}
-        >
-          {b.keyVaultSecretName}
-        </Link>
+      {/* A width of its own, so a long name doesn't widen it. */}
+      <Cell className="w-[36%] max-w-0">
+        <Name lines={1}>
+          <SecretLink orgSlug={orgSlug} binding={b} />
+        </Name>
       </Cell>
       <Cell>
         {b.teamId !== null && b.teamName !== null && (
-          <Link
-            to="/o/$orgSlug/teams/$teamId"
-            params={{ orgSlug, teamId: b.teamId }}
-            className={dataLinkStyles}
-          >
-            {b.teamName}
-          </Link>
+          <Name anywhere className="min-w-28">
+            <TeamLink orgSlug={orgSlug} teamId={b.teamId}>
+              {b.teamName}
+            </TeamLink>
+          </Name>
         )}
       </Cell>
       <Cell className="min-w-62">
-        <span className="flex flex-wrap gap-1.5">
-          <BindingStatePills binding={b} />
-          {!b.registered && <Pill tone="outline">Unregistered vault</Pill>}
-        </span>
-        <BindingStateLine binding={b} />
+        <StatePills binding={b} />
+      </Cell>
+    </tr>
+  );
+}
+
+/**
+ * A binding where the table is narrow, as on a phone, as a block, so the
+ * table doesn't scroll sideways: the Key Vault secret's name, three lines
+ * at most, then its Pills and state, then its app registration, and one
+ * 12px line, cut, of its Entra tenant and Team.
+ */
+function BindingBlock({
+  orgSlug,
+  binding: b,
+}: {
+  orgSlug: string;
+  binding: RegisteredVaultBinding;
+}) {
+  return (
+    <tr>
+      <Cell className="w-full max-w-0">
+        <Name lines={3} anywhere>
+          <SecretLink orgSlug={orgSlug} binding={b} />
+        </Name>
+        <div className="mt-1.5">
+          <StatePills binding={b} />
+        </div>
+        <Name className="mt-1.5 text-xs">
+          <AppLink orgSlug={orgSlug} binding={b} />
+        </Name>
+        {/* One 12px line of the rest, cut, as the Team links to its page
+            and the Entra tenant is on its app registration's. */}
+        <Name lines={1} className="text-xs text-fg-3">
+          {b.entraTenantName}
+          {b.teamId !== null && b.teamName !== null && (
+            <>
+              {" · "}
+              <TeamLink orgSlug={orgSlug} teamId={b.teamId}>
+                {b.teamName}
+              </TeamLink>
+            </>
+          )}
+        </Name>
       </Cell>
     </tr>
   );

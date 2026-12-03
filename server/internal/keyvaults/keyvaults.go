@@ -73,8 +73,6 @@ var (
 const (
 	// MaxNameLength bounds a Registered vault's name, in characters.
 	MaxNameLength = 100
-	// MaxBindings is how many Rotation bindings Get lists.
-	MaxBindings = 200
 	// TestInterval is how often Test may run for one vault.
 	TestInterval = 10 * time.Second
 	// checkedSecret is the Key Vault secret a check lists the versions of.
@@ -223,22 +221,15 @@ func (v Vault) LastTest() *TestResult {
 	return &res
 }
 
-// Binding is a Rotation binding that writes to a vault's URI.
-type Binding = dbq.ListBindingsAtVaultURIRow
-
-// Detail is a Registered vault with the Rotation bindings that write to its
-// vault URI.
+// Detail is a Registered vault, with the Teams whose Rotation bindings are
+// on it and those whose default it is. Its Rotation bindings are a list of
+// their own (Bindings).
 type Detail struct {
 	Vault
 	// TeamBindings counts the bindings on it per Team, most first.
 	TeamBindings []TeamBindings
 	// TeamDefaults are the Teams whose default Key Vault it is, by name.
 	TeamDefaults []tenancy.TeamDefaultVaultOf
-	// BindingsAtURI are up to MaxBindings of those that write to its vault
-	// URI, the ones not on it first, then failing and broken ones; Total
-	// counts them all.
-	BindingsAtURI []Binding
-	Total         int64
 }
 
 // List returns the Organization's Registered vaults, by name.
@@ -271,19 +262,8 @@ func (s *Service) Get(ctx context.Context, m tenancy.Membership, id uuid.UUID) (
 		if out.TeamBindings, err = teamBindings(ctx, q, m, id); err != nil {
 			return err
 		}
-		if out.TeamDefaults, err = tenancy.TeamDefaultsOfVault(ctx, q, m.OrgID, id); err != nil {
-			return err
-		}
-		out.BindingsAtURI, err = q.ListBindingsAtVaultURI(ctx, dbq.ListBindingsAtVaultURIParams{
-			OrganizationID: m.OrgID, VaultUri: v.VaultUri, PageSize: MaxBindings,
-		})
-		if err != nil {
-			return fmt.Errorf("list the Rotation bindings at the vault URI: %w", err)
-		}
-		if len(out.BindingsAtURI) > 0 {
-			out.Total = out.BindingsAtURI[0].Total
-		}
-		return nil
+		out.TeamDefaults, err = tenancy.TeamDefaultsOfVault(ctx, q, m.OrgID, id)
+		return err
 	})
 	return out, err
 }

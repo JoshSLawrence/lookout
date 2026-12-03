@@ -257,6 +257,7 @@ var isolationEndpoints = []isolationEndpoint{
 	},
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", nil),
 	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", func(*orgFixture) any {
 		return api.UpdateRegisteredVaultRequest{Version: 1, Name: new("Hijacked"), Sharing: &api.SetRegisteredVaultSharing{AllTeams: true}}
 	}).with(func(from, to *orgFixture) []attack {
@@ -331,6 +332,25 @@ var isolationEndpoints = []isolationEndpoint{
 		}}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview", "teamId={teamId}", nil).
+		with(func(from, to *orgFixture) []attack {
+			// Your own app registration's transfer can't name another
+			// Organization's Team.
+			return []attack{{
+				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/transfer-preview?teamId=" + to.teamID.String(),
+				want: []int{http.StatusNotFound, http.StatusConflict},
+			}}
+		}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", func(to *orgFixture) any {
+		return api.TransferAppRegistrationRequest{TeamId: to.teamID, Fingerprint: "x"}
+	}).with(func(from, to *orgFixture) []attack {
+		// Nor be transferred to it.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/transfer",
+			body: api.TransferAppRegistrationRequest{TeamId: to.teamID, Fingerprint: "x"},
+			want: []int{http.StatusNotFound, http.StatusConflict},
+		}}
+	}),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", func(*orgFixture) any {
 		return api.SetExemptionRequest{Reason: "Hijacked", ExpiryWarnings: true}
 	}),
@@ -465,6 +485,41 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusNotFound, http.StatusForbidden, http.StatusConflict},
 		}}
 	}),
+	// Bulk actions: another Organization's isn't found, and its rows can't
+	// be selected, by ID or by a query, from one's own.
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/bulk-actions", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/bulk-actions", func(to *orgFixture) any {
+		return api.PrepareBulkActionRequest{
+			Action: "app_registrations.clean_up_expired", Selection: api.BulkSelection{Ids: &[]uuid.UUID{to.appRegistrationID}},
+		}
+	}).with(func(from, to *orgFixture) []attack {
+		// One's own slug with the other's app registration, by ID: none of
+		// the rows is the Organization's. TestBulkSelectionIsTheList covers
+		// a query, which selects only the Organization's own rows.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/bulk-actions",
+			body: api.PrepareBulkActionRequest{
+				Action: "app_registrations.clean_up_expired", Selection: api.BulkSelection{Ids: &[]uuid.UUID{to.appRegistrationID}},
+			},
+			want: []int{http.StatusNotFound},
+		}}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", func(*orgFixture) any {
+		return api.StartBulkActionRequest{}
+	}).with(func(from, to *orgFixture) []attack {
+		// One's own bulk Claim can't claim for another Organization's Team:
+		// to the admin who prepared it, there's no such Team; to another
+		// admin, it isn't theirs to start, and to anyone else, it isn't
+		// there.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/bulk-actions/" + from.claimBulkActionID.String() + "/start",
+			body: api.StartBulkActionRequest{TeamId: &to.teamID},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", func(to *orgFixture) any {
 		return api.RepairRotationBindingRequest{ClientSecretId: to.clientSecretID}
 	}).with(func(from, to *orgFixture) []attack {
@@ -517,6 +572,14 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.DecideClaimRequestRequest{Reason: new("Hijacked")}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/cancel", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept", func(*orgFixture) any {
+		return api.AcceptTransferRequestRequest{Fingerprint: "x"}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline", func(*orgFixture) any {
+		return api.DeclineTransferRequestRequest{Reason: new("Hijacked")}
+	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/orphan-handling", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/orphan-handling", func(*orgFixture) any {
 		return api.OrphanHandling{Handling: api.ReportOnly}
@@ -533,6 +596,33 @@ var isolationEndpoints = []isolationEndpoint{
 				{path: "/api/v1/orgs/" + to.slug + "/membership-requests", want: []int{http.StatusNotFound}},
 				{path: "/api/v1/orgs/" + from.slug + "/membership-requests?teamId=" + to.joinTeamID.String(), want: []int{http.StatusOK}},
 				{path: "/api/v1/orgs/" + from.slug + "/membership-requests?status=decided&teamId=" + to.joinTeamID.String(), want: []int{http.StatusOK}},
+			}
+		},
+	},
+	{
+		// Requests, a tab at a time, filtered by another Organization's
+		// Team or searched for its names, find nothing of it.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/requests",
+		attacks: func(from, to *orgFixture) []attack {
+			ok := []int{http.StatusOK}
+			base := "/api/v1/orgs/" + from.slug + "/requests?"
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/requests", want: []int{http.StatusNotFound}},
+				{path: base + "teamId=" + to.joinTeamID.String(), want: ok},
+				{path: base + "tab=yours&teamId=" + to.teamID.String(), want: ok},
+				{path: base + "tab=decided&kind=claim&teamId=" + to.teamID.String(), want: ok},
+				{path: base + "q=" + url.QueryEscape(to.requestedAppName), want: ok},
+				{path: base + "q=" + url.QueryEscape(to.joinTeamName), want: ok},
+				{path: base + "tab=teams&q=" + url.QueryEscape(to.memberName), want: ok},
+			}
+		},
+	},
+	{
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/requests/counts",
+		attacks: func(from, to *orgFixture) []attack {
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/requests/counts", want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/requests/counts?kind=membership&teamId=" + to.joinTeamID.String(), want: []int{http.StatusOK}},
 			}
 		},
 	},
@@ -823,21 +913,23 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{clientSecretId}", to.clientSecretID.String(),
 			"{claimRequestId}", to.claimRequestID.String(),
 			"{membershipRequestId}", to.membershipRequestID.String(),
+			"{transferRequestId}", to.transferRequestID.String(),
 			"{bindingId}", to.bindingID.String(),
 			"{keyId}", to.clientSecretKeyID.String(),
 			"{subscriptionId}", to.subscriptionID.String(),
 			"{addressId}", to.extraAddressID.String(),
 			"{vaultId}", to.vaultID.String(),
 			"{connectionId}", to.keyVaultConnectionID.String(),
+			"{bulkActionId}", to.bulkActionID.String(),
 		).Replace(target)
 	}
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
 		strings.Contains(path, "{teamId}") || strings.Contains(path, "{tenantId}") ||
 		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}") ||
 		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{membershipRequestId}") ||
-		strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
+		strings.Contains(path, "{transferRequestId}") || strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
 		strings.Contains(path, "{subscriptionId}") || strings.Contains(path, "{addressId}") ||
-		strings.Contains(path, "{vaultId}") || strings.Contains(path, "{connectionId}")
+		strings.Contains(path, "{vaultId}") || strings.Contains(path, "{connectionId}") || strings.Contains(path, "{bulkActionId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -885,6 +977,9 @@ type orgFixture struct {
 	// join, and the request.
 	joinTeamID, membershipRequestID uuid.UUID
 	joinTeamName                    string
+	// A Transfer request of the claimed app registration from the Team to
+	// the second, which its Team owners declined.
+	transferRequestID uuid.UUID
 	// The Mail connection, and the address its test email went to.
 	mail          api.SetMailConnectionRequest
 	testRecipient string
@@ -905,6 +1000,9 @@ type orgFixture struct {
 	// The Organization admin's own Subscription, on the claimed app
 	// registration.
 	subscriptionID uuid.UUID
+	// bulkActionID is a bulk action its admin prepared, of every app
+	// registration, and claimBulkActionID a bulk Claim of them.
+	bulkActionID, claimBulkActionID uuid.UUID
 	// One of the Team's extra addresses.
 	extraAddressID uuid.UUID
 	extraAddress   string
@@ -944,7 +1042,7 @@ func (f *orgFixture) secrets() []string {
 		f.tenantID.String(), f.tenantName, f.appName, f.connectionClientID.String(),
 		f.appRegistrationID.String(), f.clientSecretID.String(), f.noteText(),
 		f.requestedAppID.String(), f.requestedAppName, f.claimRequestID.String(), f.justification(),
-		f.joinTeamID.String(), f.joinTeamName, f.membershipRequestID.String(), f.joinMessage(),
+		f.joinTeamID.String(), f.joinTeamName, f.membershipRequestID.String(), f.joinMessage(), f.transferRequestID.String(),
 		f.mail.TenantId.String(), f.mail.ClientId.String(), f.mail.SenderMailbox, *f.mail.ClientSecret, f.testRecipient,
 		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID, f.clientSecretKeyID.String(),
 		f.subscriptionID.String(), f.extraAddressID.String(), f.extraAddress,
@@ -1115,10 +1213,29 @@ func TestOrganizationIsolation(t *testing.T) {
 			api.CreateClaimRequestRequest{TeamId: f.teamID, Justification: f.justification()})
 		wantStatus(t, res, http.StatusCreated)
 		f.claimRequestID = decode[api.ClaimRequest](t, res).Id
+		// The Team once offered the claimed app registration to the second.
+		if err := h.pool.QueryRow(t.Context(), `INSERT INTO transfer_requests (organization_id, app_registration_id, from_team_id,
+				from_team_name, to_team_id, to_team_name, requested_by, status, decided_at, reason)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'declined', now(), 'Not ours') RETURNING id`,
+			f.id, app.Id, f.teamID, f.teamName, f.joinTeamID, f.joinTeamName, f.admin.accountID).Scan(&f.transferRequestID); err != nil {
+			t.Fatal(err)
+		}
 		// Its admin subscribes.
 		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/subscriptions", subscriptionOn(f))
 		wantStatus(t, res, http.StatusCreated)
 		f.subscriptionID = decode[api.Subscription](t, res).Id
+		// Its admin prepares a bulk action of every app registration.
+		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/bulk-actions", api.PrepareBulkActionRequest{
+			Action: "app_registrations.clean_up_expired", Selection: api.BulkSelection{Query: &api.AppRegistrationListQuery{}},
+		})
+		wantStatus(t, res, http.StatusCreated)
+		f.bulkActionID = decode[api.BulkAction](t, res).Id
+		// And a bulk Claim of every app registration.
+		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/bulk-actions", api.PrepareBulkActionRequest{
+			Action: "app_registrations.claim", Selection: api.BulkSelection{Query: &api.AppRegistrationListQuery{}},
+		})
+		wantStatus(t, res, http.StatusCreated)
+		f.claimBulkActionID = decode[api.BulkAction](t, res).Id
 	}
 	// Each binding's first rotation, which emails its Team.
 	for id, err := range h.rotateAll() {
@@ -1222,13 +1339,7 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 		}
 	}
 	// And every route open to plain members is a real route.
-	for name, routes := range map[string]map[string]bool{
-		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
-		"ClaimRoutes": httpapi.ClaimRoutes, "MembershipRequestRoutes": httpapi.MembershipRequestRoutes,
-		"BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
-		"DigestRoutes": httpapi.DigestRoutes, "ActivityRoutes": httpapi.ActivityRoutes,
-		"TeamEmailRoutes": httpapi.TeamEmailRoutes,
-	} {
+	for name, routes := range httpapi.MemberRouteLists {
 		for pattern := range routes {
 			method, path, _ := strings.Cut(pattern, " ")
 			if spec.Paths.Find(path) == nil || spec.Paths.Find(path).GetOperation(method) == nil {

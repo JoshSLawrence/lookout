@@ -41,17 +41,20 @@ export async function signIn(page: Page, who: RegExp) {
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 }
 
-/** Creates an Organization in the operator console, and opens it. */
+/**
+ * Creates an Organization through the API, as a Platform operator, and opens
+ * it. The operator console lists every Organization, which grows with each
+ * run against a long-lived local database, so only organizations.spec.ts
+ * creates one there (#387).
+ */
 export async function createOrganization(page: Page, org: { name: string; slug: string }) {
-  await page.goto("/platform");
-  await page.getByRole("textbox", { name: "Name" }).fill(org.name);
-  await expect(page.getByRole("textbox", { name: "Slug" })).toHaveValue(org.slug);
-  await page.getByRole("button", { name: "Create Organization" }).click();
-  const row = page.getByRole("row", { name: new RegExp(org.name) });
-  await expect(row).toContainText(org.slug);
-  await row.getByRole("link", { name: `Open ${org.name}` }).click();
-  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
-  await expect(page.getByRole("heading", { name: org.name })).toBeVisible();
+  const created = await page.request.post("/api/v1/platform/organizations", {
+    headers: await csrf(page),
+    data: { name: org.name, slug: org.slug },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  await page.goto(`/o/${org.slug}`);
+  await expect(page.getByRole("heading", { name: org.name, level: 1 })).toBeVisible();
 }
 
 /** What a request that changes something through the API sends. */
@@ -180,6 +183,15 @@ export async function inviteMallory(
   await expect(mallory).toHaveURL(new RegExp(`/o/${org.slug}$`));
   return mallory;
 }
+
+/**
+ * How long a page, or a part of it, may take to settle where that's slow: a
+ * first load on a Vite dev server that compiles on demand, a dialog's open
+ * animation on a loaded machine, or a browser in the screenshot container.
+ * Pass it as an assertion's options. CI's runners are about twice as slow as
+ * a laptop.
+ */
+export const pageReady = { timeout: 20_000 };
 
 /**
  * The fake Graph's Contoso connection (docs/setup/entra-connection.md): a
@@ -406,4 +418,18 @@ export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10):
     }),
   ];
   return fleet.slice(0, n);
+}
+
+/**
+ * The cell of row under the column headed header, found by the heading's
+ * place among its table's, so it stays right when a column is added before
+ * it, such as the box column of a table with selection. header is the
+ * heading's text, exactly.
+ */
+export function cellUnder(row: Locator, header: string): Locator {
+  if (header.includes('"'))
+    throw new Error(`a heading with a double quote can't be named here: ${header}`);
+  return row.locator(
+    `xpath=td[count(ancestor::table[1]/thead/tr/th[normalize-space(.)="${header}"]/preceding-sibling::th) + 1]`,
+  );
 }

@@ -124,10 +124,15 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
     expect(text).not.toContain("Manage your notifications");
   });
 
-  await test.step("a switch saves at once, and its row says what it gets", async () => {
+  await test.step("a switch saves with the tab's one Save, and its row says what it gets", async () => {
     const row = card.getByRole("listitem", { name: address });
     await row.getByRole("switch", { name: `Routine updates to ${address}` }).click();
-    await expect(page.getByText(`Routine updates to ${address} turned on.`)).toBeVisible();
+    const form = page.getByRole("form", { name: `Team notifications of ${team}` });
+    await form
+      .getByRole("region", { name: "Unsaved changes" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(form.locator(':scope > p[role="status"]')).toHaveText("Saved 1 change.");
     await page.reload();
     await expect(
       card
@@ -163,12 +168,16 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
     await contactCard
       .getByRole("textbox", { name: "Address for readers of extra addresses" })
       .fill(contact);
-    await contactCard.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText(`The Notification contact is ${contact}.`)).toBeVisible();
+    const settings = page.getByRole("form", { name: "Extra addresses" });
+    await settings
+      .getByRole("region", { name: "Unsaved changes" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(settings.locator(':scope > p[role="status"]')).toHaveText("Saved 1 change.");
     await page.goto(`${teamPath}?tab=notifications`);
 
     await page
-      .getByRole("complementary", { name: `About ${team}` })
+      .getByRole("region", { name: "Team digest" })
       .getByRole("button", { name: "Send now" })
       .click();
     const dialog = page.getByRole("dialog", { name: "Send the Team digest now" });

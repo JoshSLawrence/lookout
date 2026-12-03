@@ -56,7 +56,7 @@ type perfObjects struct {
 	// perfClientSecrets of each, so secrets[i] is apps[i % len(apps)]'s. The
 	// rest are what slice 6 of #294 links: requests, Invitations, extra
 	// addresses and the first Account's Subscriptions.
-	secrets, claims, memberships, invitations, teamExtras, orgExtras, subscriptions []uuid.UUID
+	secrets, claims, memberships, invitations, teamExtras, orgExtras, subscriptions, transfers []uuid.UUID
 }
 
 // perfClientSecrets is how many client secrets each app registration has:
@@ -103,14 +103,14 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 		o.vaults = append(o.vaults, uuid.New())
 	}
 	o.secrets = newIDs(perfClientSecrets * perfAppRegistrations)
-	o.claims, o.memberships, o.invitations = newIDs(2000), newIDs(500), newIDs(300)
+	o.claims, o.memberships, o.invitations, o.transfers = newIDs(2000), newIDs(500), newIDs(300), newIDs(300)
 	o.teamExtras, o.orgExtras, o.subscriptions = newIDs(2*perfTeams), newIDs(20), newIDs(100)
 	insertOrganization(t, pool, org, "perf-"+org.String()[:8])
 	insertObjectRows(t, pool, org, objectRows{
 		members: o.accounts, teams: o.teams, tenants: o.tenants[:], apps: o.apps, bindings: o.bindings,
 		kvConnections: o.kvConnections, vaults: o.vaults, mail: true,
 		secrets: o.secrets, claims: o.claims, memberships: o.memberships, invitations: o.invitations,
-		teamExtras: o.teamExtras, orgExtras: o.orgExtras, subscriptions: o.subscriptions,
+		teamExtras: o.teamExtras, orgExtras: o.orgExtras, subscriptions: o.subscriptions, transfers: o.transfers,
 	})
 	// Every action at least once in every 1000 entries; rotation and
 	// cleanup most of the rest.
@@ -127,13 +127,16 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 	}
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id,
-			created_at, app_registration_id, entra_tenant_id, team_id, details)
+			created_at, app_registration_id, entra_tenant_id, team_id, other_team_id, details)
 		SELECT @org, actor, CASE WHEN actor IS NULL THEN 'system' ELSE 'team_owner' END, action,
 			CASE WHEN i % 200 = 7 THEN @kv_target::text ELSE 'perf' END,
 			CASE WHEN i % 200 = 7 THEN ((@kv_connections::uuid[])[1 + (i / 200) % @kv_count::integer])::text ELSE i::text END,
 			@end::timestamptz - interval '1 year' + (i * interval '1 year' / @n::integer),
 			app, CASE WHEN app IS NOT NULL THEN (@tenants::uuid[])[1 + app_n % 2] END,
 			CASE WHEN app IS NOT NULL AND app_n % 3 <> 0 THEN (@teams::uuid[])[1 + app_n % @team_count::integer] END,
+			-- A transfer's entry is its giving Team's too (Related.OtherTeam).
+			CASE WHEN action = @transferred AND app IS NOT NULL AND app_n % 3 <> 0
+				THEN (@teams::uuid[])[1 + (app_n + 1) % @team_count::integer] END,
 			CASE WHEN app IS NOT NULL THEN jsonb_build_object('bindingId', (@bindings::uuid[])[1 + app_n]) ELSE '{}' END
 		FROM generate_series(1, @n::integer) AS i
 		CROSS JOIN LATERAL (SELECT
@@ -145,7 +148,7 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 			"org": org, "end": end, "n": n, "tenants": o.tenants[:], "teams": o.teams, "team_count": len(o.teams),
 			"accounts": o.accounts, "account_count": len(o.accounts), "actions": actions, "action_count": len(actions),
 			"apps": o.apps, "app_count": len(o.apps), "bindings": o.bindings,
-			"kv_target": audit.TargetKeyVaultConnection, "kv_connections": o.kvConnections, "kv_count": len(o.kvConnections),
+			"transferred": string(audit.AppRegistrationTransferred), "kv_target": audit.TargetKeyVaultConnection, "kv_connections": o.kvConnections, "kv_count": len(o.kvConnections),
 		})
 	if err != nil {
 		t.Fatalf("seed: %v", err)
@@ -200,6 +203,7 @@ func TestAuditLogPerformance(t *testing.T) {
 		{"an Entra tenant", audit.Filter{EntraTenant: &o.tenants[0]}},
 		{"a Team's rotations", audit.Filter{Team: team, Group: audit.GroupRotation}},
 		{"a Team's claims last month", audit.Filter{Team: team, Group: audit.GroupClaims, From: &lastMonth}},
+		{"a Team's transfers", audit.Filter{Team: team, Action: audit.AppRegistrationTransferred}},
 		{"an Account's rare actions", audit.Filter{Actor: account, Group: audit.GroupMembership}},
 		{"the system on an app registration", audit.Filter{System: true, AppRegistration: app}},
 		{"an Entra tenant until a month ago", audit.Filter{EntraTenant: &o.tenants[1], To: &monthAgo}},
@@ -224,6 +228,17 @@ func TestAuditLogPerformance(t *testing.T) {
 		} {
 			t.Run(scope.name+"/"+tc.name, func(t *testing.T) {
 				checkPagePerformance(t, pool, org, scope.f)
+				// A Team's entries as the other Team, a transfer's giving Team,
+				// come from their own index too, where no other object's index,
+				// such as a Key Vault connection's, narrows the page more.
+				narrower := scope.f.KeyVaultConnection != nil || scope.f.AppRegistration != nil || scope.f.EntraTenant != nil ||
+					scope.f.Actor != nil || scope.f.System
+				if scope.f.Team != nil && !narrower {
+					query, args := audit.ListSQL(org, scope.f, 0, audit.DefaultPageSize+1)
+					if plan := explain(t, pool, query, args); !strings.Contains(plan, "audit_entries_other_team_idx") {
+						t.Errorf("the page query doesn't read the other Team's index:\n%s", plan)
+					}
+				}
 				// A Key Vault connection's own entries are few, so its page is
 				// found from its index, not by reading the Organization's.
 				if scope.name == "audit log" && tc.f.KeyVaultConnection != nil {
@@ -344,6 +359,7 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 		ClientSecretAppRegistrationIds: page(ours.apps, theirs.apps),
 		ClientSecretKeyIds:             page(ours.secrets, theirs.secrets),
 		ClaimRequestIds:                page(ours.claims, theirs.claims),
+		TransferRequestIds:             page(ours.transfers, theirs.transfers),
 		MembershipRequestIds:           page(ours.memberships, theirs.memberships),
 		InvitationIds:                  page(ours.invitations, theirs.invitations),
 		ExtraAddressIds:                append(page(ours.teamExtras, theirs.teamExtras), page(ours.orgExtras, theirs.orgExtras)...),
@@ -375,7 +391,7 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 	if want := len(params.AppRegistrationIds)/2 + len(params.RotationBindingIds)/2 + len(params.TeamIds)/2 +
 		len(params.AccountIds)/2 + len(params.EntraTenantIds)/2 + len(params.KeyVaultConnectionIds)/2 +
 		len(params.KeyVaultIds)/2 + 1 + len(params.ClientSecretKeyIds)/2 + len(params.ClaimRequestIds)/2 +
-		len(params.MembershipRequestIds)/2 + len(params.InvitationIds)/2 + len(params.ExtraAddressIds)/2 +
+		len(params.TransferRequestIds)/2 + len(params.MembershipRequestIds)/2 + len(params.InvitationIds)/2 + len(params.ExtraAddressIds)/2 +
 		len(params.TeamSettingsIds)/2 + len(params.SubscriptionIds)/2; len(rows) != want {
 		t.Errorf("%d objects, want our %d", len(rows), want)
 	}

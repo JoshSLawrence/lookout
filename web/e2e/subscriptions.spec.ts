@@ -102,10 +102,14 @@ test("subscribe to a master list filter, and get emailed when a matching event h
     await dana.reload();
     await expect(status).toHaveText("6 app registrations", { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
-  await dana.getByRole("searchbox", { name: "Name contains" }).fill("HR Portal");
+  await dana.getByRole("searchbox", { name: "Search app registrations" }).fill("HR Portal");
+  await expect(status).toHaveText("1 of 6 app registrations · “HR Portal”");
   await dana.getByRole("button", { name: "More filters" }).click();
   await dana.getByRole("combobox", { name: "Expired client secrets" }).selectOption("no");
-  await expect(status).toHaveText("1 app registration · matching these filters");
+  // Of the 5 that have no expired client secret: Payroll API has.
+  await expect(status).toHaveText(
+    "1 of 5 app registrations · matching these filters · “HR Portal”",
+  );
   await dana.getByRole("link", { name: "Subscribe to this filter" }).click();
 
   // It opens her Notifications page with the Subscription pre-filled.
@@ -142,11 +146,13 @@ test("subscribe to a master list filter, and get emailed when a matching event h
     .fill(`https://e2e-${org.suffix.slice(-8)}.vault.azure.net/`);
   await binding.getByRole("button", { name: "Create and rotate" }).click();
   await expect(
-    page.getByRole("status").filter({ hasText: "Created contoso-hr-portal-client-secret." }),
+    page.getByRole("status").filter({
+      hasText: `Created e2e-${org.suffix.slice(-8)}.vault.azure.net / contoso-hr-portal-client-secret.`,
+    }),
   ).toBeVisible();
 
   // Dana, who isn't on the Team, is emailed through her Subscription.
   expect(await emailTo(request, "dana@fabrikam.example", "Rotated", org.name)).toBe(
-    "Rotated: Contoso HR Portal → contoso-hr-portal-client-secret",
+    `Rotated: Contoso HR Portal → e2e-${org.suffix.slice(-8)}.vault.azure.net / contoso-hr-portal-client-secret`,
   );
 });

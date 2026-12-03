@@ -101,7 +101,8 @@ test("the Overview shows each member their Teams, and the Requests they can act 
   await dana.goto(`/o/${org.slug}`);
   await expect(sections(dana)).toHaveText(["Your Teams", "Needs attention", "Organization"]);
   const row = dana.getByRole("main").getByRole("row", { name: new RegExp(team) });
-  await expect(row.getByRole("cell")).toHaveText([team, "Team owner", "0", "0", "0", "0", "1"]);
+  // Her role is words under the Team's name, in its cell.
+  await expect(row.getByRole("cell")).toHaveText([`${team}Team owner`, "0", "0", "0", "0", "1"]);
   await expect(requestsCard(dana, "Requests to decide")).toContainText(
     /1,\s*Waiting for your decision/,
   );

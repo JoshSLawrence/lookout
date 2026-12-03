@@ -6,6 +6,7 @@ import {
   openAccountPage,
   openInvitations,
   orgTab,
+  pageReady,
   signIn,
   unique,
 } from "./helpers";
@@ -18,7 +19,18 @@ test("a Platform operator creates an Organization and becomes its admin", async 
     .getByRole("link", { name: "Organizations" })
     .click();
   await expect(page.getByRole("heading", { name: "Operator console" })).toBeVisible();
-  await createOrganization(page, org);
+  // The one test that creates an Organization in the console: the rest use
+  // the API (createOrganization).
+  await page.getByRole("textbox", { name: "Name" }).fill(org.name);
+  await expect(page.getByRole("textbox", { name: "Slug" })).toHaveValue(org.slug);
+  await page.getByRole("button", { name: "Create Organization" }).click();
+  // The console lists every Organization, which a long-lived local database
+  // has many of.
+  const row = page.getByRole("row", { name: new RegExp(org.name) });
+  await expect(row).toContainText(org.slug, pageReady);
+  await row.getByRole("link", { name: `Open ${org.name}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
+  await expect(page.getByRole("heading", { name: org.name, level: 1 })).toBeVisible();
   await expect(page.getByText("Organization admin", { exact: true })).toBeVisible();
 
   await orgTab(page, "Audit log").click();

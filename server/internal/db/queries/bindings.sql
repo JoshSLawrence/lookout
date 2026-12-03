@@ -231,6 +231,8 @@ SELECT organization_id FROM rotation_bindings WHERE id = @id;
 -- connection of
 -- vault_connection_entra_tenant_id. A Key Vault connection may be in the same
 -- Entra tenant as an Entra connection, so a tenant alone says neither.
+-- registered_vault_name is its Registered vault's, which names it in the
+-- audit log, with its Key Vault secret's name.
 SELECT b.*,
     (b.rotation_started_at IS NOT NULL
         AND b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs))::boolean AS lease_active,
@@ -241,7 +243,8 @@ SELECT b.*,
     o.name AS organization_name, o.slug AS organization_slug,
     c.key_id AS current_key_id, c.end_at AS current_end_at,
     coalesce(v.key_vault_connection_id, b.vault_key_vault_connection_id) AS vault_connection_key_vault_id,
-    coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)::uuid AS vault_connection_entra_tenant_id
+    coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)::uuid AS vault_connection_entra_tenant_id,
+    v.name AS registered_vault_name
 FROM rotation_bindings b
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id

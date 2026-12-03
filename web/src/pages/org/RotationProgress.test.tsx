@@ -11,6 +11,9 @@ import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
 const name = "payments-api-secret";
+// Its name where its vault isn't in view, as in an accessible name or what
+// a screen reader hears: its vault's host first, as it's unregistered.
+const label = `contoso-payments.vault.azure.net / ${name}`;
 const app: AppRegistration = {
   id: "c1c1c1c1-0000-4000-8000-000000000001",
   entraTenantId: "aaaaaaaa-1111-4111-8111-111111111111",
@@ -138,7 +141,6 @@ function now(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
         appRegistration: app,
         note: emptyNote,
         clientSecretNotes: [],
-        clientSecretCleanups: [],
         canEditNotes: true,
         claimRequests: [],
         bindings: [b],
@@ -146,6 +148,7 @@ function now(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
         canExempt: false,
         rotationPropagationWaitSeconds: 600,
         canSeeActivity: false,
+        pendingTransfer: null,
         ...over,
       },
       () => {
@@ -161,7 +164,7 @@ function serve(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
     handlers.getOrganization(contoso),
     handlers.entraTenants({ entraTenants: [] }),
     handlers.teams({ teams: [] }),
-    handlers.claimRequests([]),
+    ...handlers.requests(),
     handlers.orgDefaults(builtinDefaults()),
     handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),
@@ -173,7 +176,10 @@ function serve(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
 async function show(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
   serve(b, over);
   renderApp(`/o/contoso/app-registrations/${app.id}`);
-  const row = (await screen.findByRole("link", { name })).closest("tr");
+  // Its link is named by the Key Vault secret's name, then its vault.
+  const row = (
+    await screen.findByRole("link", { name: (accessible) => accessible.startsWith(`${name}, `) })
+  ).closest("tr");
   if (!row) throw new Error("no row for the binding");
   return row;
 }
@@ -182,7 +188,8 @@ async function show(b: RotationBinding, over: Partial<AppRegistrationDetail> = {
 async function showPage(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
   serve(b, over);
   renderApp(`/o/contoso/app-registrations/${app.id}/bindings/${b.id}`);
-  await screen.findByRole("heading", { level: 1, name });
+  // Its title is the Key Vault secret's name, under the line naming its vault.
+  await screen.findByRole("heading", { level: 1, name: (h) => h.endsWith(` ${name}`) });
   return screen.getByRole("main");
 }
 
@@ -201,14 +208,14 @@ function said(card: HTMLElement, term: string) {
 }
 
 const force = (main: HTMLElement) =>
-  within(main).queryByRole("button", { name: `Force rotation of ${name}` });
+  within(main).queryByRole("button", { name: `Force rotation of ${label}` });
 const rotating = (main: HTMLElement) =>
-  within(main).queryByRole("button", { name: `Rotating ${name}` });
+  within(main).queryByRole("button", { name: `Rotating ${label}` });
 const writeNow = (el: HTMLElement) =>
-  within(el).queryByRole("button", { name: `Write now to ${name}` });
+  within(el).queryByRole("button", { name: `Write now to ${label}` });
 /** The button of a row's menu. It may be behind a dialog. */
 const more = (row: HTMLElement) =>
-  within(row).queryByRole("button", { name: `More actions for ${name}`, hidden: true });
+  within(row).queryByRole("button", { name: `More actions for ${label}`, hidden: true });
 const announced = () =>
   screen.getByRole("main", { hidden: true }).querySelector("[aria-live=polite]")?.textContent;
 /** What the app registration's page says an action did. */
@@ -216,7 +223,7 @@ const actionDone = () =>
   screen
     .queryAllByRole("status")
     .map((s) => s.textContent)
-    .find((text) => text.startsWith(`${name}: `));
+    .find((text) => text.startsWith(`${label}: `));
 
 /** Chooses from the row's menu. */
 async function choose(row: HTMLElement, item: string) {
@@ -369,7 +376,7 @@ describe("the self-updating table", () => {
     await poll();
     await within(row).findByText("Rotating", { selector: "span" });
     expect(announced()).toBe(
-      `${name}: Created the new client secret. Writes it to Key Vault at about ${formatTimeOfDay(writesAt)}.`,
+      `${label}: Created the new client secret. Writes it to Key Vault at about ${formatTimeOfDay(writesAt)}.`,
     );
 
     // Nothing new is nothing to announce again.
@@ -380,13 +387,13 @@ describe("the self-updating table", () => {
     now(asked);
     await poll();
     await waitFor(() => {
-      expect(announced()).toBe(`${name}: Writing the new client secret to Key Vault now.`);
+      expect(announced()).toBe(`${label}: Writing the new client secret to Key Vault now.`);
     });
 
     now(done);
     await poll();
     await waitFor(() => {
-      expect(announced()).toBe(`${name}: Rotated.`);
+      expect(announced()).toBe(`${label}: Rotated.`);
     });
     expect(row).not.toHaveTextContent(/Rotating|Key Vault/);
     await userEvent.click(more(row) as HTMLElement);
@@ -407,7 +414,7 @@ describe("the self-updating table", () => {
     now({ ...queued, consecutiveFailures: 1, lastError: "Lookout couldn't write it." });
     await poll();
     await waitFor(() => {
-      expect(announced()).toBe(`${name}: Rotation failed. Lookout couldn't write it.`);
+      expect(announced()).toBe(`${label}: Rotation failed. Lookout couldn't write it.`);
     });
   });
 
@@ -418,7 +425,7 @@ describe("the self-updating table", () => {
     now({ ...queued, consecutiveFailures: 1, lastError: said });
     await poll();
     await waitFor(() => {
-      expect(announced()).toBe(`${name}: Rotation failed. ${said}`);
+      expect(announced()).toBe(`${label}: Rotation failed. ${said}`);
     });
   });
 
@@ -562,7 +569,7 @@ describe("the self-updating table", () => {
   it("keeps the Repair dialog open once a reload says the binding isn't broken", async () => {
     const row = await show({ ...queued, state: "broken" });
     await choose(row, "Repair…");
-    const dialog = screen.getByRole("dialog", { name: `Repair ${name}` });
+    const dialog = screen.getByRole("dialog", { name: `Repair the Rotation binding ${label}` });
     now(waiting);
     await poll();
     await waitFor(() => {
@@ -633,7 +640,7 @@ describe("the self-updating table", () => {
     now(done);
     await poll();
     await waitFor(() => {
-      expect(announced()).toBe(`${name}: Rotated.`);
+      expect(announced()).toBe(`${label}: Rotated.`);
     });
     const live = screen.getByRole("main").querySelector("[aria-live=polite]");
     expect(live?.closest("[role=tabpanel], [hidden]")).toBeNull();
@@ -661,7 +668,7 @@ describe("Write now", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Write now" }));
     await waitFor(() => {
       expect(actionDone()).toBe(
-        `${name}: Writing now. Lookout writes it to Key Vault within a few seconds.`,
+        `${label}: Writing now. Lookout writes it to Key Vault within a few seconds.`,
       );
     });
     expect(sent).toEqual([waiting.id]);
@@ -749,7 +756,7 @@ describe("forcing a rotation", () => {
     const row = await show(idle);
     expect(await forceIt(row, false)).toBe("");
     expect(actionDone()).toMatch(
-      /^payments-api-secret: Rotation queued\. Lookout creates the client secret, waits about 10 minutes for Entra to accept it everywhere, then writes it to Key Vault\.$/,
+      /^contoso-payments\.vault\.azure\.net \/ payments-api-secret: Rotation queued\. Lookout creates the client secret, waits about 10 minutes for Entra to accept it everywhere, then writes it to Key Vault\.$/,
     );
   });
 
@@ -757,7 +764,7 @@ describe("forcing a rotation", () => {
     const row = await show(idle);
     expect(JSON.parse((await forceIt(row, true)) ?? "")).toEqual({ writeNow: true });
     expect(actionDone()).toMatch(
-      /^payments-api-secret: Rotation queued\. Lookout creates the client secret and writes it to Key Vault immediately\.$/,
+      /^contoso-payments\.vault\.azure\.net \/ payments-api-secret: Rotation queued\. Lookout creates the client secret and writes it to Key Vault immediately\.$/,
     );
     now(done);
     await poll();

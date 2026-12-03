@@ -4,13 +4,14 @@ import { KeyRound } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import {
-  ApiError,
   type AppRegistration,
   type AppRegistrationDetail,
   type EntraTenant,
   type ManagedClientSecret,
   type RotationBinding,
   type VaultHealth,
+  isNotFound,
+  loadFailed,
 } from "../../api/client";
 import {
   appRegistrationQuery,
@@ -29,6 +30,7 @@ import {
   stillWorks,
   whyNotRotatable,
 } from "../../bindings";
+import { bindingLabel } from "../../bindingNames";
 import { ExpiryPill } from "../../components/AppRegistrationParts";
 import { BindingStatePills } from "../../components/BindingState";
 import {
@@ -55,6 +57,7 @@ import {
   EmptyState,
   ErrorAlert,
   Loading,
+  Name,
   PageHeader,
   Pill,
   Section,
@@ -101,9 +104,7 @@ export function BindingPage() {
 
   // A reload that fails for a moment, as one of many while a rotation runs may,
   // leaves the page, and any dialog open on it, as it was.
-  const failed = [binding, detail].find(
-    (q) => q.isError && (q.data === undefined || isNotFound(q.error)),
-  );
+  const failed = [binding, detail].find(loadFailed);
   if (failed) {
     return (
       <main className={`${pageWidth} py-8`}>
@@ -138,10 +139,6 @@ export function BindingPage() {
   );
 }
 
-function isNotFound(error: Error | null): boolean {
-  return error instanceof ApiError && error.status === 404;
-}
-
 function BindingView({
   orgSlug,
   binding: b,
@@ -165,6 +162,17 @@ function BindingView({
     enabled: isAdmin && b.registeredVault !== null,
   }).data?.vault;
   const defaults = useQuery(orgDefaultsQuery(orgSlug));
+  const teamId = app.teamId ?? "";
+  // Only the Team's members and Organization admins may list them.
+  const vaults = useQuery({
+    ...teamKeyVaultsQuery(orgSlug, teamId),
+    enabled: teamId !== "" && (detail.canManageBindings || detail.canSeeActivity),
+  });
+  // An Organization that doesn't use Registered vaults has no use for the
+  // word.
+  const usesRegisteredVaults =
+    vaults.data !== undefined &&
+    (vaults.data.vaults.length > 0 || !vaults.data.unregisteredVaultsAllowed);
   const blocked = whyNotRotatable(app, tenant);
   const canManage = detail.canManageBindings && !blocked;
   // Deleting asks nothing of Entra, so it's there whatever blocks the rest.
@@ -187,7 +195,20 @@ function BindingView({
   return (
     <main className={`${pageWidth} py-8`}>
       <PageHeader
-        title={<span className="[overflow-wrap:anywhere]">{b.keyVaultSecretName}</span>}
+        // Vault first: a Key Vault secret's name is unique only in its vault.
+        above={
+          <>
+            Key Vault{" "}
+            <BindingVault
+              orgSlug={orgSlug}
+              binding={b}
+              isAdmin={isAdmin}
+              usesRegisteredVaults={usesRegisteredVaults}
+            />
+          </>
+        }
+        title={b.keyVaultSecretName}
+        identifier
         pills={
           <>
             <BindingStatePills binding={b} />
@@ -210,11 +231,7 @@ function BindingView({
         }
         description={
           <span className="[overflow-wrap:anywhere]">
-            Rotation binding on <AppLink orgSlug={orgSlug} app={app} />, writing to{" "}
-            {b.registeredVault?.name ?? (
-              <span className="font-mono text-[0.92em]">{vaultHost(b.vaultUri)}</span>
-            )}
-            .
+            Rotation binding on <AppLink orgSlug={orgSlug} app={app} />
           </span>
         }
         actions={
@@ -279,7 +296,7 @@ function BindingView({
           {b.awaitingFirstClientSecret && !b.rotation && (
             <Callout className="mb-3">
               <p>
-                This Rotation binding has no client secret yet. Nothing is in the vault from it.
+                This Rotation binding has no client secret yet.
                 {b.lastError &&
                   (canManage
                     ? " Force a rotation once the cause below is fixed."
@@ -326,23 +343,17 @@ function BindingView({
         </div>
 
         <aside
-          aria-label={`About ${b.keyVaultSecretName}`}
+          aria-label={`About ${bindingLabel(b)}`}
           className="grid min-w-0 items-start gap-4 min-[640px]:max-[1024px]:grid-cols-2 min-[1024px]:sticky min-[1024px]:top-16"
         >
-          <DetailsCard
-            orgSlug={orgSlug}
-            binding={b}
-            detail={detail}
-            isAdmin={isAdmin}
-            health={vault?.health}
-          />
+          <DetailsCard orgSlug={orgSlug} binding={b} detail={detail} health={vault?.health} />
           <NoteCard
             orgSlug={orgSlug}
             appRegistrationId={app.id}
             bindingId={b.id}
             note={b.note}
             canEdit={detail.canEditNotes}
-            label={`Note on the Rotation binding ${b.keyVaultSecretName}`}
+            label={`Note on the Rotation binding ${bindingLabel(b)}`}
           />
         </aside>
       </div>
@@ -360,11 +371,6 @@ function AppLink({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
       {app.displayName}
     </Link>
   );
-}
-
-/** A vault URI's host, such as contoso-prod.vault.azure.net. */
-function vaultHost(uri: string): string {
-  return uri.replace(/^https:\/\//, "").replace(/\/$/, "");
 }
 
 /** When it rotates, how far one in progress is, and who hears of it. */
@@ -503,7 +509,7 @@ function ClientSecretsSection({
                 : undefined}
           </EmptyState>
         ) : (
-          <Table head={columns} label={`Client secrets of ${b.keyVaultSecretName}`}>
+          <Table head={columns} label={`Client secrets of ${bindingLabel(b)}`}>
             {secrets.map((s) => {
               const superseded = s !== b.currentClientSecret;
               const props = { secret: s, superseded, gone: !superseded && currentIsGone(b) };
@@ -591,8 +597,15 @@ function SecretName({
             "; restart apps reading the vault at startup."}
         </div>
       )}
+      {/* At most two lines, as a failed rotation's error is: the whole of it
+          is in its title. */}
       {s.cleanupError && (
-        <p className="mt-0.5 text-xs text-danger">Last cleanup failed: {s.cleanupError}</p>
+        <p
+          title={`Last cleanup failed: ${s.cleanupError}`}
+          className="mt-0.5 line-clamp-2 text-xs [overflow-wrap:anywhere] text-danger"
+        >
+          Last cleanup failed: {s.cleanupError}
+        </p>
       )}
     </>
   );
@@ -639,69 +652,66 @@ function SecretExpiry({ secret: s, superseded, gone }: SecretProps) {
   );
 }
 
-/** Where it writes, and what it belongs to, for the rail. */
+/**
+ * Where it writes, and what it belongs to, for the rail. Its vault's name
+ * and its own are in the header, so the rail starts with the vault's URI.
+ */
 function DetailsCard({
   orgSlug,
   binding: b,
   detail,
-  isAdmin,
   health,
 }: {
   orgSlug: string;
   binding: RotationBinding;
   detail: AppRegistrationDetail;
-  isAdmin: boolean;
   /** How its Registered vault is doing, for those who may see it. */
   health?: VaultHealth;
 }) {
   const app = detail.appRegistration;
-  const teamId = app.teamId ?? "";
-  // Only the Team's members and Organization admins may list them.
-  const vaults = useQuery({
-    ...teamKeyVaultsQuery(orgSlug, teamId),
-    enabled: teamId !== "" && (detail.canManageBindings || detail.canSeeActivity),
-  });
-  // An Organization that doesn't use Registered vaults has no use for the
-  // word.
-  const usesRegisteredVaults =
-    vaults.data !== undefined &&
-    (vaults.data.vaults.length > 0 || !vaults.data.unregisteredVaultsAllowed);
   return (
     <Card title="Details">
       <DefinitionList
         layout="stack"
         items={[
-          { term: "Key Vault secret", detail: <code>{b.keyVaultSecretName}</code> },
           {
-            term: "Vault",
+            term: "Vault URI",
             detail: (
               <>
-                <BindingVault
-                  orgSlug={orgSlug}
-                  binding={b}
-                  isAdmin={isAdmin}
-                  usesRegisteredVaults={usesRegisteredVaults}
-                />
+                <span className="font-mono text-xs">{b.vaultUri}</span>
                 {health && (
-                  <span className="my-1 block">
+                  <>
+                    {" "}
                     <HealthPill health={health} />
-                  </span>
+                  </>
                 )}
-                <span className="block font-mono text-xs [overflow-wrap:anywhere]">
-                  {b.vaultUri}
-                </span>
               </>
             ),
           },
           {
             term: "App registration",
             detail: (
-              <>
+              <Name>
                 <AppLink orgSlug={orgSlug} app={app} />
-                {app.teamName !== null && <span className="text-fg-3"> · {app.teamName}</span>}
-              </>
+              </Name>
             ),
           },
+          app.teamId !== null && app.teamName !== null
+            ? {
+                term: "Team",
+                detail: (
+                  <Name>
+                    <Link
+                      to="/o/$orgSlug/teams/$teamId"
+                      params={{ orgSlug, teamId: app.teamId }}
+                      className={dataLinkStyles}
+                    >
+                      {app.teamName}
+                    </Link>
+                  </Name>
+                ),
+              }
+            : null,
           // Where each of its values comes from: the Organization, its
           // Team or itself.
           ...rotationValueNames.map(([key, name]) => ({

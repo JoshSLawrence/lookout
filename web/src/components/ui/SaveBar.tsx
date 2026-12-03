@@ -18,7 +18,10 @@ export interface SaveBarProblem {
  * last child. It's on the page only while something isn't saved, and for a
  * few seconds after a save, so no Save is ever greyed out. It sticks to the
  * bottom of the window while the form is on screen, at every width, and
- * rests at the form's end once that's reached.
+ * rests at the form's end once that's reached. The 20px above it is its
+ * form's, not a margin of its own: a sticky box can't take its margin past
+ * its form's top, so with one it couldn't show whole until the form had
+ * shown its height and the margin.
  *
  * Changed, it has the count, Discard and Save, which is the form's submit
  * button. Saving, Save keeps focus and Discard is disabled. Saved, it says
@@ -29,7 +32,9 @@ export interface SaveBarProblem {
 export function SaveBar({
   count,
   saving = false,
+  checking = false,
   saved,
+  savedNote,
   problem,
   conflict,
   onDiscard,
@@ -40,8 +45,15 @@ export function SaveBar({
   /** How many settings differ from what's saved. */
   count: number;
   saving?: boolean;
+  /**
+   * Whether the save is still checking before it sends anything, such as
+   * while a dry run's question is open: "Checking 3 changes…".
+   */
+  checking?: boolean;
   /** How many changes the last Save saved, while it says so. */
   saved?: number;
+  /** What follows "Saved 3 changes.", such as how many extra addresses it blocked. */
+  savedNote?: string;
   problem?: SaveBarProblem;
   /** Someone else saved first: the problem says who, and this is the one way on. */
   conflict?: boolean;
@@ -61,7 +73,7 @@ export function SaveBar({
       aria-label="Unsaved changes"
       data-save-bar=""
       className={cx(
-        "sticky bottom-[calc(8px+env(safe-area-inset-bottom))] z-20 mt-5 flex animate-bar-in flex-wrap items-center gap-x-2.5 gap-y-2 rounded-lg border border-border-strong bg-surface py-2 pr-2 pl-3 shadow-md sm:bottom-[calc(12px+env(safe-area-inset-bottom))] sm:py-2.5 sm:pr-3 sm:pl-4",
+        "sticky bottom-[calc(8px+env(safe-area-inset-bottom))] z-20 flex animate-bar-in flex-wrap items-center gap-x-2.5 gap-y-2 rounded-lg border border-border-strong bg-surface py-2 pr-2 pl-3 shadow-md sm:bottom-[calc(12px+env(safe-area-inset-bottom))] sm:py-2.5 sm:pr-3 sm:pl-4",
         className,
       )}
     >
@@ -81,7 +93,9 @@ export function SaveBar({
           className="flex min-h-[34px] min-w-0 flex-auto items-center gap-2 text-[13.5px] font-medium text-success-soft-fg"
         >
           <CircleCheck aria-hidden size={16} className="shrink-0" />
-          Saved {changes(saved)}.
+          <span>
+            Saved {changes(saved)}.{savedNote ? ` ${savedNote}` : ""}
+          </span>
         </p>
       ) : (
         <>
@@ -90,7 +104,7 @@ export function SaveBar({
             className="flex min-w-0 flex-auto items-center text-[13.5px] font-medium text-fg"
           >
             {saving ? (
-              `Saving ${changes(count)}…`
+              `${checking ? "Checking" : "Saving"} ${changes(count)}…`
             ) : (
               <>
                 <span
@@ -113,7 +127,8 @@ export function SaveBar({
                   type="submit"
                   variant="primary"
                   loading={saving}
-                  loadingLabel="Saving…"
+                  // Nothing is sent while it checks, so it doesn't say it's saving.
+                  loadingLabel={checking ? "Checking…" : "Saving…"}
                   keepFocus
                   aria-describedby={messageId}
                 >

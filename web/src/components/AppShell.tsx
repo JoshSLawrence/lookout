@@ -114,25 +114,28 @@ export function AppShell({
           </LeaveGuardsContext>
         </div>
         <RadixDialog.Portal>
-          <RadixDialog.Overlay
-            data-testid="drawer-scrim"
-            className="fixed inset-0 z-50 bg-scrim data-[state=open]:animate-fade-in min-[860px]:hidden"
-          />
-          <RadixDialog.Content
-            aria-describedby={undefined}
-            // Following a link in it, to a page or another Organization,
-            // closes it. Its menus are portals, but their clicks bubble here
-            // through React.
-            onClick={(e) => {
-              if (e.target instanceof Element && e.target.closest("a[href]")) {
-                setDrawerOpen(false);
-              }
-            }}
-            className="fixed inset-y-0 left-0 z-50 w-[280px] max-w-[85vw] border-r border-border shadow-lg data-[state=open]:animate-drawer-in min-[860px]:hidden"
-          >
-            <RadixDialog.Title className="sr-only">Navigation</RadixDialog.Title>
-            {sidebar}
-          </RadixDialog.Content>
+          {/* Its scrim and itself in one element of the body, as a Dialog's are (ui/Dialog.tsx). */}
+          <div>
+            <RadixDialog.Overlay
+              data-testid="drawer-scrim"
+              className="fixed inset-0 z-50 bg-scrim data-[state=open]:animate-fade-in min-[860px]:hidden"
+            />
+            <RadixDialog.Content
+              aria-describedby={undefined}
+              // Following a link in it, to a page or another Organization,
+              // closes it. Its menus are portals, but their clicks bubble here
+              // through React.
+              onClick={(e) => {
+                if (e.target instanceof Element && e.target.closest("a[href]")) {
+                  setDrawerOpen(false);
+                }
+              }}
+              className="fixed inset-y-0 left-0 z-50 w-[280px] max-w-[85vw] border-r border-border shadow-lg data-[state=open]:animate-drawer-in min-[860px]:hidden"
+            >
+              <RadixDialog.Title className="sr-only">Navigation</RadixDialog.Title>
+              {sidebar}
+            </RadixDialog.Content>
+          </div>
         </RadixDialog.Portal>
       </RadixDialog.Root>
     </div>

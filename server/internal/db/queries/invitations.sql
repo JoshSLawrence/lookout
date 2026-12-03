@@ -18,13 +18,6 @@ SELECT EXISTS (
       AND lower(accounts.upn) = lower(sqlc.arg(email)::text)
 )::boolean;
 
--- name: ListInvitations :many
-SELECT invitations.*, inviter.display_name AS invited_by_name
-FROM invitations
-JOIN accounts inviter ON inviter.id = invitations.invited_by
-WHERE invitations.organization_id = $1
-ORDER BY invitations.created_at DESC, invitations.id;
-
 -- name: GetInvitation :one
 SELECT invitations.*, inviter.display_name AS invited_by_name
 FROM invitations
@@ -94,3 +87,9 @@ SELECT (
           AND lower(email) = lower(sqlc.narg(upn)::text)
     )
 )::boolean;
+
+-- name: CountPendingInvitations :one
+-- The Organization's pending Invitations that haven't expired, by the
+-- partial index of its pending ones.
+SELECT count(*) AS pending FROM invitations
+WHERE organization_id = sqlc.arg(organization_id)::uuid AND status = 'pending' AND expires_at > now();

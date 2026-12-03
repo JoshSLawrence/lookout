@@ -1,5 +1,6 @@
 import type { AppRegistrationFilters } from "../../api/client";
 import { managements } from "../../labels";
+import { cutToMaxLength } from "../../search";
 
 /**
  * The master list's filters and sort, as they live in the URL so a filtered
@@ -70,7 +71,8 @@ export function validateMasterListSearch(search: Record<string, unknown>): Maste
   const team = asUUID(search.teamId);
   if (team) out.teamId = team;
   if (typeof search.name === "string" || typeof search.name === "number") {
-    const name = String(search.name).trim().slice(0, 200);
+    // The one search's 200 characters, counted as the server counts them.
+    const name = cutToMaxLength(String(search.name)).trim();
     if (name) out.name = name;
   }
   for (const key of yesNoKeys) {
@@ -91,7 +93,13 @@ export function validateMasterListSearch(search: Record<string, unknown>): Maste
   if (management.length > 0) out.management = management;
   const state = bindingStates.find((s) => s === search.bindingState);
   if (state) out.bindingState = state;
-  if (typeof search.sort === "string" && sorts.has(search.sort) && search.sort !== "name") {
+  // By name is the order with no sort, but for a search, which is then
+  // best match first: so sort=name is kept only with one.
+  if (
+    typeof search.sort === "string" &&
+    sorts.has(search.sort) &&
+    (search.sort !== "name" || out.name !== undefined)
+  ) {
     out.sort = search.sort as MasterListSearch["sort"];
   }
   if (search.order === "desc") out.order = "desc";

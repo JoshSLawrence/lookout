@@ -4,7 +4,11 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { EntraTenant, Subscription, Team } from "../../api/client";
-import { draftFromMasterList, validateSubscriptionDraft } from "../../subscriptions";
+import {
+  draftFromMasterList,
+  unmappedFilterReason,
+  validateSubscriptionDraft,
+} from "../../subscriptions";
 import { contoso, handlers, manyTeams, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -133,6 +137,7 @@ describe("turning the master list's filters into a Subscription", () => {
         "deleted_in_entra",
       ],
       unmapped: [
+        "nameSearch",
         "hasUnmanagedClientSecrets",
         "minClientSecrets",
         "maxClientSecrets",
@@ -170,13 +175,28 @@ describe("turning the master list's filters into a Subscription", () => {
     ).toEqual(draft);
   });
 
+  it("says that a search becomes a pattern, which follows other app registrations", () => {
+    // In the master list, "api payroll" finds Payroll API, and part of an
+    // application ID finds its app registration; the pattern finds neither.
+    for (const name of ["api payroll", tenant.tenantId.slice(0, 13), "pay"]) {
+      const draft = draftFromMasterList({ name });
+      expect(draft.appRegistrationNamePattern).toBe(`*${name}*`);
+      expect(draft.unmapped).toEqual(["nameSearch"]);
+    }
+    expect(unmappedFilterReason.nameSearch).toBe(
+      "The master list’s search becomes a pattern for the name, which matches its words only in the order typed. The pattern ignores the application (client) ID, and doesn’t ignore accents.",
+    );
+    // With no search, nothing to say.
+    expect(draftFromMasterList({ claimed: false }).unmapped).toBeUndefined();
+  });
+
   it("says when the name's * or a disagreeing Team filter changes the meaning", () => {
     expect(draftFromMasterList({ name: "a*b", managed: false, claimed: true })).toEqual({
       subscribe: true,
       appRegistrationNamePattern: "*a*b*",
       managed: false,
       eventKinds: ["expiry_warning", "expired"],
-      unmapped: ["nameWildcard", "claimed"],
+      unmapped: ["nameSearch", "nameWildcard", "claimed"],
     });
     // No filters: everything.
     expect(draftFromMasterList({}).eventKinds).toHaveLength(9);
@@ -251,6 +271,9 @@ describe("turning the master list's filters into a Subscription", () => {
     const form = await screen.findByRole("form", { name: "New Subscription" });
     expect(window.location.pathname).toBe("/o/contoso/notifications");
     expect(screen.getByText(/“Expiring within” is a window from today/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/The master list’s search becomes a pattern for the name/),
+    ).toBeInTheDocument();
     expect(within(form).getByRole("checkbox", { name: "Contoso production" })).toBeChecked();
     expect(
       within(form).getByRole("textbox", { name: "App registration name pattern" }),
@@ -293,7 +316,7 @@ describe("choosing Teams for a Subscription", () => {
     server.use(
       handlers.teams({ teams }),
       handlers.teamsById(teams),
-      handlers.claimRequests([]),
+      ...handlers.requests(),
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
       handlers.mySubscriptions({ subscriptions: [] }),
       handlers.createMySubscription(subscription(), (r) => {
@@ -312,9 +335,8 @@ describe("choosing Teams for a Subscription", () => {
     // Another is found by name and added.
     const search = within(form).getByRole("combobox", { name: "Find a Team" });
     // A word of Team 0550 to 0559 starts with "055", so they come first,
-    // then Team 0055, which contains it, then 14 with its letters in order.
-    // Those chosen aren't offered again, nor counted. The list opens in a
-    // popover, outside the form.
+    // then Team 0055, which contains it. Those chosen aren't offered
+    // again, nor counted. The list opens in a popover, outside the form.
     await userEvent.type(search, "055");
     expect(await screen.findByRole("option", { name: "Team 0551" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Team 0550" })).toBeNull();
@@ -328,7 +350,7 @@ describe("choosing Teams for a Subscription", () => {
     );
     expect(
       await within(form).findByText(
-        "Showing 8 of 23 Teams. Type more of a name to find the others.",
+        "Showing 8 of 10 Teams. Type more of a name to find the others.",
       ),
     ).toBeInTheDocument();
     await userEvent.clear(search);
@@ -349,7 +371,7 @@ describe("choosing Teams for a Subscription", () => {
     useOrg();
     server.use(
       handlers.teamsById([]),
-      handlers.claimRequests([]),
+      ...handlers.requests(),
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
       handlers.mySubscriptions({ subscriptions: [] }),
     );
@@ -714,32 +736,18 @@ describe("My Subscriptions", () => {
 });
 
 describe("a Team page", () => {
-  /** What the Team page's rail loads. */
-  function useTeamRail(canManage: boolean) {
+  /** What the Team page loads besides the Team: At a glance and tab counts. */
+  function useTeamPage() {
     server.use(
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
       // What the Team page counts of them: nothing.
       handlers.emptySummary(),
-      handlers.teamDigest({
-        cadence: "off",
-        time: "08:00",
-        weekday: "monday",
-        timeZone: "UTC",
-        nextDigestAt: null,
-        canManage,
-        canSendToSelf: canManage,
-        recipients: 3,
-        members: 3,
-        membersReceiving: 3,
-        extraAddresses: 0,
-        sendsToRecipientsLeft: canManage ? 3 : null,
-      }),
     );
   }
 
   it("has no Subscriptions tab, even for those who manage the Team: Teams have no Subscriptions", async () => {
     useOrg();
-    useTeamRail(true);
+    useTeamPage();
     server.use(
       handlers.team(payments),
       handlers.teamMembers({ members: [] }),
@@ -760,7 +768,7 @@ describe("a Team page", () => {
 
   it("has no Subscriptions tab for a Team member who can't manage the Team", async () => {
     useOrg();
-    useTeamRail(false);
+    useTeamPage();
     server.use(
       handlers.team({ ...payments, myRole: "member", canManage: false }),
       handlers.teamMembers({ members: [] }),

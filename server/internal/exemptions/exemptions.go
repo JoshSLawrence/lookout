@@ -38,7 +38,6 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/expiredcleanup"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -179,11 +178,6 @@ func (s *Service) Set(ctx context.Context, m tenancy.Membership, t Target, set S
 			d["from"] = settingsDetails(old.Reason, old.ExpiryWarnings)
 			d["to"] = settingsDetails(set.Reason, set.ExpiryWarnings)
 		} else {
-			// Exempt, it's no Expired client secret to clean up (D16), and
-			// an exemption on the app registration covers all of them.
-			if err := expiredcleanup.Yield(ctx, q, t.AppRegistrationID, c.target.KeyID); err != nil {
-				return err
-			}
 			created = true
 			saved, err = q.InsertExemption(ctx, dbq.InsertExemptionParams{
 				OrganizationID: m.OrgID, AppRegistrationID: t.AppRegistrationID, KeyID: c.target.KeyID, TeamID: *c.target.TeamID,
@@ -297,16 +291,13 @@ func (s *Service) change(ctx context.Context, m tenancy.Membership, t Target, se
 		return err
 	}
 	return s.inTx(ctx, func(q *dbq.Queries) error {
-		access, err := tenancy.LockTeam(ctx, q, m, *first.TeamID)
+		access, err := tenancy.LockTeamManager(ctx, q, m, *first.TeamID)
 		if errors.Is(err, tenancy.ErrTeamNotFound) {
 			// Deleted meanwhile, releasing its claims.
 			return ErrNotClaimed
 		}
 		if err != nil {
 			return err
-		}
-		if !access.CanManage() {
-			return tenancy.ErrForbidden
 		}
 		if _, err := q.LockAppRegistrationForClaim(ctx, dbq.LockAppRegistrationForClaimParams{OrganizationID: m.OrgID, ID: t.AppRegistrationID}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

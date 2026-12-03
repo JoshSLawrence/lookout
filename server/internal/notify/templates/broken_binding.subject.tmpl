@@ -1,1 +1,1 @@
-Broken binding: {{.AppRegistrationName}} → {{.KeyVaultSecretName}}
+Broken binding: {{.AppRegistrationName}} → {{binding .RegisteredVault .VaultURI .KeyVaultSecretName}}

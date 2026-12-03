@@ -2,6 +2,7 @@ import type { LinkProps } from "@tanstack/react-router";
 
 import type { ActivityOf } from "./api/queries";
 import type { AuditEntry, AuditObject, AuditPage } from "./api/client";
+import { bulkResultPage } from "./bulkActions";
 import { connectionPage } from "./connectionPages";
 import type { AuditName, AuditSentence } from "./labels";
 
@@ -20,12 +21,14 @@ export const auditObjectKind: Record<AuditObject["type"], string> = {
   mail_connection: "Mail connection",
   client_secret: "client secret",
   claim_request: "claim request",
+  transfer_request: "transfer request",
   membership_request: "Membership request",
   invitation: "Invitation",
   extra_address: "extra address",
   team_settings: "Team settings",
   organization: "Organization",
   subscription: "Subscription",
+  bulk_action: "bulk action",
 };
 
 /** The most links a sentence has: more would run together. */
@@ -138,6 +141,7 @@ export function auditNamePage(
     // to its kind and Team (#294, D12). A deleted Team's are still there,
     // with no Team to filter by, so a Team that's gone isn't the filter.
     case "claim_request":
+    case "transfer_request":
     case "membership_request": {
       const team = name.teamId;
       return {
@@ -145,7 +149,12 @@ export function auditNamePage(
         params: { orgSlug },
         search: {
           tab: "decided",
-          kind: name.type === "claim_request" ? "claim" : "membership",
+          kind:
+            name.type === "claim_request"
+              ? "claim"
+              : name.type === "transfer_request"
+                ? "transfer"
+                : "membership",
           ...(team !== undefined && objects.has({ type: "team", id: team })
             ? { teamId: team }
             : {}),
@@ -179,6 +188,17 @@ export function auditNamePage(
       }
     case "subscription":
       return { to: "/o/$orgSlug/notifications", params: { orgSlug }, hash: "subscriptions" };
+    // Its result page, where its list is. A Team's members' is under the
+    // Team while it's there, and under Members once it's gone.
+    case "bulk_action":
+      if (name.bulkAction === undefined) return undefined;
+      return bulkResultPage(orgSlug, {
+        id: name.id,
+        action: name.bulkAction,
+        ...(name.teamId !== undefined && objects.has({ type: "team", id: name.teamId })
+          ? { teamId: name.teamId }
+          : {}),
+      });
     default:
       return undefined;
   }

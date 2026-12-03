@@ -70,9 +70,14 @@ func rotationOverrideJSON(o tenancy.RotationOverride) api.RotationOverride {
 	if o.KeyVaultSecretName != "" {
 		name = &o.KeyVaultSecretName
 	}
+	var vault *api.BindingRegisteredVault
+	if o.RegisteredVaultID != nil && o.RegisteredVault != nil {
+		vault = &api.BindingRegisteredVault{Id: *o.RegisteredVaultID, Name: *o.RegisteredVault}
+	}
 	return api.RotationOverride{
 		Kind: api.RotationOverrideKind(o.Kind), Id: o.ID, AppRegistrationId: o.AppRegistrationID,
 		AppRegistration: o.AppRegistration, KeyVaultSecretName: name,
+		VaultUri: o.VaultURI, RegisteredVault: vault,
 		Field: api.RotationOverrideField(o.Field), Days: o.Days,
 	}
 }

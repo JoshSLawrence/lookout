@@ -9,8 +9,9 @@ import {
   orgQuery,
   teamSearchQuery,
 } from "../api/queries";
+import { MAX_SEARCH_LENGTH } from "../search";
 import { useDebounced } from "../useDebounced";
-import { Combobox, ErrorAlert } from "./ui";
+import { Combobox, ErrorAlert, Highlight } from "./ui";
 
 /** How long Team search waits for typing to stop before searching. */
 export const TEAM_SEARCH_DEBOUNCE_MS = 250;
@@ -44,6 +45,11 @@ type TeamSearchMode =
  * something is typed, or on ↓ or the chevron. An Organization can have more
  * Teams than the API lists at once, so every Team picker searches, a few
  * Teams at a time, rather than listing them all.
+ *
+ * It matches by the one search's rules (lists-at-scale.md §5): every word
+ * typed, in any order, ignoring case and accents, each marked where it
+ * matched. When nothing matches 4 characters or more, the closest Teams are
+ * listed instead, unmarked, and it says so.
  */
 export function TeamSearch({
   orgSlug,
@@ -103,15 +109,19 @@ export function TeamSearch({
   });
   const source = owned ? mine : search;
 
-  // The Teams to offer, at most TEAM_SEARCH_LIMIT, and how many match.
+  // The Teams to offer, at most TEAM_SEARCH_LIMIT, how many match, and
+  // whether they're only close to what was typed, as none matches.
   let found: TeamRef[] = [];
   let total = 0;
+  let close = false;
   if (ready && source.data) {
     const page = source.data;
     const kept = page.teams.filter((t) => (!owned || t.canManage) && !exclude?.has(t.id));
     found = kept.slice(0, TEAM_SEARCH_LIMIT);
-    // Those left out don't count, as far as this page shows them.
-    total = owned ? kept.length : page.total - (page.teams.length - kept.length);
+    close = page.closeMatches && found.length > 0;
+    // Those left out don't count, as far as this page shows them. Close
+    // matches aren't counted.
+    total = close ? 0 : owned ? kept.length : page.total - (page.teams.length - kept.length);
   }
   // The chosen Team is listed first.
   const teams: TeamRef[] = value
@@ -125,17 +135,20 @@ export function TeamSearch({
   const pending = loading && error === null && !org.isError;
   const more = teams.length < total;
   const showing = `Showing ${String(teams.length)} of ${String(total)} Teams. Type more of a name to find the others.`;
+  const closeLine = `Nothing matches “${settled}” exactly. These are close.`;
   const none = searchFor === "" ? "No Teams to choose from." : `No Teams match “${settled}”.`;
   let message: string | undefined;
   if (teams.length === 0) message = loading ? "Searching…" : total === 0 ? none : undefined;
   const announcement =
     !open || loading || error
       ? ""
-      : total === 0
-        ? none
-        : more
-          ? showing
-          : `${String(total)} ${total === 1 ? "Team matches" : "Teams match"}.`;
+      : close
+        ? closeLine
+        : total === 0
+          ? none
+          : more
+            ? showing
+            : `${String(total)} ${total === 1 ? "Team matches" : "Teams match"}.`;
 
   return (
     <Combobox
@@ -147,7 +160,14 @@ export function TeamSearch({
         // Changing the chosen Team's name clears the choice.
         if (!mode.clearOnPick && mode.value) mode.onChange(undefined);
       }}
-      options={teams.map((t) => ({ id: t.id, label: t.name }))}
+      options={teams.map((t) => ({
+        id: t.id,
+        label: t.name,
+        // The chosen Team, listed first, is marked only if it matches.
+        content: (
+          <Highlight text={t.name} query={settled} closeMatch={close && t.id !== value?.id} />
+        ),
+      }))}
       chosenId={value?.id}
       picked={picked}
       onPick={(o) => {
@@ -160,11 +180,11 @@ export function TeamSearch({
       busy={teams.length > 0 && loading}
       pending={pending}
       message={message}
-      footer={more ? showing : undefined}
+      footer={close ? closeLine : more ? showing : undefined}
       announcement={announcement}
       placeholder="Search Teams"
-      // The API takes at most 100 characters.
-      maxLength={100}
+      // The one search's most.
+      maxLength={MAX_SEARCH_LENGTH}
       showLabel="Show Teams"
     >
       <ErrorAlert error={error} />

@@ -36,6 +36,8 @@ import { HomePage } from "./pages/HomePage";
 import { NotFoundPage, UnmatchedNotFoundPage } from "./pages/NotFoundPage";
 import { AppRegistrationPage } from "./pages/org/AppRegistrationPage";
 import { AppRegistrationsPage } from "./pages/org/AppRegistrationsPage";
+import { BulkActionCrumb, BulkActionPage } from "./pages/org/BulkActionPage";
+import { validateBulkActionSearch, type BulkActionSearch } from "./pages/org/bulkActionSearch";
 import { BindingPage } from "./pages/org/BindingPage";
 import { DeliveriesPage } from "./pages/org/DeliveriesPage";
 import { EntraTenantPage } from "./pages/org/EntraTenantPage";
@@ -219,6 +221,17 @@ const rotationBindingRoute = createRoute({
   component: BindingPage,
 });
 
+// A bulk action's result page (bulk-actions.md §9.3): its rows, filtered by
+// outcome in the URL. Its crumb is the list it came from.
+const bulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: appRegistrationsRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
+});
+
 // The member directory and the Invitations, for Organization admins, in
 // tabs. The open tab lives in the URL, so a link can open Invitations.
 const membersRoute = createRoute({
@@ -246,12 +259,45 @@ const teamsRoute = createRoute({
   component: TeamsPage,
 });
 
+// A Delete of Teams' result page (bulk-actions.md slice 7), the same page,
+// whose crumb is the Teams list it came from.
+const teamBulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/teams/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: teamsRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
+});
+
 const teamRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/teams/$teamId",
   staticData: { crumb: TeamCrumb, crumbParent: teamsRoute },
   validateSearch: (search: Record<string, unknown>): TeamSearch => validateTeamSearch(search),
   component: TeamPage,
+});
+
+// A Remove's, a Revoke's or a Resend's result page (bulk-actions.md slice
+// 8), the same page: under Members, whose crumb it is, for the directory's
+// and the Invitations'; under the Team, for a Team's members', as a Team
+// owner who isn't an Organization admin can't open Members.
+const membersBulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/members/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: membersRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
+});
+
+const teamMembersBulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/teams/$teamId/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: teamRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
 });
 
 // Invitations were a page of their own; they're now a tab of Members.
@@ -473,6 +519,17 @@ const requestsRoute = createRoute({
   component: RequestsPage,
 });
 
+// An Approve's, a Deny's or a Cancel's result page (bulk-actions.md slice
+// 6), the same page, whose crumb is the Requests view it came from.
+const requestBulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/requests/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: requestsRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
+});
+
 // The audit log. Its filters live in the URL, so a filtered log can be
 // shared.
 const orgAuditRoute = createRoute({
@@ -557,10 +614,14 @@ export const routeTree = rootRoute.addChildren([
       appRegistrationsRoute,
       appRegistrationRoute,
       rotationBindingRoute,
+      bulkActionRoute,
       membersRoute,
       memberRoute,
+      membersBulkActionRoute,
       teamsRoute,
+      teamBulkActionRoute,
       teamRoute,
+      teamMembersBulkActionRoute,
       invitationsRoute,
       entraTenantsRoute,
       entraTenantRoute,
@@ -574,6 +635,7 @@ export const routeTree = rootRoute.addChildren([
       notificationsRoute,
       subscriptionsRoute,
       requestsRoute,
+      requestBulkActionRoute,
       orgAuditRoute,
       orgNotFoundRoute,
     ]),

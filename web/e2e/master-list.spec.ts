@@ -87,7 +87,21 @@ test("filter the master list, open an app registration, edit its Note and refres
   const status = page.getByRole("status");
 
   // Filter: only the payroll API has an expired client secret.
-  await page.getByRole("button", { name: "More filters" }).click();
+  const moreFilters = page.getByRole("button", { name: "More filters" });
+  await moreFilters.click();
+  // Its controls line up in each row, however their labels wrap (#405).
+  const more = page.locator(`[id="${(await moreFilters.getAttribute("aria-controls")) ?? ""}"]`);
+  const boxes = await more
+    .locator("input, select")
+    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+  expect(boxes.length).toBeGreaterThan(1);
+  for (const a of boxes) {
+    for (const b of boxes) {
+      if (a.top < b.bottom && b.top < a.bottom) {
+        expect(Math.abs(a.bottom - b.bottom), "controls in a row end at one line").toBeLessThan(1);
+      }
+    }
+  }
   await page.getByRole("combobox", { name: "Expired client secrets" }).selectOption("yes");
   await expect(status).toHaveText("1 app registration · matching these filters");
   await expect(page).toHaveURL(/hasExpiredClientSecrets=true/);
@@ -129,6 +143,54 @@ test("filter the master list, open an app registration, edit its Note and refres
   await expect(
     page.getByRole("row").filter({ hasText: /Edited the Note on Contoso Payroll API/ }),
   ).toBeVisible();
+});
+
+test("search the master list: words in any order, accents, an application ID, and the closest to a typo", async ({
+  page,
+}) => {
+  const org = unique("E2E Master search");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await registerFakeContoso(page, org);
+  const status = page.getByRole("status");
+  const box = page.getByRole("searchbox", { name: "Search app registrations" });
+  const sort = page.getByRole("combobox", { name: "Sort" });
+
+  // Every word, in any order, ignoring case and accents, each marked.
+  await box.fill("api PÄYROLL");
+  await expect(status).toHaveText("1 of 6 app registrations · “api PÄYROLL”");
+  const payroll = page.getByRole("link", { name: "Contoso Payroll API", exact: true });
+  await expect(payroll.locator("mark")).toHaveText(["Payroll", "API"]);
+  await expect(sort).toHaveValue("best");
+
+  // An application (client) ID, or part of it, in any case.
+  const res = await page.request.get(
+    `/api/v1/orgs/${org.slug}/app-registrations?name=${encodeURIComponent("HR Portal")}`,
+  );
+  expect(res.status()).toBe(200);
+  const { appRegistrations } = (await res.json()) as { appRegistrations: { appId: string }[] };
+  const appId = appRegistrations[0]?.appId;
+  if (!appId) throw new Error("Contoso HR Portal has no application ID");
+  const part = appId.slice(0, 13).toUpperCase();
+  await box.fill(part);
+  await expect(status).toHaveText(`1 of 6 app registrations · “${part}”`);
+  await expect(page.getByRole("link", { name: "Contoso HR Portal", exact: true })).toBeVisible();
+
+  // A typo: nothing matches, so the closest, said to be close, not counted.
+  await box.fill("payrolk");
+  await expect(page.getByText("Nothing matches “payrolk” exactly. These are close.")).toBeVisible();
+  await expect(status).toHaveText("0 of 6 app registrations · “payrolk” · showing the closest");
+  await expect(payroll).toBeVisible();
+  await expect(payroll.locator("mark")).toHaveCount(0);
+
+  // Nothing close: Clear search empties the box, and focus goes back to it.
+  await box.fill("qzxwv");
+  await expect(page.getByText("No app registration matches “qzxwv”")).toBeVisible();
+  await page.getByRole("button", { name: "Clear search", exact: true }).last().click();
+  await expect(status).toHaveText("6 app registrations");
+  await expect(box).toHaveValue("");
+  await expect(box).toBeFocused();
+  await expect(page).not.toHaveURL(/[?&]name=/);
 });
 
 test("a claimed app registration with an unbound client secret is Partially managed, wherever it's counted", async ({
@@ -196,7 +258,7 @@ test("a claimed app registration with an unbound client secret is Partially mana
   ).toHaveAccessibleName(/, 1 of them Partially managed$/);
   await orgTab(page, "Teams").click();
   await page.getByRole("link", { name: team }).click();
-  const glance = page.getByRole("region", { name: "At a glance" });
+  const glance = page.getByRole("region", { name: `${team} at a glance` });
   await glance
     .getByRole("link", { name: "1 app registration Partially managed, of 1 claimed" })
     .click();
@@ -207,7 +269,7 @@ test("a claimed app registration with an unbound client secret is Partially mana
 test.describe("at 1280px", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
-  test("every master list row stays one line, with a claimed one’s Rotation bindings under its name", async ({
+  test("every master list row is its name over one line of its Pills and Entra tenant, with a claimed one’s Rotation bindings after them", async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -248,9 +310,9 @@ test.describe("at 1280px", () => {
     await expect(rows).toHaveCount(9);
     // Only a claimed one says it has no Rotation bindings.
     await expect(claimed).toContainText("No Rotation bindings");
-    const oneLine = rows.filter({ hasNotText: "No Rotation bindings" });
-    await expect(oneLine).toHaveCount(8);
-    const heights = await oneLine.evaluateAll((trs) =>
+    const others = rows.filter({ hasNotText: "No Rotation bindings" });
+    await expect(others).toHaveCount(8);
+    const heights = await others.evaluateAll((trs) =>
       trs.map((tr) => tr.getBoundingClientRect().height),
     );
     const heightOf = async (row: typeof claimed) => {
@@ -258,18 +320,24 @@ test.describe("at 1280px", () => {
       if (!box) throw new Error("the row isn't rendered");
       return box.height;
     };
-    // One line of content, with 28px buttons or 22px pills: two lines of
-    // text would be 60px or more.
-    for (const h of heights) expect(h).toBeLessThanOrEqual(52);
-    // The claimed one, Partially managed, says so on that line too, which
-    // stays one line of 16px: "No Rotation bindings · 1 unmanaged".
+    // Two lines: the name, of 20px, and under it the line of 22px Pills
+    // and the Entra tenant (direction.md, Detail page layout), 64px. This
+    // test names its Entra tenants with its Organization's slug, about 30
+    // characters, so a tenant can take the line after the Pills: three
+    // lines, but never four.
+    for (const h of heights) expect(h).toBeLessThanOrEqual(64 + 18 + 2);
+    expect(Math.min(...heights)).toBeLessThanOrEqual(64 + 2);
+    // The claimed one, Partially managed, says so after its Entra tenant,
+    // each part of it one line of 16px: "No Rotation bindings · 1 unmanaged".
     await expect(claimed).toContainText("No Rotation bindings · 1 unmanaged");
-    const hint = claimed.getByText(/^No Rotation bindings/).locator("..");
-    expect((await hint.boundingBox())?.height).toBeLessThanOrEqual(16 + 2);
-    // The claimed one has that one more line, of 18px, and is no taller.
-    expect((await heightOf(claimed)) - (await heightOf(unclaimed))).toBeLessThanOrEqual(8 + 20);
-    expect(await heightOf(claimed)).toBeLessThanOrEqual(52 + 20);
-    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(8);
+    const part = claimed.getByText(/^No Rotation bindings/);
+    expect((await part.boundingBox())?.height).toBeLessThanOrEqual(16 + 2);
+    // Its Entra tenant and its Rotation bindings take a line each at most,
+    // so it's no more than two lines taller.
+    expect((await heightOf(claimed)) - (await heightOf(unclaimed))).toBeLessThanOrEqual(
+      2 * (18 + 2),
+    );
+    expect(await heightOf(claimed)).toBeLessThanOrEqual(64 + 2 * (18 + 2));
 
     // Beside the sidebar, every column fits: nothing scrolls sideways.
     await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
@@ -279,19 +347,20 @@ test.describe("at 1280px", () => {
       return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
     });
     expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth);
-    // Every name stays readable: whole, or at least 4rem of it. Its pill
-    // and +N fit beside it, inside the cell. A name's link is the one with
-    // its title; a Partially managed row's count is a link too.
-    const names = table.locator("tbody > tr > td:nth-child(2) a[title]");
+    // Every name is whole: on a line of its own, nothing takes its room. A
+    // name is its Name's one link (direction.md, Names), which has a title
+    // only while it's cut.
+    // The name's cell is marked, wherever the box and the expander put it.
+    const names = table.locator('tbody > tr > td[data-cell="name"] > [data-name]');
     await expect(names).toHaveCount(9);
-    const unreadable = await names.evaluateAll((links) =>
-      links
-        .filter((a) => a.clientWidth + 1 < Math.min(a.scrollWidth, 64))
-        .map((a) => a.textContent),
+    const cut = await names.evaluateAll((spans) =>
+      spans
+        .filter((n) => n.hasAttribute("title") || n.firstElementChild?.tagName !== "A")
+        .map((n) => n.textContent),
     );
-    expect(unreadable).toEqual([]);
-    // Every pill in the rows shows its text whole: none is cut short, or
-    // cut off by its cell.
+    expect(cut).toEqual([]);
+    // Every pill in the rows shows its text whole, none cut short or cut
+    // off by its cell, and none on its name's line.
     const pills = table.locator("tbody .rounded-pill");
     expect(await pills.count()).toBeGreaterThanOrEqual(18);
     const cutPills = await pills.evaluateAll((els) =>
@@ -300,18 +369,20 @@ test.describe("at 1280px", () => {
           const cell = p.closest("td") as HTMLElement;
           const box = p.getBoundingClientRect();
           const cellBox = cell.getBoundingClientRect();
+          const name = cell.querySelector(":scope > [data-name]");
           return (
             p.scrollWidth > p.clientWidth + 1 ||
             box.right > cellBox.right + 1 ||
-            box.left < cellBox.left - 1
+            box.left < cellBox.left - 1 ||
+            (name !== null && box.top < name.getBoundingClientRect().bottom - 1)
           );
         })
         .map((p) => p.textContent),
     );
     expect(cutPills).toEqual([]);
-    const overflowing = await names.evaluateAll((links) =>
-      links
-        .map((a) => a.parentElement as HTMLElement)
+    const overflowing = await names.evaluateAll((spans) =>
+      spans
+        .map((n) => n.closest("td") as HTMLElement)
         .filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
         .map((cell) => cell.textContent),
     );
@@ -331,16 +402,23 @@ test.describe("at 1280px", () => {
       // The actions stay put while a table scrolls sideways, so each row's
       // name, and everything under it, is clear of them, with room to spare
       // for fonts that render wider, as Linux's do in CI.
+      // Every row's name cell is found, by its mark, so no row passes for
+      // want of one.
       const covered = () =>
         page
           .getByRole("table")
           .first()
-          .evaluate((t) =>
-            [...t.querySelectorAll(":scope > tbody > tr")]
-              .filter((tr) => tr.children.length >= 3)
-              .flatMap((tr) => {
+          .evaluate((t) => {
+            const rows = [...t.querySelectorAll(":scope > tbody > tr")].filter(
+              (tr) => tr.children.length >= 3,
+            );
+            const names = rows.map((tr) => tr.querySelector(':scope > td[data-cell="name"]'));
+            return {
+              rows: rows.length,
+              names: names.filter((n) => n !== null).length,
+              tight: rows.flatMap((tr, i) => {
                 const actions = (tr.lastElementChild as HTMLElement).getBoundingClientRect().left;
-                return [...(tr.children[1] as HTMLElement).querySelectorAll("a, span, button")]
+                return [...(names[i]?.querySelectorAll("a, span, button") ?? [])]
                   .filter((el) => el.getClientRects().length > 0)
                   .map((el) => ({
                     text: el.textContent,
@@ -348,9 +426,12 @@ test.describe("at 1280px", () => {
                   }))
                   .filter((el) => el.spare < 8);
               }),
-          );
+            };
+          });
       // Polled, as the list lays itself out again for its new width.
-      await expect.poll(covered, { message: `at ${String(width)}px` }).toEqual([]);
+      await expect
+        .poll(covered, { message: `at ${String(width)}px` })
+        .toEqual({ rows: 9, names: 9, tight: [] });
       const soonest = page.getByRole("row", { name: /Contoso Build Pipeline/ });
       await expect(soonest.getByText(`Expires in ${String(days)} days`)).toBeInViewport({
         ratio: 1,
@@ -363,8 +444,8 @@ test.describe("at 1280px", () => {
       ).toBeInViewport({ ratio: 1 });
       const fabrikam = page.getByRole("row", { name: /Fabrikam Website/ });
       await expect(fabrikam.getByText(/^Expires in/)).toBeInViewport({ ratio: 1 });
-      // With no room for its column, the Entra tenant shows under the name,
-      // so the same name in two tenants reads as two rows.
+      // The Entra tenant shows under the name, at every width, so the same
+      // name in two tenants reads as two rows.
       await expect(soonest.getByText(`Contoso ${org.slug}`)).toBeInViewport({ ratio: 1 });
       await expect(fabrikam.getByText(`Fabrikam ${org.slug}`)).toBeInViewport({ ratio: 1 });
     }
@@ -383,7 +464,11 @@ test.describe("at 1280px", () => {
       return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth };
     });
     expect(outerFit.scrollWidth).toBeLessThanOrEqual(outerFit.clientWidth);
-    const rowPills = outer.locator(":scope > tbody > tr > td:nth-child(2) .rounded-pill");
+    // Every row's name cell, by its mark: on a phone the second, as the
+    // expander is under the box (bulk-actions.md §11.2).
+    const nameCells = outer.locator(':scope > tbody > tr > td[data-cell="name"]');
+    await expect(nameCells).toHaveCount(9);
+    const rowPills = nameCells.locator(".rounded-pill");
     expect(await rowPills.count()).toBeGreaterThanOrEqual(18);
     const cutOnPhone = await rowPills.evaluateAll((els) =>
       els

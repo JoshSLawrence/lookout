@@ -343,6 +343,19 @@ export interface paths {
          * List Organization members
          * @description Organization admins only (ADR-0012). Other members find people with
          *     GET /api/v1/orgs/{orgSlug}/member-search instead.
+         *
+         *     A page of the Organization's members, each with their role and last
+         *     sign-in. By display name, ignoring case and accents; with `q`, best
+         *     match first: the display name is `q`, then starts with it, then has
+         *     a word that starts with it (after a space, `-`, `_`, `.` or `/`),
+         *     then contains it elsewhere, then the members that match only in
+         *     their email or username, or word by word, each by display name.
+         *     `total` counts every member that matches, on every page, and
+         *     `nextCursor` gets the next page.
+         *
+         *     When nothing matches a `q` of 4 characters or more, the members
+         *     nearest to it are listed instead, up to 20, nearest first, with
+         *     `closeMatches` true, `total` 0 and no next page.
          */
         get: operations["listMembers"];
         put?: never;
@@ -363,11 +376,16 @@ export interface paths {
         /**
          * Search Organization members
          * @description Any member. Finds Organization members whose display name, email or
-         *     username contains `q`, ignoring case, such as to pick someone to add
-         *     to a Team. It returns only who they are: no role, sign-in times or
-         *     Teams (ADR-0012). Members whose display name starts with `q` come
-         *     first, then by display name. Only this Organization's members are
-         *     ever returned.
+         *     username has every word of `q`, in any order, ignoring case and
+         *     accents, such as to pick someone to add to a Team. It returns only
+         *     who they are: no role, sign-in times or Teams (ADR-0012). The best
+         *     matches come first: the display name is `q`, starts with it, has a
+         *     word that starts with it, contains it, then the members that match
+         *     only in their email or username, or word by word; each by display
+         *     name. When fewer than `limit` match and `q` has 4 characters or
+         *     more, `closeMatches` fills what's left with the members nearest to
+         *     it, nearest first. Only this Organization's members are ever
+         *     returned.
          *
          *     Each Account that isn't an Organization admin may search about 30
          *     times a minute, in bursts of up to 10, so the search can't rebuild
@@ -578,11 +596,6 @@ export interface paths {
          *     claims, deleting their Rotation bindings. While one of those is
          *     rotating, it answers 409 `rotation_in_progress`: try again in a
          *     minute.
-         *
-         *     While Lookout is cleaning up a client secret of one of the app
-         *     registrations it claims as an Expired client secret, it answers 409
-         *     `cleanup_in_progress`: try again in a few minutes, once it's done. One
-         *     that's only queued for cleanup is dropped from the queue instead.
          */
         post: operations["deleteTeam"];
         delete?: never;
@@ -601,9 +614,24 @@ export interface paths {
         /**
          * List a Team's members
          * @description The Team's own Team members and Team owners, and Organization
-         *     admins. Every Team member and Team owner, with their last sign-in
-         *     for Organization admins only. Anyone else in the Organization gets 403 `team_member_required`:
-         *     they see only the Team's owners, in the Team's `owners` (ADR-0012).
+         *     admins. Anyone else in the Organization gets 403
+         *     `team_member_required`, whatever they ask: they see only the Team's
+         *     owners, in the Team's `owners` (ADR-0012).
+         *
+         *     A page of the Team's members, each with their Team role, and their
+         *     last sign-in for Organization admins only. Team owners first, then
+         *     everyone else, each by display name, ignoring case and accents;
+         *     with `q`, best match first: the display name is `q`, then starts
+         *     with it, then has a word that starts with it (after a space, `-`,
+         *     `_`, `.` or `/`), then contains it elsewhere, then the members that
+         *     match only in their email or username, or word by word; within
+         *     each, Team owners first, then by display name. `total` counts every
+         *     Team member that matches, on every page, and `nextCursor` gets the
+         *     next page.
+         *
+         *     When nothing matches a `q` of 4 characters or more, the Team
+         *     members nearest to it are listed instead, up to 20, nearest first,
+         *     with `closeMatches` true, `total` 0 and no next page.
          */
         get: operations["listTeamMembers"];
         put?: never;
@@ -1043,7 +1071,17 @@ export interface paths {
         };
         /**
          * List the Organization's Invitations
-         * @description Organization admins only. Newest first, whatever their status.
+         * @description Organization admins only. A page of the Organization's Invitations,
+         *     whatever their status, newest first. With `q`, best match first:
+         *     the email address is `q`, then starts with it, then has a word that
+         *     starts with it (after a space, `-`, `_`, `.` or `/`), then contains
+         *     it elsewhere, then matches word by word, each newest first. `total`
+         *     counts every Invitation that matches, on every page, `pending`
+         *     those pending, whatever `q`, and `nextCursor` gets the next page.
+         *
+         *     When nothing matches a `q` of 4 characters or more, the Invitations
+         *     nearest to it are listed instead, up to 20, nearest first, with
+         *     `closeMatches` true, `total` 0 and no next page.
          */
         get: operations["listInvitations"];
         put?: never;
@@ -1606,11 +1644,6 @@ export interface paths {
          *     bindings on unregistered vaults that recorded it, of app
          *     registrations in other Entra tenants. Bindings of its own app
          *     registrations are removed with it.
-         *
-         *     While Lookout is cleaning up an Expired client secret of one of its
-         *     app registrations, or has deleted one and not yet recorded doing so,
-         *     it answers 409 `cleanup_in_progress`: try again in a few minutes, once
-         *     it's done. Cleanups only queued go with the tenant.
          */
         delete: operations["removeEntraTenant"];
         options?: never;
@@ -1739,11 +1772,10 @@ export interface paths {
         };
         /**
          * Get a Registered vault
-         * @description Organization admins only. The Registered vault, and the Rotation
-         *     bindings that write to its vault URI: those on it, and those that still
-         *     reach it as an unregistered vault. At most 200, unregistered ones first,
-         *     then failing and Broken ones, then by app registration; `bindingsTotal`
-         *     counts them all.
+         * @description Organization admins only. The Registered vault, the Teams whose
+         *     Rotation bindings are on it, and those whose default Key Vault it
+         *     is. Its Rotation bindings are a list of their own,
+         *     GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings.
          */
         get: operations["getRegisteredVault"];
         put?: never;
@@ -2004,8 +2036,9 @@ export interface paths {
          *     to as unregistered vaults, the most used first: the connections
          *     Lookout reaches each with, the Teams whose bindings they are, and
          *     the Registered vault at that URI, if it has since been registered.
-         *     At most 200; `total` counts them all, and `bindingsTotal` the
-         *     bindings on them.
+         *     A page at a time, then by vault URI; `total` counts them all, on
+         *     every page, `bindingsTotal` the bindings on them, and `nextCursor`
+         *     gets the next page.
          */
         get: operations["listUnregisteredVaults"];
         put?: never;
@@ -2035,6 +2068,31 @@ export interface paths {
          *     starts, with whether the Team Locks it.
          */
         get: operations["listTeamKeyVaults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Rotation bindings that write to a Registered vault
+         * @description Organization admins only. A page of the Rotation bindings that write
+         *     to the Registered vault's vault URI: those on it, and those that
+         *     still reach it as an unregistered vault. Unregistered ones first,
+         *     then failing and Broken ones, then by app registration and Key Vault
+         *     secret name. `total` counts them all, on every page, and
+         *     `nextCursor` gets the next page.
+         */
+        get: operations["listRegisteredVaultBindings"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2092,6 +2150,17 @@ export interface paths {
          *     `deletedInEntraAt` set. Filters combine: an app registration is
          *     listed only if it matches every filter given. It's sorted by
          *     `sort` and `order`, with ties broken by `id`, one page at a time.
+         *     With `name`, no `sort`, and an `order` that isn't `desc`, best
+         *     match first: the display name is `name`, then starts with it, then
+         *     has a word that starts with it (after a space, `-`, `_`, `.` or
+         *     `/`), then contains it elsewhere, then the app registrations that
+         *     match only by their application (client) ID, or word by word; each
+         *     by display name.
+         *
+         *     When nothing matches a `name` of 4 characters or more, the app
+         *     registrations nearest to it that the other filters keep are listed
+         *     instead, up to 20 or `limit`, whichever is less, nearest first, with
+         *     `closeMatches` true, `total` 0 and no next page.
          */
         get: operations["listAppRegistrations"];
         put?: never;
@@ -2298,11 +2367,6 @@ export interface paths {
          *     still to come, not those that passed while they were off. Team owners
          *     of the Team that claims it, and Organization admins, can, whether or
          *     not Lookout can write to it. Every change is in the audit log.
-         *
-         *     While Lookout is cleaning up one of its client secrets as an Expired
-         *     client secret, it answers 409 `cleanup_in_progress`: try again in a
-         *     few minutes, once it's done. One that's only queued for cleanup is
-         *     dropped from the queue instead.
          */
         put: operations["setAppRegistrationExemption"];
         post?: never;
@@ -2334,11 +2398,6 @@ export interface paths {
          *     orphaned one. A client secret's own exemption is the one in force on
          *     it when its app registration has one too. Who can is as for the app
          *     registration's.
-         *
-         *     While Lookout is cleaning up the client secret as an Expired client
-         *     secret, it answers 409 `cleanup_in_progress`: try again in a few
-         *     minutes, once it's done. One that's only queued for cleanup is dropped
-         *     from the queue instead.
          */
         put: operations["setClientSecretExemption"];
         post?: never;
@@ -2365,16 +2424,16 @@ export interface paths {
         put?: never;
         /**
          * Clean up expired client secrets
-         * @description Queues the deletion from Entra of some of the app registration's
-         *     Expired client secrets, named by key ID: unmanaged ones that
-         *     expired at least 5 minutes ago and aren't exempt. The worker reads
-         *     the app registration live from Entra first, and deletes only those
-         *     Entra says expired before this request; one Entra no longer has
-         *     counts as deleted. Each one deleted has an audit entry,
-         *     `client_secret.cleaned_up`, with the signed-in Account as actor, and
-         *     is counted in the next digests. Nobody is emailed. Until it's done,
-         *     `clientSecretCleanups` on the app registration says it's queued,
-         *     and says why if it fails.
+         * @description Deletes from Entra, now, some of the app registration's Expired
+         *     client secrets, named by key ID: unmanaged ones that expired at least
+         *     5 minutes ago and aren't exempt. Lookout reads the app registration
+         *     live from Entra first, and deletes only those Entra says expired at
+         *     least 5 minutes ago; one Entra no longer has counts as deleted. Each
+         *     one deleted has an audit entry, `client_secret.cleaned_up`, with the
+         *     signed-in Account as actor, and is counted in the next digests.
+         *     Nobody is emailed. It answers once it's done, with what came of each
+         *     client secret, and `message`, which says so in sentences. It gives
+         *     Entra up to 15 seconds: one it had no time for fails, to ask again.
          *
          *     Only on a claimed app registration, by Team owners of the claiming
          *     Team and Organization admins: an unclaimed one answers 409
@@ -2388,18 +2447,269 @@ export interface paths {
          *     may delete now is left, and `skipped` says why: one a Rotation
          *     binding manages, as current, superseded or pending; an orphaned or
          *     exempt one; one that hasn't expired, has no expiry, or expired less
-         *     than 5 minutes ago. If that's all of them, it answers 409
-         *     `nothing_to_clean_up`. Asking again for one already queued queues
-         *     nothing more: the latest asker's rights are checked when it runs.
+         *     than 5 minutes ago. If that's all of them, and Lookout deleted and
+         *     tried none, it answers 409 `nothing_to_clean_up`. One Lookout tried
+         *     to delete and couldn't is in `failed`, with why.
          *
-         *     While the worker is deleting one, a change that would stop it
-         *     qualifying answers 409 `cleanup_in_progress`, to try again in a few
-         *     minutes: adopting it into a Rotation binding, as one is created or
-         *     repaired, exempting it or its app registration, releasing the app
-         *     registration or deleting the claiming Team. Such a change while one
-         *     is only queued drops it from the queue.
+         *     If Lookout can't read the app registration from Entra, it deletes
+         *     nothing and answers 502 `graph_failed`, saying what to do; if Graph
+         *     says the app registration is gone, 409 `deleted_in_entra`.
+         *
+         *     The checks aren't held while Lookout calls Entra: a change made
+         *     meanwhile that would stop one qualifying, such as an exemption, may
+         *     come too late to stop its delete, which Entra's own date says is of
+         *     an expired client secret.
          */
         post: operations["cleanUpExpiredClientSecrets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/bulk-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List bulk actions
+         * @description The signed-in Account's bulk actions, newest first, at most 100: so a
+         *     page can show the progress of those running after a reload. With
+         *     `mine=false`, an Organization admin lists everyone's; anyone else
+         *     gets 403 `organization_admin_required`.
+         */
+        get: operations["listBulkActions"];
+        put?: never;
+        /**
+         * Prepare a bulk action
+         * @description Prepares a bulk action: one action applied to many rows of a list at
+         *     once. Nothing happens yet. Lookout works out the rows, checks each
+         *     from its database as the signed-in Account, and stores them, in one
+         *     statement, however many there are: what the confirm dialog shows,
+         *     and exactly what `start` then does. Any Organization member may
+         *     prepare one; a row they can't act on is skipped, with the reason,
+         *     never refused as a whole.
+         *
+         *     `selection` is either `ids`, the rows ticked by hand, or `query`,
+         *     every row of the list that matches its search and filters, as the
+         *     list endpoint's own parameters, less `except`. A query's rows are
+         *     the list's, in the list's order, by construction: the list endpoint
+         *     and this one parse its parameters with the same code. IDs that
+         *     aren't the Organization's are never selected.
+         *
+         *     `app_registrations.clean_up_expired` deletes the Expired client
+         *     secrets of each app registration, as its own Clean up expired does:
+         *     only where a Team claims it, by Team owners of that Team and
+         *     Organization admins, and where its Entra tenant's write mode lets
+         *     Lookout write to it. Others are skipped, and `skipped` counts them
+         *     by reason.
+         *
+         *     `app_registrations.claim` claims each app registration for one Team,
+         *     chosen as it starts, as its own Claim does: not a connection's, one
+         *     a Team claims already, or one deleted in Entra. An Organization
+         *     admin's claims check nobody's Entra ownership. A Team owner's are
+         *     checked against the Entra owners Lookout has mirrored, with no call
+         *     to Entra (ADR-0004), and only while the mirror is fresh: its Entra
+         *     tenant's last sync succeeded and read its owners within the last 17
+         *     minutes. Rows the person isn't an Entra owner of, and every row of
+         *     an Entra tenant whose mirror isn't fresh, are skipped, and
+         *     `ownersReadAt` says when the owners it went by were read.
+         *
+         *     `requests.approve` and `requests.deny` decide each request, a claim
+         *     request or a Membership request, as one Approve or Deny does, and
+         *     `requests.cancel` withdraws each of the person's own, as one Cancel
+         *     does. They select from the Requests view: `ids`, of the requests the
+         *     person sees, or `requestQuery`, the `GET /requests` list's own
+         *     parameters, whose `tab` must be `decide` for an Approve or a Deny
+         *     and `yours` for a Cancel, so the rows are exactly that tab's, in its
+         *     order. A request the person couldn't decide, or cancel, now is
+         *     skipped with the reason: already decided, their own Membership
+         *     request, one they may not decide, or for an Approve, one whose app
+         *     registration a Team claims already, is a connection's or was deleted
+         *     in Entra, or whose requester is on the Team already.
+         *     `waitingRequests` counts the requests still to do of each kind.
+         *
+         *     `teams.delete` deletes each Team, as one Delete Team does: it ends
+         *     every membership of it, releases every app registration it claims,
+         *     deleting their Rotation bindings, and cancels its pending requests.
+         *     It selects from the Teams list: `ids`, or `teamQuery`, the
+         *     `GET /teams` list's own search and toggle, so the rows are exactly
+         *     the list's, in its order. A Team the person isn't a Team owner of,
+         *     unless they're an Organization admin, is skipped (`forbidden`).
+         *     `teamsTake` sums what the Teams to do take with them, and each row
+         *     that was to do as it was prepared says its own (`takes`).
+         *
+         *     `team_members.remove` removes each of a Team's members from it,
+         *     `members.remove` each member from the Organization, and
+         *     `invitations.revoke` and `invitations.resend` revoke or resend each
+         *     Invitation, each as its single action does. Each selects from its own
+         *     list: `ids`, or that list's own search, `memberQuery`, for a Team's
+         *     member list or the member directory, or `invitationQuery`. A
+         *     `team_members.remove` needs `selection.teamId`, the Team whose list
+         *     it is, and no other action takes one. Only those who may see the list
+         *     may select from it, as for the list: a Team's members and
+         *     Organization admins for a Team's, Organization admins for the
+         *     directory and the Invitations; anyone else gets 403. The person
+         *     themself is skipped (`self`), and so is a Team's only Team owner
+         *     (`last_team_owner`), as one Remove asks who takes over; a Team member
+         *     who isn't one of its Team owners sees each row skipped (`forbidden`).
+         *     An Invitation accepted, declined or revoked already is skipped
+         *     (`answered`).
+         *
+         *     A prepared bulk action can be started for 15 minutes, by the
+         *     Account that prepared it; then it's deleted.
+         */
+        post: operations["prepareBulkAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a bulk action
+         * @description A bulk action's status and counts: what its progress line reads. The
+         *     Account that prepared it and Organization admins may read it;
+         *     anyone else gets 404.
+         */
+        get: operations["getBulkAction"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a bulk action's rows
+         * @description A page of a bulk action's rows, in the list's order: each object's
+         *     ID and its name as it was, its state, and why it was skipped or
+         *     failed, or what was done. Who may read it is as for the bulk action.
+         */
+        get: operations["listBulkActionItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a bulk action
+         * @description Starts a prepared bulk action, as the Account that prepared it: the
+         *     worker then does each row as that Account, checking again that it
+         *     may, with its own outcome and audit entry, and records
+         *     `bulk_action.started` now and `bulk_action.finished` at the end.
+         *     It acts on exactly the rows prepared, not one more.
+         *
+         *     `confirm` is the phrase the bulk action's `confirmPhrase` gives,
+         *     typed by the person: capitals, spaces and commas don't matter, but
+         *     the words and the number do. A wrong or missing one answers 422
+         *     `confirmation_mismatch` and starts nothing. One that acts on a single
+         *     row has no phrase, and needs none.
+         *
+         *     `teamId` is the Team an `app_registrations.claim` claims for, which
+         *     it needs (400 without it), and no other action takes (400). A
+         *     Claim's phrase names that Team: `confirmPhrase` followed by "for"
+         *     and the Team's name, "claim 25 app registrations for Payments". It must
+         *     be a Team the person may claim for, as a Team owner of it or an
+         *     Organization admin: 403 otherwise, and 404 for a Team the
+         *     Organization doesn't have. Each row checks again as it's claimed.
+         *
+         *     An `app_registrations.request` takes `teamId` too, the Team it
+         *     requests for, with the same checks, and `justification`, which only
+         *     it takes and which it needs (400 without it): one for every row's
+         *     claim request. Its phrase
+         *     doesn't name the Team: "request 6 app registrations". It counts once
+         *     against the 10 Requests, claim requests and Membership requests
+         *     together, an Account may submit in an hour, however many rows it
+         *     has, as it starts: past them, it answers 429
+         *     `claim_requests_rate_limited`, with `Retry-After`, and starts
+         *     nothing. The Organization admins get one email for all its claim
+         *     requests, once it ends.
+         *
+         *     A `requests.approve` or `requests.deny` takes `reason`, optional, as
+         *     one decision's is: one for every request it decides. No other action
+         *     takes one (400). Its phrase is "approve 40 requests" or "deny 40
+         *     requests", and a `requests.cancel`'s "cancel 5 requests". Each
+         *     Team's owners get one email about their Team's claim requests that
+         *     it decided, and each person who asked to join a Team one about
+         *     theirs, once it ends.
+         *
+         *     A `teams.delete`'s phrase is "delete 3 Teams". One of a single Team
+         *     asks for that Team's name instead, typed exactly, as one Delete Team
+         *     does. It emails no one, as one Delete Team doesn't.
+         *
+         *     A `team_members.remove`'s or a `members.remove`'s phrase is "remove
+         *     12 members", an `invitations.revoke`'s "revoke 8 Invitations" and an
+         *     `invitations.resend`'s "resend 8 Invitations". They take nothing
+         *     else: a `team_members.remove`'s Team is the one it was prepared for.
+         *     Each Invitation an `invitations.resend` resends is emailed on its own,
+         *     to its own address, as its row resends it, as one Resend's is. A
+         *     `team_members.remove` whose Team was deleted after it was prepared
+         *     answers 404 `team_not_found`, and starts nothing.
+         *
+         *     Starting one that's already started answers 200 with its state and
+         *     starts nothing. One prepared more than 15 minutes ago answers 409
+         *     `bulk_action_expired`; one with nothing to do, 409 `nothing_to_do`;
+         *     and an Account with 3 bulk actions running, 429
+         *     `bulk_actions_running`. An Organization admin who didn't prepare it
+         *     gets 403; anyone else, 404.
+         */
+        post: operations["startBulkAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a bulk action
+         * @description Stops a running bulk action at once: rows not yet started are
+         *     marked `not_started`, rows done stay done, and the few running
+         *     finish. It records `bulk_action.stopped`. The Account that started
+         *     it and Organization admins may stop it; anyone else gets 404.
+         *     Stopping one that has stopped or finished answers 200 with its
+         *     state; one only prepared, 409 `bulk_action_not_started`.
+         */
+        post: operations["stopBulkAction"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2465,13 +2775,92 @@ export interface paths {
          *     Rotation bindings is rotating, it answers 409
          *     `rotation_in_progress`: try again once it's done, which can take
          *     several minutes.
-         *
-         *     While Lookout is cleaning up one of its client secrets as an Expired
-         *     client secret, it answers 409 `cleanup_in_progress`: try again in a
-         *     few minutes, once it's done. One that's only queued for cleanup is
-         *     dropped from the queue instead.
          */
         post: operations["releaseAppRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview transferring an app registration to another Team
+         * @description What transferring the app registration to the Team `teamId` would
+         *     do, as of now: the Rotation bindings that move with it, each value
+         *     of theirs that changes under the receiving Team's defaults, the
+         *     exemptions that move, and the bindings that stop the transfer
+         *     because their values wouldn't resolve under the receiving Team's
+         *     defaults (`blocked`). A Team owner of the claiming Team, or an
+         *     Organization admin, can ask; anyone else answers 403.
+         *
+         *     `immediate` says whether you may transfer it at once: you can
+         *     manage the receiving Team too. If you can't, confirming sends a
+         *     Transfer request instead, and the preview is as its sender sees it
+         *     (`settingsShown` false): the bindings that would move, but not what
+         *     the receiving Team's defaults, Locks and vault sharing do to them,
+         *     which the receiving Team sees when it accepts. Confirm with
+         *     `fingerprint`.
+         *
+         *     An app registration that isn't claimed, is deleted in Entra, or has
+         *     a pending Transfer request (`transfer_pending`) answers 409; the
+         *     Team that claims it already, 400.
+         */
+        get: operations["previewAppRegistrationTransfer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer an app registration to another Team
+         * @description Moves the claim on the app registration from the Team that claims
+         *     it to the Team `teamId`, at once, with its Rotation bindings, their
+         *     client secrets and history, its exemptions and its Notes. Nothing
+         *     changes in Entra or Key Vault, and the receiving Team needs none of
+         *     its Entra owners. A Team owner of the claiming Team, or an
+         *     Organization admin, can; anyone else answers 403.
+         *
+         *     Someone who can manage both Teams, a Team owner of each or an
+         *     Organization admin, transfers at once (`outcome` `transferred`).
+         *     Anyone else sends a Transfer request, with `note` (`outcome`
+         *     `requested`), which a Team owner of the receiving Team, or an
+         *     Organization admin, accepts or declines; until then nothing
+         *     changes, and the receiving Team's Team owners are emailed. It counts
+         *     against your Request budget, shared with claim requests and
+         *     Membership requests (429). While one is pending, the app
+         *     registration can't be transferred another way: 409
+         *     `transfer_pending`.
+         *
+         *     From the transfer on, the bindings use the receiving Team's
+         *     defaults: a binding's own value of one the receiving Team Locks is
+         *     cleared. `fingerprint` is the preview's: if what the transfer does
+         *     changed since, it answers 409 `transfer_changed`, and if a binding's
+         *     values wouldn't resolve under the receiving Team's defaults, 409
+         *     `transfer_blocked`. A rotation in progress finishes, and so does a
+         *     Clean up expired, whose audit entries go to the Team that claims it
+         *     when they're recorded.
+         *     Each Team's Team owners are emailed when it transfers.
+         */
+        post: operations["transferAppRegistration"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2617,11 +3006,6 @@ export interface paths {
          *     across Teams, the Organization digest and Rotation bindings. Each
          *     gets a first notice, unless Lookout sent it one in the last 24
          *     hours, and each addition is audited.
-         *
-         *     While Lookout is cleaning up the client secret it adopts as an Expired
-         *     client secret, it answers 409 `cleanup_in_progress`: try again in a
-         *     few minutes, once it's done. One that's only queued for cleanup is
-         *     dropped from the queue instead.
          */
         post: operations["createRotationBinding"];
         delete?: never;
@@ -2832,11 +3216,6 @@ export interface paths {
          *     tracks as current, superseded or pending, 409
          *     `client_secret_managed`; and while a rotation or cleanup
          *     of the binding is in progress, 409 `rotation_in_progress`.
-         *
-         *     While Lookout is cleaning up the client secret it adopts as an Expired
-         *     client secret, it answers 409 `cleanup_in_progress`: try again in a
-         *     few minutes, once it's done. One that's only queued for cleanup is
-         *     dropped from the queue instead.
          */
         post: operations["repairRotationBinding"];
         delete?: never;
@@ -2956,6 +3335,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview accepting a Transfer request
+         * @description What accepting the pending Transfer request would do, as of now,
+         *     as `GET .../transfer-preview` shows it to someone who can manage
+         *     both Teams: every value of each Rotation binding that changes under
+         *     the receiving Team's defaults, its vault sharing, and the bindings
+         *     that stop the transfer (`blocked`). Accept with `fingerprint`. A
+         *     Team owner of the receiving Team, or an Organization admin, can ask;
+         *     anyone else who sees the request answers 403. One that's no longer
+         *     pending answers 409.
+         */
+        get: operations["previewTransferRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept a Transfer request
+         * @description Transfers the app registration to the receiving Team exactly as a
+         *     transfer at once does, with the preview worked out again now:
+         *     `fingerprint` is the one `GET .../preview` gave. If what it does
+         *     changed since, it answers 409 `transfer_changed`; if a binding's
+         *     values wouldn't resolve under the receiving Team's defaults, 409
+         *     `transfer_blocked`. Each Team's Team owners are emailed. A Team
+         *     owner of the receiving Team, or an Organization admin, can; anyone
+         *     else who sees the request answers 403. One that's no longer pending
+         *     answers 409.
+         */
+        post: operations["acceptTransferRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline a Transfer request
+         * @description Nothing changes, and the giving Team's Team owners are emailed,
+         *     with the reason if one is given. A Team owner of the receiving
+         *     Team, or an Organization admin, can; anyone else who sees the
+         *     request answers 403. One that's no longer pending answers 409.
+         */
+        post: operations["declineTransferRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a Transfer request
+         * @description Withdraws a pending Transfer request. Its sender, a Team owner of
+         *     the giving Team, or an Organization admin can; anyone else who sees
+         *     it answers 403. No one is emailed. One that's no longer pending
+         *     answers 409.
+         */
+        post: operations["cancelTransferRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/membership-requests": {
         parameters: {
             query?: never;
@@ -3045,6 +3525,74 @@ export interface paths {
          *     answers 409.
          */
         post: operations["cancelMembershipRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List requests, a tab at a time
+         * @description The Requests view: claim requests, Membership requests and
+         *     Transfer requests in one list, each saying its kind. Who sees which
+         *     is as the lists by kind say: Organization admins see every request;
+         *     other members see the claim requests of the Teams they're on, the
+         *     Transfer requests from or to them, the Membership requests to join
+         *     the Teams they're a Team owner of, and their own.
+         *
+         *     `tab` chooses which:
+         *
+         *     - `decide`: the pending requests the signed-in Account may approve
+         *       or deny, or accept or decline, oldest first.
+         *     - `yours`: the pending requests it submitted, which it may cancel,
+         *       oldest first.
+         *     - `teams`: the pending requests it sees but may neither decide nor
+         *       cancel, its Teams' others, oldest first.
+         *     - `decided`: the approved, denied and cancelled requests it sees,
+         *       newest decision first.
+         *
+         *     `q` narrows the tab without changing its order. `total` counts
+         *     every request on the tab that matches, on every page, and
+         *     `nextCursor` gets the next page.
+         *
+         *     When nothing matches a `q` of 4 characters or more, the requests on
+         *     the tab nearest to it are listed instead, up to 20, nearest first,
+         *     with `closeMatches` true, `total` 0 and no next page.
+         */
+        get: operations["listRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/requests/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count requests on each tab
+         * @description How many requests are on each tab of `GET /requests`, as its
+         *     `total` counts them, for the same `kind`, `teamId` and `q`: what
+         *     the signed-in Account may see, never more. With no filter,
+         *     `toDecide` is the sidebar's count; with `kind=membership` and a
+         *     `teamId`, it's how many people the Account may let join that Team.
+         */
+        get: operations["countRequests"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3197,9 +3745,10 @@ export interface paths {
         };
         /**
          * List recent notification emails
-         * @description Organization admins only. The 100 most recent notification emails,
-         *     newest first, whether sent, failed or waiting to be retried, for
-         *     troubleshooting.
+         * @description Organization admins only. A page of the Organization's notification
+         *     emails, newest first, whether sent, failed or waiting to be retried,
+         *     for troubleshooting. Lookout keeps them for 90 days. `total` counts
+         *     them all, on every page, and `nextCursor` gets the next page.
          */
         get: operations["listNotificationDeliveries"];
         put?: never;
@@ -3530,10 +4079,22 @@ export interface components {
         };
         MemberList: {
             members: components["schemas"]["Member"][];
+            /** @description How many members match `q`, on all pages together. 0 with close matches. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+            /** @description Whether `members` are the members nearest to `q`, as none matches it. They aren't counted or paged. */
+            closeMatches: boolean;
         };
         MemberSearchResults: {
-            /** @description The matching Organization members' Accounts. */
+            /** @description The matching Organization members' Accounts, best match first. */
             accounts: components["schemas"]["AccountSummary"][];
+            /**
+             * @description The Accounts of the members nearest to `q` that don't match it,
+             *     nearest first: at most `limit` less those in `accounts`. Empty
+             *     when `q` has fewer than 4 characters, or `limit` match.
+             */
+            closeMatches: components["schemas"]["AccountSummary"][];
         };
         SetMemberRoleRequest: {
             role: components["schemas"]["Role"];
@@ -3622,6 +4183,12 @@ export interface components {
         };
         TeamMemberList: {
             members: components["schemas"]["TeamMember"][];
+            /** @description How many of the Team's members match `q`, on all pages together. 0 with close matches. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+            /** @description Whether `members` are the Team members nearest to `q`, as none matches it. They aren't counted or paged. */
+            closeMatches: boolean;
         };
         AddTeamMemberRequest: {
             /**
@@ -3705,6 +4272,14 @@ export interface components {
         };
         InvitationList: {
             invitations: components["schemas"]["Invitation"][];
+            /** @description How many Invitations match `q`, on all pages together. 0 with close matches. */
+            total: number;
+            /** @description How many of the Organization's Invitations are pending, and not expired, whatever `q`. */
+            pending: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+            /** @description Whether `invitations` are the Invitations nearest to `q`, as none matches it. They aren't counted or paged. */
+            closeMatches: boolean;
         };
         CreateInvitationRequest: {
             /**
@@ -3856,11 +4431,12 @@ export interface components {
          *     Entra, on its app registration's Client secrets tab. An
          *     `extra_address` is a Team's or the Organization digest's. A
          *     `team_settings`' ID is its Team's: the Team's Defaults and Team
-         *     digest.
+         *     digest. A `bulk_action` is one whose result page is still kept, 30
+         *     days after it ends.
          */
         AuditObject: {
             /** @enum {string} */
-            type: "app_registration" | "rotation_binding" | "team" | "account" | "entra_tenant" | "key_vault_connection" | "key_vault" | "mail_connection" | "client_secret" | "claim_request" | "membership_request" | "invitation" | "extra_address" | "team_settings" | "organization" | "subscription";
+            type: "app_registration" | "rotation_binding" | "team" | "account" | "entra_tenant" | "key_vault_connection" | "key_vault" | "mail_connection" | "client_secret" | "claim_request" | "transfer_request" | "membership_request" | "invitation" | "extra_address" | "team_settings" | "organization" | "subscription" | "bulk_action";
             /** @description Its ID, as an entry names it. An Entra tenant's is its tenant ID, and a client secret's its key ID. */
             id: string;
         };
@@ -4744,7 +5320,7 @@ export interface components {
             sharing: components["schemas"]["RegisteredVaultSharing"];
             /** @description How many Rotation bindings are on it. */
             bindingCount: number;
-            /** @description How many of those are failing. */
+            /** @description How many Rotation bindings at its vault URI are failing, whether they're on it or reach it as an unregistered vault. */
             failingBindingCount: number;
             /** @description How many Rotation bindings write to its vault URI without being on it, as an unregistered vault. */
             unregisteredBindingCount: number;
@@ -4984,10 +5560,12 @@ export interface components {
         };
         UnregisteredVaultList: {
             vaults: components["schemas"]["UnregisteredVault"][];
-            /** @description How many unregistered vaults are in use, those not listed included. */
+            /** @description How many unregistered vaults are in use, on all pages together. */
             total: number;
             /** @description How many Rotation bindings are on them. */
             bindingsTotal: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
         };
         RegisteredVaultTeamBindings: {
             /** Format: uuid */
@@ -5025,7 +5603,7 @@ export interface components {
             rotation: components["schemas"]["RotationInProgress"] | null;
             /** @description The values it rotates with now. Null if they no longer resolve. */
             effective: components["schemas"]["EffectiveValues"] | null;
-            /** @description Its current client secret, the one most recently written to its Key Vault secret. */
+            /** @description Its current client secret, the one the binding manages now. */
             currentClientSecret: components["schemas"]["ManagedClientSecret"] | null;
             /** @description Whether it's on the Registered vault. If not, it writes to the same vault URI as an unregistered vault, and keeps the connection it has. */
             registered: boolean;
@@ -5036,10 +5614,13 @@ export interface components {
             teamDefaults: components["schemas"]["RegisteredVaultTeamDefault"][];
             /** @description The Rotation bindings on it, counted per Team, most first. */
             teamBindings: components["schemas"]["RegisteredVaultTeamBindings"][];
-            /** @description The Rotation bindings that write to its vault URI. */
+        };
+        RegisteredVaultBindingList: {
             bindings: components["schemas"]["RegisteredVaultBinding"][];
-            /** @description How many write to its vault URI, those not listed included. */
-            bindingsTotal: number;
+            /** @description How many Rotation bindings write to its vault URI, on all pages together. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
         };
         RegisteredVaultTeamDefault: {
             /** Format: uuid */
@@ -5327,8 +5908,14 @@ export interface components {
             appRegistrations: components["schemas"]["AppRegistration"][];
             /** @description Pass it as `cursor` to get the next page. Null on the last page. */
             nextCursor: string | null;
-            /** @description How many app registrations match the filters, on all pages together. */
+            /** @description How many app registrations match the filters, on all pages together. 0 with close matches. */
             total: number;
+            /**
+             * @description True when nothing matches `name`, and `appRegistrations` are
+             *     instead the app registrations nearest to it, nearest first: not
+             *     counted, and never paged.
+             */
+            closeMatches?: boolean;
         };
         /** @description What the Overview counts, in the Organization or one Team's claimed app registrations. */
         AppRegistrationSummary: {
@@ -5529,7 +6116,7 @@ export interface components {
             /**
              * @description Its pending claim requests that the signed-in Account may see:
              *     every one for an Organization admin, otherwise those of the
-             *     Teams the Account is on and its own. Oldest first.
+             *     Teams the Account is on and its own. Oldest first, at most 500.
              */
             claimRequests: components["schemas"]["ClaimRequest"][];
             /** @description Its Rotation bindings, oldest first. */
@@ -5560,11 +6147,12 @@ export interface components {
              */
             canSeeActivity: boolean;
             /**
-             * @description The cleanups of its Expired client secrets that are queued, or
-             *     whose last try failed, by key ID. A superseded client secret's
-             *     cleanup is its Rotation binding's instead.
+             * @description Its pending Transfer request, or null if it has none. Every
+             *     Organization member sees that it's pending; its note only those
+             *     who see the request in Requests: an Organization admin, a member
+             *     of either Team, and its sender.
              */
-            clientSecretCleanups: components["schemas"]["ClientSecretCleanup"][];
+            pendingTransfer: components["schemas"]["TransferRequest"] | null;
         };
         ClientSecretNote: {
             /** Format: uuid */
@@ -5645,6 +6233,141 @@ export interface components {
             keyVaultSecretName: string;
         };
         /**
+         * @description One of a Rotation binding's values that a transfer changes: as it is
+         *     now, under the claiming Team, and as it will be, under the receiving
+         *     Team's defaults.
+         */
+        TransferValueChange: {
+            /** @enum {string} */
+            value: "lifetime" | "rotation_threshold" | "heads_up_offset" | "deletion_warning_offset";
+            from: components["schemas"]["RotationValue"];
+            to: components["schemas"]["RotationValue"];
+            /** @description Whether the binding's own value is cleared, because the receiving Team Locks it. */
+            ownValueCleared: boolean;
+        };
+        /** @description A Rotation binding that moves with its app registration. */
+        TransferBinding: {
+            /** Format: uuid */
+            id: string;
+            /** @description The Registered vault it writes to, or null for an unregistered vault. */
+            registeredVault: components["schemas"]["BindingRegisteredVault"] | null;
+            vaultUri: string;
+            keyVaultSecretName: string;
+            state: components["schemas"]["BindingState"];
+            /**
+             * @description Whether its Registered vault is shared with the receiving Team,
+             *     or null for an unregistered vault. One that isn't keeps rotating
+             *     into it, but the receiving Team can't move a binding onto it or
+             *     create another there.
+             */
+            vaultShared: boolean | null;
+            /** @description Each value that changes, in the order Lifetime, rotation threshold, heads-up offset, deletion-warning offset. Empty if none does. */
+            changes: components["schemas"]["TransferValueChange"][];
+        };
+        /** @description A Rotation binding whose values wouldn't resolve under the receiving Team's defaults, and why. */
+        TransferBlockedBinding: {
+            /** Format: uuid */
+            bindingId: string;
+            message: string;
+        };
+        TransferPreview: {
+            fromTeam: components["schemas"]["TeamName"];
+            toTeam: components["schemas"]["TeamName"];
+            /**
+             * @description Whether you may transfer it at once, as you can manage both
+             *     Teams; otherwise confirming sends a Transfer request. Always true
+             *     for a Transfer request's preview, for whoever may accept it.
+             */
+            immediate: boolean;
+            /**
+             * @description Whether it shows what the receiving Team's defaults, Locks and
+             *     vault sharing do to each binding. False for someone who would
+             *     send a Transfer request, as they can't manage the receiving
+             *     Team: each binding's `changes` is then empty, `vaultShared`
+             *     null, and `blocked` empty, and the receiving Team sees them
+             *     when it accepts.
+             */
+            settingsShown: boolean;
+            /** @description What the transfer is confirmed with, so it does what this preview says. */
+            fingerprint: string;
+            /** @description How many exemptions move, the app registration's own and its client secrets'. */
+            exemptions: number;
+            bindings: components["schemas"]["TransferBinding"][];
+            /** @description The bindings that stop the transfer. It can go ahead only when this is empty. */
+            blocked: components["schemas"]["TransferBlockedBinding"][];
+        };
+        TransferAppRegistrationRequest: {
+            /**
+             * Format: uuid
+             * @description The receiving Team.
+             */
+            teamId: string;
+            /** @description The preview's fingerprint. */
+            fingerprint: string;
+            /**
+             * @description For a Transfer request, an optional note to the receiving Team's
+             *     Team owners. Ignored for a transfer at once.
+             */
+            note?: string;
+        };
+        AcceptTransferRequestRequest: {
+            /** @description The fingerprint of the Transfer request's preview. */
+            fingerprint: string;
+        };
+        DeclineTransferRequestRequest: {
+            /** @description An optional reason, for the giving Team's Team owners. */
+            reason?: string;
+        };
+        /** @enum {string} */
+        TransferRequestStatus: "pending" | "accepted" | "declined" | "cancelled";
+        /**
+         * @description A Transfer request: a Team asking another Team to take an app
+         *     registration it claims (#408).
+         */
+        TransferRequest: {
+            /** Format: uuid */
+            id: string;
+            appRegistration: components["schemas"]["ClaimRequestAppRegistration"];
+            fromTeam: components["schemas"]["ClaimRequestTeam"];
+            toTeam: components["schemas"]["ClaimRequestTeam"];
+            requestedBy: components["schemas"]["ClaimRequestAccount"];
+            /** @description The sender's note to the receiving Team, if they wrote one. */
+            note: string | null;
+            status: components["schemas"]["TransferRequestStatus"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it was accepted, declined or cancelled. Null while it's pending.
+             */
+            decidedAt: string | null;
+            decidedBy: components["schemas"]["ClaimRequestAccount"];
+            /** @description Why it was declined, if anyone said, or what cancelled it automatically. */
+            reason: string | null;
+            /**
+             * @description Whether Lookout cancelled it, because the app registration was
+             *     released or dropped, or either Team was deleted.
+             */
+            automatic: boolean;
+            /** @description Whether the signed-in Account may accept or decline it now, as a Team owner of the receiving Team or an Organization admin, while it's pending. */
+            canDecide: boolean;
+            /** @description Whether the signed-in Account may cancel it now, as its sender, a Team owner of the giving Team or an Organization admin, while it's pending. */
+            canCancel: boolean;
+        };
+        TransferResult: {
+            /**
+             * @description `transferred`: the receiving Team claims it now. `requested`: a
+             *     Transfer request was sent, and nothing changes until the
+             *     receiving Team accepts it.
+             * @enum {string}
+             */
+            outcome: "transferred" | "requested";
+            appRegistration: components["schemas"]["AppRegistrationDetail"];
+            /** @description How many Rotation bindings moved with it, or would, for a Transfer request. */
+            bindings: number;
+            transferRequest?: components["schemas"]["TransferRequest"];
+        };
+        /**
          * @description A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
          *     a DNS suffix the deployment allows for sovereign clouds. Lookout
          *     stores it lowercase, with a trailing slash.
@@ -5698,6 +6421,18 @@ export interface components {
             appRegistration: string;
             /** @description The Rotation binding's Key Vault secret name. */
             keyVaultSecretName: string | null;
+            /**
+             * @description The Rotation binding's vault. A Key Vault secret's name is unique
+             *     only within its vault, so the vault names the binding with it.
+             */
+            vaultUri: string;
+            /**
+             * @description The Registered vault it writes to, which names it before its Key
+             *     Vault secret's name, or null for an unregistered vault. Only Team
+             *     owners of its Team and Organization admins list overrides, and
+             *     they may see it.
+             */
+            registeredVault: components["schemas"]["BindingRegisteredVault"] | null;
             /**
              * @description The value's field in `BindingOverrides`.
              * @enum {string}
@@ -5976,16 +6711,15 @@ export interface components {
             /** @description The rotation of it that's in progress, scheduled or forced. Null if none is. */
             rotation: components["schemas"]["RotationInProgress"] | null;
             /**
-             * @description Its current client secret, the one most recently written to its
-             *     Key Vault secret. Null while `awaitingFirstClientSecret`.
+             * @description Its current client secret, the one the binding manages now. Null
+             *     while `awaitingFirstClientSecret`.
              */
             currentClientSecret: components["schemas"]["ManagedClientSecret"] | null;
             /**
              * @description Whether it has no client secret yet: it was created with a new
              *     client secret, and no rotation has written one to its Key Vault
              *     secret. Its first rotation is queued, in progress, or failed and
-             *     retried, as `rotation`, `lastError` and `state` say. Nothing is
-             *     in the vault from it until then.
+             *     retried, as `rotation`, `lastError` and `state` say.
              */
             awaitingFirstClientSecret: boolean;
             /** @description Newest first. */
@@ -6138,13 +6872,370 @@ export interface components {
             /** @description The key IDs of the Expired client secrets to delete, as the person confirmed them. */
             keyIds: string[];
         };
-        ExpiredCleanupQueued: {
-            /** @description The key IDs queued for deletion, in the order asked. */
-            queued: string[];
+        /**
+         * @description The master list's search, filters and order: the query parameters of
+         *     `GET /api/v1/orgs/{orgSlug}/app-registrations`, as an object, but for
+         *     `cursor` and `limit`. Each means what its parameter does there, and
+         *     the server parses both with the same code.
+         */
+        AppRegistrationListQuery: {
+            /** Format: uuid */
+            entraTenantId?: string;
+            name?: string;
+            /** Format: uuid */
+            teamId?: string;
+            claimed?: boolean;
+            managed?: boolean;
+            management?: components["schemas"]["Management"][];
+            hasUnmanagedClientSecrets?: boolean;
+            hasExemptClientSecrets?: boolean;
+            hasClientSecretsWithoutExpiryWarnings?: boolean;
+            minClientSecrets?: number;
+            maxClientSecrets?: number;
+            expiringWithinDays?: number;
+            hasExpiredClientSecrets?: boolean;
+            hasOrphanedClientSecrets?: boolean;
+            hasExpiredUnmanagedClientSecrets?: boolean;
+            hasOrphanedAttentionClientSecrets?: boolean;
+            unmanagedExpiringWithinDays?: number;
+            hasSupersededClientSecrets?: boolean;
+            rotatingWithinDays?: number;
+            /** @enum {string} */
+            bindingState?: "attention" | "broken" | "failing" | "paused";
+            writeAccess?: boolean;
+            /** @enum {string} */
+            sort?: "name" | "nextExpiry" | "clientSecretCount";
+            /** @enum {string} */
+            order?: "asc" | "desc";
+        };
+        /**
+         * @description The Teams list's search and toggle: the query parameters of
+         *     `GET /api/v1/orgs/{orgSlug}/teams`, as an object, but for `cursor`,
+         *     `limit`, `countOnly` and `match`. Each means what its parameter does
+         *     there, and the server parses both with the same code, so its rows
+         *     are exactly those the list totals.
+         */
+        TeamListQuery: {
+            q?: string;
+            mine?: boolean;
+        };
+        /**
+         * @description The Requests view's tab, filters and search: the query parameters of
+         *     `GET /api/v1/orgs/{orgSlug}/requests`, as an object, but for
+         *     `cursor`, `limit` and `countOnly`. Each means what its parameter does
+         *     there, and the server parses both with the same code, so its rows
+         *     are exactly those the tab totals.
+         */
+        RequestListQuery: {
+            tab?: components["schemas"]["RequestTab"];
+            kind?: components["schemas"]["RequestKind"];
+            /** Format: uuid */
+            teamId?: string;
+            q?: string;
+        };
+        /**
+         * @description What a bulk action does, named for its list:
+         *     `app_registrations.clean_up_expired` deletes each app registration's
+         *     Expired client secrets; `app_registrations.claim` claims each app
+         *     registration for a Team; `app_registrations.request` submits a claim
+         *     request for each, for a Team, with one justification;
+         *     `requests.approve` and `requests.deny` decide each request, a claim
+         *     request or a Membership request, with one optional reason;
+         *     `requests.cancel` withdraws each of the person's own requests;
+         *     `teams.delete` deletes each Team; `team_members.remove` removes each
+         *     of a Team's members from it; `members.remove` removes each member
+         *     from the Organization; and `invitations.revoke` and
+         *     `invitations.resend` revoke or resend each Invitation.
+         * @enum {string}
+         */
+        BulkActionName: "app_registrations.clean_up_expired" | "app_registrations.claim" | "app_registrations.request" | "requests.approve" | "requests.deny" | "requests.cancel" | "teams.delete" | "team_members.remove" | "members.remove" | "invitations.revoke" | "invitations.resend";
+        /**
+         * @description `prepared`, until it's started; then `running`, until it has no rows
+         *     left to do, when it's `finished`; or `stopped`.
+         * @enum {string}
+         */
+        BulkActionStatus: "prepared" | "running" | "stopped" | "finished";
+        /**
+         * @description A row's state: `skipped` with the reason, as it was prepared or as it
+         *     ran; `waiting` to start; `running`, which includes waiting to try
+         *     again (`nextTryAt`); `done`; `failed`, with why; or `not_started`, as
+         *     the bulk action was stopped first.
+         * @enum {string}
+         */
+        BulkActionItemState: "skipped" | "waiting" | "running" | "done" | "failed" | "not_started";
+        /**
+         * @description Which rows: `ids`, those ticked by hand, or every row of the list
+         *     that matches a query, less `except`: `query` for an app registration
+         *     list, `requestQuery` for the Requests view, `teamQuery` for the
+         *     Teams list, `memberQuery` for a Team's member list or the member
+         *     directory, `invitationQuery` for the Invitations. Exactly one of
+         *     `ids`, `query`, `requestQuery`, `teamQuery`, `memberQuery` and
+         *     `invitationQuery`, and the query of the action's own list.
+         */
+        BulkSelection: {
+            ids?: string[];
+            query?: components["schemas"]["AppRegistrationListQuery"];
+            requestQuery?: components["schemas"]["RequestListQuery"];
+            teamQuery?: components["schemas"]["TeamListQuery"];
+            memberQuery?: components["schemas"]["MemberListQuery"];
+            invitationQuery?: components["schemas"]["InvitationListQuery"];
+            /**
+             * Format: uuid
+             * @description The Team whose members a `team_members.remove` removes, whose member list `ids` and `memberQuery` are of. Only for that action, which needs it.
+             */
+            teamId?: string;
+            /** @description Rows the query matches that were unticked, by ID. Only with a query. */
+            except?: string[];
+        };
+        /**
+         * @description A list of people's search: the query parameters of
+         *     `GET /api/v1/orgs/{orgSlug}/members`, or of
+         *     `GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members`, as an object,
+         *     but for `cursor`, `limit` and `countOnly`. The server parses both
+         *     with the same code, so its rows are exactly those the list totals.
+         */
+        MemberListQuery: {
+            q?: string;
+        };
+        /**
+         * @description The Invitations list's search: the query parameters of
+         *     `GET /api/v1/orgs/{orgSlug}/invitations`, as an object, but for
+         *     `cursor`, `limit` and `countOnly`. The server parses both with the
+         *     same code, so its rows are exactly those the list totals.
+         */
+        InvitationListQuery: {
+            q?: string;
+        };
+        PrepareBulkActionRequest: {
+            action: components["schemas"]["BulkActionName"];
+            selection: components["schemas"]["BulkSelection"];
+        };
+        StartBulkActionRequest: {
+            /** @description The phrase `confirmPhrase` gives, as the person typed it. Not needed for one row. */
+            confirm?: string;
+            /**
+             * Format: uuid
+             * @description The Team an `app_registrations.claim` claims for, or an `app_registrations.request` requests for. Only for those actions, which need it.
+             */
+            teamId?: string;
+            /** @description Why the Team should have them, for an `app_registrations.request`, which needs it. Only for that action. */
+            justification?: string;
+            /** @description Why, for a `requests.approve` or a `requests.deny`, one for every request it decides, emailed with each decision. Optional, as one decision's is. Only for those actions. */
+            reason?: string;
+        };
+        /** @description How many rows are in each state, and in all. */
+        BulkActionCounts: {
+            total: number;
+            skipped: number;
+            waiting: number;
+            running: number;
+            done: number;
+            failed: number;
+            notStarted: number;
+        };
+        BulkActionSkip: {
+            /**
+             * @description Why, as a code. For a cleanup: `nothing_expired`, `exempt`,
+             *     `not_claimed`, `forbidden`, `no_write_access`, `not_owner`,
+             *     `deleted_in_entra` or `connection_app_registration` as it was
+             *     prepared, or as it ran, `nothing_to_clean_up`. For a Claim, as it was prepared or as it ran:
+             *     `connection_app_registration`, `already_claimed`,
+             *     `deleted_in_entra`, and for a Team owner, `owners_out_of_date`,
+             *     when Lookout's copy of its Entra tenant's owners isn't fresh, or
+             *     `not_entra_owner`. For a Request: `connection_app_registration`,
+             *     `already_claimed` or `deleted_in_entra`, as it was prepared or as
+             *     it ran, or as it ran, `request_pending`, when the Team already
+             *     had a pending claim request for it. For an Approve, a Deny or a
+             *     Cancel, as it was prepared or as it ran: `not_pending`, decided
+             *     or cancelled already, saying how and by whom; for an Approve or
+             *     a Deny, `own_request`, the person's own Membership request,
+             *     `not_decider`, one they may not decide, or `request_gone`, its
+             *     Team, or whoever asked to join, gone; for an Approve, of a claim
+             *     request, `connection_app_registration`, `already_claimed` or
+             *     `deleted_in_entra`, and of a Membership request,
+             *     `already_on_team`; for a Cancel, `not_requester`; and for any of
+             *     them, as it was prepared, `transfer_request`: a Transfer request,
+             *     which is accepted, declined or cancelled on its own. For a Delete
+             *     of Teams: as it was prepared, `forbidden`, when the person isn't
+             *     a Team owner of it or an Organization admin; or as it ran,
+             *     `already_deleted`, when someone else deleted it first. A person
+             *     who stops being one as it runs fails the rows left, rather than
+             *     skipping them. For a Remove, as it was prepared or as it ran:
+             *     `self`, the person themself; `last_team_owner`, a Team's only
+             *     Team owner; for a Team's, `forbidden`, for someone who isn't its
+             *     Team owner nor an Organization admin; and as it ran,
+             *     `not_member`, someone no longer on the Team or in the
+             *     Organization, or `last_admin`. For a Revoke or a Resend:
+             *     `answered`, an Invitation accepted, declined or revoked already.
+             */
+            reason: string;
+            /** @description Whether these rows were skipped as it ran, rather than as it was prepared. */
+            asItRan: boolean;
+            /** @description Why, for the person, saying what to do where there's something to do. */
+            message: string;
+            count: number;
+        };
+        BulkAction: {
+            /** Format: uuid */
+            id: string;
+            action: components["schemas"]["BulkActionName"];
+            status: components["schemas"]["BulkActionStatus"];
+            /**
+             * Format: uuid
+             * @description The Account that prepared it, which it runs as. Absent once that Account is gone.
+             */
+            preparedBy?: string;
+            preparedByName?: string;
+            /** Format: date-time */
+            preparedAt: string;
+            /**
+             * Format: date-time
+             * @description Until when a prepared one can be started.
+             */
+            expiresAt: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            stoppedAt?: string;
+            stoppedByName?: string;
+            /**
+             * Format: date-time
+             * @description When it had no rows left to do.
+             */
+            endedAt?: string;
+            selection: components["schemas"]["BulkActionSelectionSummary"];
+            counts: components["schemas"]["BulkActionCounts"];
+            /** @description The skipped rows, by reason, the most first. */
+            skipped: components["schemas"]["BulkActionSkip"][];
+            /** @description How many Expired client secrets the rows still to do have, by Lookout's mirror, for a cleanup. */
+            clientSecretsToDelete: number;
+            /** @description How many client secrets the rows done deleted, each audited. */
+            clientSecretsDeleted: number;
+            /**
+             * @description While it's prepared, the phrase `start` asks for, such as "clean up
+             *     668 expired client secrets". A Claim's is followed by "for" and
+             *     the name of the Team `start` names: "claim 25 app registrations"
+             *     asks for "claim 25 app registrations for Payments". A Delete of
+             *     one Team's is that Team's name, which `start` asks for exactly, as
+             *     one Delete Team does. Absent otherwise when it acts on one row or
+             *     none, which need none.
+             */
+            confirmPhrase?: string;
+            /**
+             * @description About how long the rows still to do take, at the pace of each Entra
+             *     tenant's bulk write budget, 270 writes a minute, so that no minute has
+             *     more than 300, taking the slowest
+             *     tenant: 0 for an action that doesn't call Entra.
+             */
+            estimatedSeconds: number;
+            /**
+             * Format: uuid
+             * @description The Team a Claim claims for, or a Request requests for, once it has started, or whose members a `team_members.remove` removes. Absent once that Team is deleted.
+             */
+            teamId?: string;
+            /** @description The name of the Team a Claim claims for, or a Request requests for, once it has started, or whose members a `team_members.remove` removes, which stays once the Team is deleted. */
+            teamName?: string;
+            /**
+             * Format: date-time
+             * @description For a Team owner's Claim, when Lookout's last sync read the Entra
+             *     owners its rows to do were checked against as it was prepared: the
+             *     oldest of their Entra tenants'. Absent for an Organization admin's,
+             *     which checks nobody's Entra ownership, and for other actions.
+             */
+            ownersReadAt?: string;
+            waitingRequests?: components["schemas"]["BulkActionRequestKinds"];
+            teamsTake?: components["schemas"]["BulkActionTeamTakes"];
+        };
+        /**
+         * @description For a Delete of Teams, what deleting Teams takes with them, as each
+         *     was prepared: their members, the app registrations they claim, which
+         *     are released, the Rotation bindings on those, which are deleted, and
+         *     their pending claim requests and Membership requests, which are
+         *     cancelled. On a bulk action, summed over its rows still to do; on a
+         *     row, that Team's, on every row that was to do as it was prepared,
+         *     whatever its state now. Absent on a row skipped as it was prepared,
+         *     and for other actions.
+         */
+        BulkActionTeamTakes: {
+            members: number;
+            claims: number;
+            bindings: number;
+            requests: number;
+        };
+        /** @description For an action on requests, how many of its rows still to do are claim requests, and how many Membership requests. Absent for other actions. */
+        BulkActionRequestKinds: {
+            claim: number;
+            membership: number;
+        };
+        /** @description What it was prepared from, for its result page's line. */
+        BulkActionSelectionSummary: {
+            /** @enum {string} */
+            kind: "ids" | "query";
+            query?: components["schemas"]["AppRegistrationListQuery"];
+            requestQuery?: components["schemas"]["RequestListQuery"];
+            teamQuery?: components["schemas"]["TeamListQuery"];
+            memberQuery?: components["schemas"]["MemberListQuery"];
+            invitationQuery?: components["schemas"]["InvitationListQuery"];
+            /** @description How many IDs were sent, for `ids`. */
+            ids?: number;
+            /** @description How many rows were unticked, for `query`. */
+            except?: number;
+        };
+        BulkActionList: {
+            bulkActions: components["schemas"]["BulkAction"][];
+        };
+        BulkActionItem: {
+            /** @description Its place in the list. */
+            position: number;
+            /** Format: uuid */
+            objectId: string;
+            objectKind?: components["schemas"]["RequestKind"];
+            /** @description The object's name as it was prepared; for a request, its app registration and Team, who asked to join which Team, or a Transfer request's app registration and its two Teams. */
+            name: string;
+            /**
+             * @description An app registration's Entra tenant, by name, which tells apart
+             *     two of one name. Left out for a row of no Entra tenant, and once
+             *     the Organization no longer has the tenant.
+             */
+            entraTenantName?: string;
+            state: components["schemas"]["BulkActionItemState"];
+            /** @description Why it was skipped, as a code (`BulkActionSkip`). */
+            reason?: string;
+            /** @description What was done, or why not, in one line. */
+            message?: string;
+            /** @description The client secrets it deleted, by key ID. */
+            deletedKeyIds: string[];
+            /** @description How many times the worker took it. */
+            attempts: number;
+            /**
+             * Format: date-time
+             * @description When it's tried again, while it waits to be.
+             */
+            nextTryAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+            takes?: components["schemas"]["BulkActionTeamTakes"];
+        };
+        BulkActionItemPage: {
+            items: components["schemas"]["BulkActionItem"][];
+            /** @description The cursor for the next page; absent on the last. */
+            nextCursor?: string;
+        };
+        ExpiredCleanupResult: {
+            /** @description The key IDs deleted from Entra, or found gone from it, each audited, in the order asked. */
+            deleted: string[];
             /** @description Those left, and why. */
             skipped: components["schemas"]["ExpiredCleanupSkipped"][];
-            /** @description Why those left were left, for the person who asked, to follow what Lookout is deleting: "The other one …" if one was left, or "Of the others, …" with how many for each reason, the most first, each with what to do about it, if anything, as the 409 `nothing_to_clean_up` says it. Empty if none were left. */
-            skippedSummary: string;
+            /** @description Those Lookout tried to delete and couldn't, and why. */
+            failed: components["schemas"]["ExpiredCleanupFailed"][];
+            /** @description What it did, for the person who asked: what it deleted ("Deleted 3 expired client secrets from Entra.", or the one by name), then why the others were left, "The other one …" or "Of the others, …" with how many for each reason, the most first, each with what to do about it, if anything, as the 409 `nothing_to_clean_up` says it, then why any failed. */
+            message: string;
+        };
+        ExpiredCleanupFailed: {
+            /** Format: uuid */
+            keyId: string;
+            /** @description Why Lookout couldn't delete it, and what to do, ending with what Microsoft Graph said, if it answered. */
+            message: string;
         };
         ExpiredCleanupSkipped: {
             /** Format: uuid */
@@ -6154,32 +7245,13 @@ export interface components {
              *     never expires (`no_expiry`), hasn't expired (`not_expired`), or
              *     expired less than 5 minutes ago (`expired_recently`); a Rotation
              *     binding manages it (`managed`); it's orphaned (`orphaned`) or
-             *     exempt (`exempt`); a rotation that hasn't finished may have
-             *     created it (`attempted`); or a cleanup of it is already running
-             *     (`running`).
+             *     exempt (`exempt`); or a rotation that hasn't finished may have
+             *     created it (`attempted`).
              * @enum {string}
              */
-            reason: "not_found" | "no_expiry" | "not_expired" | "expired_recently" | "managed" | "orphaned" | "exempt" | "attempted" | "running";
+            reason: "not_found" | "no_expiry" | "not_expired" | "expired_recently" | "managed" | "orphaned" | "exempt" | "attempted";
             /** @description The same, in a sentence for the person who asked. */
             message: string;
-        };
-        /** @description A cleanup of one of the app registration's Expired client secrets, queued or failed. */
-        ClientSecretCleanup: {
-            /** Format: uuid */
-            keyId: string;
-            /** @description Whether it's queued, and not yet done. */
-            cleanupQueued: boolean;
-            /**
-             * @description Why its last try failed, and what to do, if it did; or, while
-             *     `cleanupUncertain`, why Lookout can't tell yet whether it was
-             *     deleted.
-             */
-            cleanupError: string | null;
-            /**
-             * @description Whether Lookout decided to delete it and can't tell yet whether it
-             *     did: it looks again in a few minutes. Not a failure.
-             */
-            cleanupUncertain: boolean;
         };
         RepairRotationBindingRequest: {
             /**
@@ -6320,6 +7392,39 @@ export interface components {
         MembershipRequestList: {
             membershipRequests: components["schemas"]["MembershipRequest"][];
         };
+        /**
+         * @default decide
+         * @enum {string}
+         */
+        RequestTab: "decide" | "yours" | "teams" | "decided";
+        /** @enum {string} */
+        RequestKind: "claim" | "membership" | "transfer";
+        /** @description A claim request, a Membership request or a Transfer request, as the lists by kind give it. Only the one of its kind is set. */
+        RequestListItem: {
+            kind: components["schemas"]["RequestKind"];
+            claimRequest?: components["schemas"]["ClaimRequest"];
+            membershipRequest?: components["schemas"]["MembershipRequest"];
+            transferRequest?: components["schemas"]["TransferRequest"];
+        };
+        RequestList: {
+            requests: components["schemas"]["RequestListItem"][];
+            /** @description How many requests on the tab match, on all pages together. 0 with close matches. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
+            /** @description Whether `requests` are those nearest to `q`, as none matches it. They aren't counted or paged. */
+            closeMatches: boolean;
+        };
+        RequestCounts: {
+            /** @description Pending requests the signed-in Account may approve or deny. */
+            toDecide: number;
+            /** @description Pending requests it submitted. */
+            yours: number;
+            /** @description Pending requests it sees but may neither decide nor cancel. */
+            teams: number;
+            /** @description Approved, denied and cancelled requests it sees. */
+            decided: number;
+        };
         MailConnection: {
             /**
              * Format: uuid
@@ -6376,7 +7481,7 @@ export interface components {
              * @description What the email is about.
              * @enum {string}
              */
-            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "check_failing" | "check_recovered" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired" | "extra_address_added";
+            eventKind: "invitation" | "mail_connection_test" | "claim_request_submitted" | "claim_request_decided" | "membership_request_submitted" | "membership_request_decided" | "app_registration_transferred" | "transfer_request_submitted" | "transfer_request_decided" | "rotated" | "rotation_failed" | "connection_rotated" | "connection_rotation_failed" | "connection_expiry_warning" | "connection_expiry_unknown" | "check_failing" | "check_recovered" | "deleted" | "broken_binding" | "deleted_in_entra" | "heads_up" | "deletion_warning" | "expiry_warning" | "expired" | "extra_address_added";
             recipient: string;
             /**
              * @description Why the email went to the recipient, which its footer says too:
@@ -6423,6 +7528,10 @@ export interface components {
         };
         NotificationDeliveryList: {
             deliveries: components["schemas"]["NotificationDelivery"][];
+            /** @description How many deliveries the Organization has, on all pages together. */
+            total: number;
+            /** @description Pass it as `cursor` to get the next page. Null on the last page. */
+            nextCursor: string | null;
         };
         /**
          * @description A notification event a Subscription can choose: about a managed
@@ -6628,6 +7737,12 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Only requests of this kind. Every kind when left out. */
+        RequestKindFilter: components["schemas"]["RequestKind"];
+        /** @description Only claim requests for this Team, requests to join it, and Transfer requests from it or to it. */
+        RequestTeamFilter: string;
+        /** @description Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+        RequestSearch: string;
         /** @description The Organization's slug. */
         OrgSlug: components["schemas"]["OrganizationSlug"];
         AccountId: string;
@@ -6638,6 +7753,8 @@ export interface components {
         KeyVaultConnectionId: string;
         /** @description Lookout's ID for the Registered vault. */
         RegisteredVaultId: string;
+        /** @description The bulk action's ID. */
+        BulkActionId: string;
         /** @description Lookout's ID for the app registration. */
         AppRegistrationId: string;
         /** @description Lookout's ID for the client secret. */
@@ -6649,6 +7766,7 @@ export interface components {
         ClaimRequestId: string;
         TeamId: string;
         ExtraAddressId: string;
+        TransferRequestId: string;
         MembershipRequestId: string;
         SubscriptionId: string;
         /**
@@ -7014,7 +8132,23 @@ export interface operations {
     };
     listMembers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only members whose display name, email or username has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+                q?: string;
+                /**
+                 * @description Only count the members that match: `total` alone, with `members`
+                 *     empty, no close matches and no next page. `limit` and `cursor`
+                 *     are still checked, so a bad one is a 400, and are then ignored.
+                 */
+                countOnly?: boolean;
+                /**
+                 * @description The `nextCursor` of the previous page, requested with the same
+                 *     `q`. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many members to return, 1 to 100. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -7024,7 +8158,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every member, with their role and last sign-in. */
+            /** @description One page of the members that match `q`, or the closest to it. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7043,9 +8177,8 @@ export interface operations {
         parameters: {
             query: {
                 /**
-                 * @description What to look for: 2 to 100 characters, not counting spaces at
-                 *     either end. It's matched as typed, so `%` and `_` match
-                 *     themselves.
+                 * @description What to look for: 2 to 200 characters, its words counted with
+                 *     one space between each. `%` and `_` match themselves.
                  */
                 q: string;
                 /** @description The most members to return. */
@@ -7256,10 +8389,9 @@ export interface operations {
                 /** @description Only Teams whose name has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
                 q?: string;
                 /**
-                 * @description `contains`, the default, is the search above. `fuzzy`, for a
-                 *     picker: after every Team that matches, the Teams whose name has
-                 *     the letters of `q`, spaces left out, in that order, by name; and
-                 *     never close matches.
+                 * @description Accepted and ignored: `contains` and `fuzzy` are both the
+                 *     search above, close matches included. `fuzzy` was a picker's,
+                 *     which also matched the letters of `q` in order.
                  */
                 match?: "contains" | "fuzzy";
                 /** @description Only Teams the signed-in Account is on. */
@@ -7272,7 +8404,7 @@ export interface operations {
                 countOnly?: boolean;
                 /**
                  * @description The `nextCursor` of the previous page, requested with the same
-                 *     `q`, `match` and `mine`. Leave it out for the first page.
+                 *     `q` and `mine`. Leave it out for the first page.
                  */
                 cursor?: string;
                 /** @description How many Teams to return, 1 to 100. */
@@ -7441,7 +8573,24 @@ export interface operations {
     };
     listTeamMembers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only Team members whose display name, email or username has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+                q?: string;
+                /**
+                 * @description Only count the Team members that match: `total` alone, with
+                 *     `members` empty, no close matches and no next page. `limit` and
+                 *     `cursor` are still checked, so a bad one is a 400, and are then
+                 *     ignored.
+                 */
+                countOnly?: boolean;
+                /**
+                 * @description The `nextCursor` of the previous page, requested for the same
+                 *     Team with the same `q`. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many Team members to return, 1 to 100. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -7452,7 +8601,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Team's members, by name. */
+            /** @description One page of the Team's members that match `q`, or the closest to it. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7979,7 +9128,24 @@ export interface operations {
     };
     listInvitations: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only Invitations whose email address has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+                q?: string;
+                /**
+                 * @description Only count the Invitations that match: `total` and `pending`,
+                 *     with `invitations` empty, no close matches and no next page.
+                 *     `limit` and `cursor` are still checked, so a bad one is a 400,
+                 *     and are then ignored.
+                 */
+                countOnly?: boolean;
+                /**
+                 * @description The `nextCursor` of the previous page, requested with the same
+                 *     `q`. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many Invitations to return, 1 to 100. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -7989,7 +9155,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Invitations. */
+            /** @description One page of the Invitations that match `q`, or the closest to it. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8968,7 +10134,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Registered vault and its Rotation bindings. */
+            /** @description The Registered vault. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9333,7 +10499,12 @@ export interface operations {
     };
     listUnregisteredVaults: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `nextCursor` of the previous page. Leave it out for the first page. */
+                cursor?: string;
+                /** @description How many unregistered vaults to return, 1 to 100. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -9343,7 +10514,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The unregistered vaults in use. */
+            /** @description One page of the unregistered vaults in use. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9378,6 +10549,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TeamKeyVaultList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listRegisteredVaultBindings: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The `nextCursor` of the previous page, for the same Registered
+                 *     vault. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many Rotation bindings to return, 1 to 100. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Registered vault. */
+                vaultId: components["parameters"]["RegisteredVaultId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the Rotation bindings that write to its vault URI. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredVaultBindingList"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -9422,7 +10630,11 @@ export interface operations {
             query?: {
                 /** @description Only app registrations in this Entra tenant. */
                 entraTenantId?: string;
-                /** @description Only app registrations whose display name contains this, ignoring case. */
+                /**
+                 * @description A search: only app registrations whose display name or
+                 *     application (client) ID has every word of this, in any order,
+                 *     ignoring case and accents. Only spaces is no search.
+                 */
                 name?: string;
                 /** @description Only app registrations this Team claims. */
                 teamId?: string;
@@ -9537,7 +10749,9 @@ export interface operations {
                  * @description What to sort by: display name ignoring case, when the next
                  *     client secret expires (app registrations with none still to
                  *     expire come last either way), or how many client secrets each
-                 *     has.
+                 *     has. Left out, it's by name, or, with `name`, no `sort`, and an
+                 *     `order` that isn't `desc`, best match first: a sort chosen wins
+                 *     over the ranking.
                  */
                 sort?: "name" | "nextExpiry" | "clientSecretCount";
                 /** @description Ascending or descending. */
@@ -9943,13 +11157,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The cleanup is queued. */
-            202: {
+            /** @description The cleanup is done. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ExpiredCleanupQueued"];
+                    "application/json": components["schemas"]["ExpiredCleanupResult"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -9958,6 +11172,234 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
+            502: components["responses"]["GraphFailed"];
+        };
+    };
+    listBulkActions: {
+        parameters: {
+            query?: {
+                /** @description Only the signed-in Account's own (true, the default), or everyone's (false, Organization admins only). */
+                mine?: boolean;
+                /** @description Only those with this status. */
+                status?: components["schemas"]["BulkActionStatus"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bulk actions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkActionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    prepareBulkAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareBulkActionRequest"];
+            };
+        };
+        responses: {
+            /** @description The bulk action is prepared, with its counts. Nothing has happened yet. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAction"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    getBulkAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The bulk action's ID. */
+                bulkActionId: components["parameters"]["BulkActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bulk action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAction"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listBulkActionItems: {
+        parameters: {
+            query?: {
+                /** @description Only rows in this state. */
+                outcome?: components["schemas"]["BulkActionItemState"];
+                /** @description Only rows skipped for this reason, as a code (`BulkActionSkip`), such as the rows behind one of the bulk action's skipped counts. Any other value answers 400, naming the codes there are. */
+                reason?: string;
+                /** @description The `nextCursor` of the previous page, requested with the same `outcome` and `reason`. Leave it out for the first page. */
+                cursor?: string;
+                /** @description How many rows to return, 1 to 100. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The bulk action's ID. */
+                bulkActionId: components["parameters"]["BulkActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkActionItemPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startBulkAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The bulk action's ID. */
+                bulkActionId: components["parameters"]["BulkActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartBulkActionRequest"];
+            };
+        };
+        responses: {
+            /** @description It had already started. Nothing more was started. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAction"];
+                };
+            };
+            /** @description It has started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAction"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description `confirm` isn't the bulk action's `confirmPhrase`: the code is `confirmation_mismatch`, and the message names the phrase. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description The Account has 3 bulk actions running, `bulk_actions_running`:
+             *     wait for one to finish, or stop one. Or, for a Request, it has
+             *     submitted 10 Requests in the last hour,
+             *     `claim_requests_rate_limited`, with `Retry-After`.
+             */
+            429: {
+                headers: {
+                    /** @description For `claim_requests_rate_limited`, how many seconds until the Account may submit again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    stopBulkAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description The bulk action's ID. */
+                bulkActionId: components["parameters"]["BulkActionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It has stopped, or had already ended. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkAction"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     claimAppRegistration: {
@@ -10025,6 +11467,75 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    previewAppRegistrationTransfer: {
+        parameters: {
+            query: {
+                /** @description The receiving Team. */
+                teamId: string;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the transfer would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    transferAppRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferAppRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Transferred. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     createClaimRequest: {
@@ -10391,7 +11902,7 @@ export interface operations {
                 status?: "pending" | "decided";
                 /** @description Only requests for this app registration. */
                 appRegistrationId?: string;
-                /** @description How many to return. */
+                /** @description How many to return, 1 to 100. The Requests view pages with `GET /requests` instead. */
                 limit?: number;
             };
             header?: never;
@@ -10514,6 +12025,132 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    previewTransferRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                transferRequestId: components["parameters"]["TransferRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What accepting it would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    acceptTransferRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                transferRequestId: components["parameters"]["TransferRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptTransferRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted, and transferred. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    declineTransferRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                transferRequestId: components["parameters"]["TransferRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclineTransferRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description The declined Transfer request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    cancelTransferRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                transferRequestId: components["parameters"]["TransferRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancelled Transfer request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     listMembershipRequests: {
         parameters: {
             query?: {
@@ -10521,7 +12158,7 @@ export interface operations {
                 status?: "pending" | "decided";
                 /** @description Only requests to join this Team. */
                 teamId?: string;
-                /** @description How many to return. */
+                /** @description How many to return, 1 to 100. The Requests view pages with `GET /requests` instead. */
                 limit?: number;
             };
             header?: never;
@@ -10642,6 +12279,88 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listRequests: {
+        parameters: {
+            query?: {
+                /** @description Which requests. To decide when left out. */
+                tab?: components["schemas"]["RequestTab"];
+                /** @description Only requests of this kind. Every kind when left out. */
+                kind?: components["parameters"]["RequestKindFilter"];
+                /** @description Only claim requests for this Team, requests to join it, and Transfer requests from it or to it. */
+                teamId?: components["parameters"]["RequestTeamFilter"];
+                /** @description Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+                q?: components["parameters"]["RequestSearch"];
+                /**
+                 * @description Only count the requests that match: `total` alone, with
+                 *     `requests` empty, no close matches and no next page. `limit` and
+                 *     `cursor` are still checked, so a bad one is a 400, and are then
+                 *     ignored.
+                 */
+                countOnly?: boolean;
+                /**
+                 * @description The `nextCursor` of the previous page, requested for the same
+                 *     `tab`, `kind`, `teamId` and `q`. Leave it out for the first page.
+                 */
+                cursor?: string;
+                /** @description How many requests to return, 1 to 100. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the tab's requests that match, or the closest to `q`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    countRequests: {
+        parameters: {
+            query?: {
+                /** @description Only requests of this kind. Every kind when left out. */
+                kind?: components["parameters"]["RequestKindFilter"];
+                /** @description Only claim requests for this Team, requests to join it, and Transfer requests from it or to it. */
+                teamId?: components["parameters"]["RequestTeamFilter"];
+                /** @description Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search. */
+                q?: components["parameters"]["RequestSearch"];
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many requests are on each tab. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestCounts"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     getExtraAddressSettings: {
@@ -10831,7 +12550,12 @@ export interface operations {
     };
     listNotificationDeliveries: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `nextCursor` of the previous page. Leave it out for the newest. */
+                cursor?: string;
+                /** @description How many deliveries to return, 1 to 100. */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description The Organization's slug. */
@@ -10841,7 +12565,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The deliveries. */
+            /** @description One page of the deliveries. */
             200: {
                 headers: {
                     [name: string]: unknown;

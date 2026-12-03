@@ -2,20 +2,17 @@ package tenancy
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/cursor"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
 )
@@ -46,12 +43,6 @@ type TeamFilter struct {
 	// search's rules: case and accents ignored, words in any order. The
 	// best matches come first (§5.3). Empty keeps every Team, by name.
 	Query string
-	// Fuzzy is a picker's search: it also keeps the Teams whose name has
-	// Query's letters, spaces left out, in that order, after every Team
-	// that matches, and never looks for close matches. Team search pads
-	// its few rows with them until it moves onto close matches
-	// (lists-at-scale.md §10, slice 8).
-	Fuzzy bool
 	// Mine keeps only the Teams the asking Account is on.
 	Mine bool
 	// Limit is the most Teams to return, from 1 to MaxTeamLimit.
@@ -78,56 +69,38 @@ type TeamList struct {
 	CloseMatches bool
 }
 
-// tierLettersOnly is a picker's tier for a Team whose name only has the
-// search's letters in order: after every tier of the one search.
-const tierLettersOnly = search.TierOther + 1
-
-// teamCursor is where a page ends: the last Team's tier, folded name and
-// ID, and which list it's of, so a cursor from another search or toggle is
-// refused rather than read as a place in this one.
-type teamCursor struct {
+// listCursor is where a page of a paged list ends: the last row's tier,
+// role rank, folded name and ID, and which list it's of, so a cursor from
+// another list, search or toggle is refused rather than read as a place in
+// this one. The Teams list, the Members list and a Team's members all page
+// by it; only a Team's members have a role rank, Team owners first.
+type listCursor struct {
 	List uint64    `json:"l"`
 	Tier int       `json:"t,omitempty"`
+	Role int       `json:"r,omitempty"`
 	Name string    `json:"n"`
 	ID   uuid.UUID `json:"i"`
 }
 
-// listKey identifies a Teams list: what was searched, how, and which Teams.
+// listKey identifies a Teams list: what was searched, and which Teams.
 func listKey(q search.Query, f TeamFilter) uint64 {
 	h := fnv.New64a()
-	_, _ = h.Write([]byte("teams\x00" + q.Text() + "\x00" + strconv.FormatBool(f.Fuzzy) + "\x00" + strconv.FormatBool(f.Mine)))
+	_, _ = h.Write([]byte("teams\x00" + q.Text() + "\x00" + strconv.FormatBool(f.Mine)))
 	return h.Sum64()
 }
 
-func (c teamCursor) encode() string {
-	raw, _ := json.Marshal(c)
-	return base64.RawURLEncoding.EncodeToString(raw)
-}
-
-func decodeTeamCursor(s string, list uint64) (teamCursor, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return teamCursor{}, ErrInvalidTeamCursor
+// listCursorOf accepts a cursor given out for list, whose role rank is at
+// most maxRole, and whose name has at most maxName bytes.
+func listCursorOf(list uint64, maxRole, maxName int) func(listCursor) bool {
+	return func(c listCursor) bool {
+		return c.ID != uuid.Nil && c.List == list && c.Tier >= search.TierExact && c.Tier <= search.TierOther &&
+			c.Role >= 0 && c.Role <= maxRole && cursor.Text(c.Name, maxName)
 	}
-	var c teamCursor
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil || c.ID == uuid.Nil || c.List != list ||
-		c.Tier < search.TierExact || c.Tier > tierLettersOnly || !cursorText(c.Name) {
-		return teamCursor{}, ErrInvalidTeamCursor
-	}
-	return c, nil
 }
 
-// maxCursorName is the longest name a cursor may hold, in bytes: well
-// over a Team name's 100 characters, lower-cased.
-const maxCursorName = 1000
-
-// cursorText reports whether s is text a cursor gave out may hold: UTF-8,
-// with no NUL, which PostgreSQL's text can't store, and not too long.
-func cursorText(s string) bool {
-	return len(s) <= maxCursorName && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
-}
+// maxTeamCursorName is the longest name a Teams list cursor may hold, in
+// bytes: well over a Team name's 100 characters, lower-cased.
+const maxTeamCursorName = 1000
 
 // teamListRow is one row of the page query.
 type teamListRow struct {
@@ -143,7 +116,7 @@ type teamListRow struct {
 // ListTeams lists a page of the Organization's Teams that match f: by
 // name, or best match first when f has a search (§5.3). With a search that
 // nothing matches, of search.CloseMatchMinLength characters or more, it
-// lists the closest Teams instead, unless f is Fuzzy. It returns
+// lists the closest Teams instead. It returns
 // ErrInvalidTeamFilter, wrapped with why, for a filter out of bounds, and
 // ErrInvalidTeamCursor for an After it didn't give out for f.
 func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (TeamList, error) {
@@ -151,49 +124,29 @@ func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (Te
 	if err != nil {
 		return TeamList{}, fmt.Errorf("%w: %w", ErrInvalidTeamFilter, err)
 	}
-	if f.Limit < 1 || f.Limit > MaxTeamLimit {
-		return TeamList{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidTeamFilter, MaxTeamLimit)
-	}
 	list := listKey(q, f)
-	var after *teamCursor
-	if f.After != "" {
-		c, err := decodeTeamCursor(f.After, list)
-		if err != nil {
-			return TeamList{}, err
-		}
-		after = &c
+	after, err := pageAfter(f.Limit, MaxTeamLimit, f.After, listCursorOf(list, 0, maxTeamCursorName), ErrInvalidTeamFilter, ErrInvalidTeamCursor)
+	if err != nil {
+		return TeamList{}, err
 	}
 
 	var out TeamList
 	// One snapshot, so the total, the page and what's read with it agree.
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		lq := buildTeamList(m, q, f)
-		if err := tx.QueryRow(ctx, lq.countSQL(), lq.args).Scan(&out.Total); err != nil {
-			return fmt.Errorf("count Teams: %w", err)
-		}
-		if f.CountOnly {
-			out.Teams = []Team{}
-			return nil
-		}
-		var rows []teamListRow
-		switch {
-		case out.Total == 0 && after == nil && !f.Fuzzy && q.CloseMatches():
-			out.CloseMatches = true
-			rows, err = lq.closeMatches(ctx, tx, q)
-		default:
-			rows, err = lq.page(ctx, tx, after, f.Limit+1)
-		}
+	err = pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
+		p, err := readPage(ctx, tx, buildTeamList(m, q, f), keysetRead[teamListRow, listCursor]{
+			what: "Teams", q: q, after: after, limit: f.Limit, countOnly: f.CountOnly,
+			next: func(r teamListRow) listCursor {
+				return listCursor{List: list, Tier: r.Tier, Name: r.SortName, ID: r.ID}
+			},
+		})
 		if err != nil {
 			return err
 		}
-		if !out.CloseMatches && len(rows) > f.Limit {
-			rows = rows[:f.Limit]
-			last := rows[len(rows)-1]
-			out.Next = teamCursor{List: list, Tier: last.Tier, Name: last.SortName, ID: last.ID}.encode()
+		out = TeamList{Total: p.Total, Next: p.Next, CloseMatches: p.CloseMatches, Teams: make([]Team, len(p.Rows))}
+		if f.CountOnly {
+			return nil
 		}
-		out.CloseMatches = out.CloseMatches && len(rows) > 0
-		out.Teams = make([]Team, len(rows))
-		for i, r := range rows {
+		for i, r := range p.Rows {
 			out.Teams[i] = teamFromRow(m, dbq.GetTeamRow{
 				ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, MemberCount: r.MemberCount, MyRole: r.MyRole,
 			})
@@ -238,18 +191,12 @@ func buildTeamList(m Membership, q search.Query, f TeamFilter) *teamListQuery {
 	}
 	lq.ranked = true
 	// A Team's search_text is its name, folded, so it's the tier's too.
-	match, tier := q.Match("t.search_text", "word", lq.args), q.Tier("t.search_text", "typed", lq.args)
-	if !f.Fuzzy {
-		lq.where = append(lq.where, match)
-		lq.tier = tier
-		return lq
-	}
-	lq.args["letters"] = lettersInOrder(q.Text())
-	letters := `lower(t.name) LIKE lower(@letters::text) ESCAPE '\'`
-	lq.where = append(lq.where, "("+match+" OR "+letters+")")
-	lq.tier = fmt.Sprintf("CASE WHEN %s THEN %s ELSE %d END", match, tier, tierLettersOnly)
+	lq.where = append(lq.where, q.Match("t.search_text", "word", lq.args))
+	lq.tier = q.Tier("t.search_text", "typed", lq.args)
 	return lq
 }
+
+func (lq *teamListQuery) namedArgs() pgx.NamedArgs { return lq.args }
 
 func (lq *teamListQuery) countSQL() string {
 	return "SELECT count(*)\n" + teamListFrom + "\nWHERE " + strings.Join(lq.where, "\n  AND ")
@@ -274,7 +221,7 @@ ORDER BY ` + strings.ReplaceAll(order, "t.", "p.")
 // tier with a search, then by name, then by ID. A Team's lower-case name is
 // unique in its Organization, so the name orders them; the ID makes the
 // order total whatever the collation. It adds its arguments to lq.args.
-func (lq *teamListQuery) pageQuery(after *teamCursor, limit int) string {
+func (lq *teamListQuery) pageQuery(after *listCursor, limit int) string {
 	where := lq.where[:len(lq.where):len(lq.where)]
 	tier := strconv.Itoa(search.TierOther)
 	order := "lower(t.name), t.id"
@@ -295,19 +242,6 @@ func (lq *teamListQuery) pageQuery(after *teamCursor, limit int) string {
 	return pageSQL(where, tier+" AS tier, lower(t.name) AS sort_name", order)
 }
 
-// page reads pageQuery's Teams.
-func (lq *teamListQuery) page(ctx context.Context, tx pgx.Tx, after *teamCursor, limit int) ([]teamListRow, error) {
-	rows, err := tx.Query(ctx, lq.pageQuery(after, limit), lq.args)
-	if err != nil {
-		return nil, fmt.Errorf("list Teams: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[teamListRow])
-	if err != nil {
-		return nil, fmt.Errorf("list Teams: %w", err)
-	}
-	return out, nil
-}
-
 // closeQuery is the SQL of the Teams nearest to q, nearest first: up to
 // search.CloseMatchLimit, of those the filter keeps but for the search. It's
 // to run in tx, whose close-match threshold it pins, and adds its arguments
@@ -324,38 +258,43 @@ func (lq *teamListQuery) closeQuery(ctx context.Context, tx pgx.Tx, q search.Que
 		"nearness DESC, lower(t.name), t.id"), nil
 }
 
-// closeMatches reads closeQuery's Teams, as nothing matches q.
-func (lq *teamListQuery) closeMatches(ctx context.Context, tx pgx.Tx, q search.Query) ([]teamListRow, error) {
-	sql, err := lq.closeQuery(ctx, tx, q)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := tx.Query(ctx, sql, lq.args)
-	if err != nil {
-		return nil, fmt.Errorf("list the Teams close to the search: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[teamListRow])
-	if err != nil {
-		return nil, fmt.Errorf("list the Teams close to the search: %w", err)
-	}
-	return out, nil
+// TeamSelection is which of the Organization's Teams a bulk action is of
+// (bulk-actions.md §4): IDs ticked by hand, or, with Filter, every Team the
+// Teams list holds for its search and toggle. Filter's Limit, After and
+// CountOnly don't matter.
+type TeamSelection struct {
+	IDs    []uuid.UUID
+	Filter *TeamFilter
 }
 
-// lettersInOrder is a LIKE pattern, escaped with \, that matches text
-// with q's characters, spaces left out, in that order, and anything around
-// and between them: "pay" is %p%a%y%.
-func lettersInOrder(q string) string {
-	var b strings.Builder
-	b.WriteByte('%')
-	for _, r := range q {
-		if unicode.IsSpace(r) {
-			continue
-		}
-		if r == '\\' || r == '%' || r == '_' {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-		b.WriteByte('%')
+// TeamsMatchingSQL is a query of the Teams sel holds, as the Teams list
+// has them for m (ListTeams): with Filter, by the list's own conditions and
+// in its own order, best match first with a search, then by name; by ID,
+// those of m's Organization, by name. Each row is position, id and name,
+// position counting from 1 in that order. Close matches, which the list
+// shows when nothing matches a search, are never selected: all that match
+// such a search is none. It fails with ErrInvalidTeamFilter, wrapped with
+// why, for a search the list would refuse.
+func TeamsMatchingSQL(m Membership, sel TeamSelection) (string, pgx.NamedArgs, error) {
+	f := TeamFilter{}
+	if sel.Filter != nil {
+		f = *sel.Filter
 	}
-	return b.String()
+	q, err := search.Parse(f.Query)
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: %w", ErrInvalidTeamFilter, err)
+	}
+	lq := buildTeamList(m, q, f)
+	where := lq.where[:len(lq.where):len(lq.where)]
+	if sel.Filter == nil {
+		lq.args["selected_ids"] = sel.IDs
+		where = append(where, "t.id = ANY (@selected_ids::uuid[])")
+	}
+	order := "lower(t.name), t.id"
+	if lq.ranked {
+		order = lq.tier + ", " + order
+	}
+	return `SELECT row_number() OVER (ORDER BY ` + order + `)::integer AS position, t.id, t.name
+` + teamListFrom + `
+WHERE ` + strings.Join(where, "\n  AND "), lq.args, nil
 }

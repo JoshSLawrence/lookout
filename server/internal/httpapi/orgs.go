@@ -37,18 +37,38 @@ func (s *Server) GetOrganization(ctx context.Context, _ api.GetOrganizationReque
 }
 
 // ListMembers implements GET /api/v1/orgs/{orgSlug}/members.
-func (s *Server) ListMembers(ctx context.Context, _ api.ListMembersRequestObject) (api.ListMembersResponseObject, error) {
+func (s *Server) ListMembers(ctx context.Context, req api.ListMembersRequestObject) (api.ListMembersResponseObject, error) {
 	m, err := membershipFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Tenancy.Members(ctx, m)
+	p := req.Params
+	f := tenancy.MemberFilter{Limit: tenancy.DefaultMemberLimit}
+	if p.Q != nil {
+		f.Query = *p.Q
+	}
+	if p.Limit != nil {
+		f.Limit = *p.Limit
+	}
+	if p.Cursor != nil {
+		f.After = *p.Cursor
+	}
+	if p.CountOnly != nil {
+		f.CountOnly = *p.CountOnly
+	}
+	list, err := s.Tenancy.ListMembers(ctx, m, f)
+	if errors.Is(err, tenancy.ErrInvalidMemberFilter) {
+		return badRequest(err.Error() + "."), nil
+	}
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	out := api.MemberList{Members: make([]api.Member, len(rows))}
-	for i, r := range rows {
-		out.Members[i] = memberJSON(dbq.GetMemberRow(r))
+	out := api.MemberList{Members: make([]api.Member, len(list.Members)), Total: list.Total, CloseMatches: list.CloseMatches}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
+	}
+	for i, r := range list.Members {
+		out.Members[i] = memberJSON(r)
 	}
 	return api.ListMembers200JSONResponse(out), nil
 }
@@ -66,15 +86,23 @@ func (s *Server) SearchMembers(ctx context.Context, req api.SearchMembersRequest
 	if req.Params.Limit != nil {
 		limit = *req.Params.Limit
 	}
-	rows, err := s.Tenancy.SearchMembers(ctx, m, req.Params.Q, limit)
+	found, err := s.Tenancy.SearchMembers(ctx, m, req.Params.Q, limit)
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	out := api.MemberSearchResults{Accounts: make([]api.AccountSummary, len(rows))}
-	for i, r := range rows {
-		out.Accounts[i] = api.AccountSummary{Id: r.ID, DisplayName: r.DisplayName, Email: r.Email, Username: r.Username}
+	return api.SearchMembers200JSONResponse(api.MemberSearchResults{
+		Accounts:     foundMembersJSON(found.Matches),
+		CloseMatches: foundMembersJSON(found.CloseMatches),
+	}), nil
+}
+
+// foundMembersJSON is who a member search found, as the API has them.
+func foundMembersJSON(found []tenancy.FoundMember) []api.AccountSummary {
+	out := make([]api.AccountSummary, len(found))
+	for i, r := range found {
+		out[i] = api.AccountSummary{Id: r.ID, DisplayName: r.DisplayName, Email: r.Email, Username: r.Username}
 	}
-	return api.SearchMembers200JSONResponse(out), nil
+	return out
 }
 
 // SetMemberRole implements PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role.
@@ -115,19 +143,42 @@ func (s *Server) RemoveMember(ctx context.Context, req api.RemoveMemberRequestOb
 }
 
 // ListInvitations implements GET /api/v1/orgs/{orgSlug}/invitations.
-func (s *Server) ListInvitations(ctx context.Context, _ api.ListInvitationsRequestObject) (api.ListInvitationsResponseObject, error) {
+func (s *Server) ListInvitations(ctx context.Context, req api.ListInvitationsRequestObject) (api.ListInvitationsResponseObject, error) {
 	m, err := membershipFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Tenancy.Invitations(ctx, m)
+	p := req.Params
+	f := tenancy.InvitationFilter{Limit: tenancy.DefaultInvitationLimit}
+	if p.Q != nil {
+		f.Query = *p.Q
+	}
+	if p.Limit != nil {
+		f.Limit = *p.Limit
+	}
+	if p.Cursor != nil {
+		f.After = *p.Cursor
+	}
+	if p.CountOnly != nil {
+		f.CountOnly = *p.CountOnly
+	}
+	list, err := s.Tenancy.ListInvitations(ctx, m, f)
+	if errors.Is(err, tenancy.ErrInvalidInvitationFilter) {
+		return badRequest(err.Error() + "."), nil
+	}
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
 	now := time.Now()
-	out := api.InvitationList{Invitations: make([]api.Invitation, len(rows))}
-	for i, r := range rows {
-		out.Invitations[i] = invitationJSON(dbq.GetInvitationRow(r), now)
+	out := api.InvitationList{
+		Invitations: make([]api.Invitation, len(list.Invitations)),
+		Total:       list.Total, Pending: list.Pending, CloseMatches: list.CloseMatches,
+	}
+	if list.Next != "" {
+		out.NextCursor = &list.Next
+	}
+	for i, r := range list.Invitations {
+		out.Invitations[i] = invitationJSON(r, now)
 	}
 	return api.ListInvitations200JSONResponse(out), nil
 }

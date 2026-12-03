@@ -1,23 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { Bell, Ellipsis, LogOut, UserMinus, UserPlus } from "lucide-react";
-import {
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
-import { flushSync } from "react-dom";
+import { Bell, Ellipsis, SearchX, UserMinus, UserPlus } from "lucide-react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import {
   ApiError,
   type AccountSummary,
   type Team,
   type TeamMember,
+  type TeamMemberList,
   type TeamRole,
+  isNotFound,
+  loadFailed,
 } from "../../api/client";
 import {
   addTeamMember,
@@ -27,21 +21,26 @@ import {
   expiringWithinDays,
   meQuery,
   orgQuery,
+  patchListedTeam,
+  patchListedTeamMember,
+  removeListedTeamMember,
   removeTeamMember,
   setTeamMemberRole,
-  teamMembersQuery,
-  patchListedTeam,
+  teamMemberCountQuery,
+  teamMemberListQuery,
   teamQuery,
 } from "../../api/queries";
+import { removeTeamMembers, searchMatchWhat } from "../../bulkMembers";
 import { TeamActivity } from "../../components/Activity";
+import { BulkLines } from "../../components/BulkActions";
 import { MemberSearch } from "../../components/MemberSearch";
-import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
+import { useBulkSelection } from "../../components/BulkSelection";
+import { CloseMatchesNote, SearchedListStatus } from "../../components/SearchedList";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { RequestToJoin } from "../../components/RequestToJoin";
 import { TeamDefaultsPanel } from "../../components/TeamDefaults";
-import { TeamEmailCard } from "../../components/TeamEmail";
+import { TeamNotifications } from "../../components/TeamNotifications";
 import {
-  CountValue,
   ExpiredCount,
   ExpiringCount,
   ExemptCount,
@@ -56,7 +55,6 @@ import {
   Avatar,
   Button,
   Callout,
-  Card,
   Cell,
   Dialog,
   DialogClose,
@@ -65,12 +63,17 @@ import {
   EmptyState,
   ErrorAlert,
   Field,
+  Highlight,
   Input,
+  ListBody,
+  ListFoot,
   Loading,
   PageHeader,
   Pill,
+  SearchBox,
+  SelectCell,
+  SelectionBar,
   Select,
-  SkeletonRows,
   Table,
   Tabs,
   Time,
@@ -84,9 +87,17 @@ import {
   cx,
 } from "../../components/ui";
 import { teamRoleLabel } from "../../labels";
+import { cutToMaxLength } from "../../search";
 import { activityFilters, validateTeamSearch, type TeamTab } from "../../teamSearch";
+import { usePagedList, type PagedList } from "../../usePagedList";
+import { useSearchedList } from "../../useSearchedList";
+import { useReplaceSearch } from "../../useUrlSearch";
+import { trimmedSearch } from "../../useUrlSearchBox";
+import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useUrlTab } from "../../useUrlTab";
+import { useWidth } from "../../useWidth";
 import { AppRegistrationList } from "./AppRegistrationsPage";
+import { useOrg } from "../../useOrg";
 import { useOrgSlug } from "./useOrgSlug";
 
 type TabValue = TeamTab;
@@ -94,13 +105,24 @@ type TabValue = TeamTab;
 /** A change to a Team member that may need a replacement Team owner. */
 type MemberChange = "promote" | "demote" | "remove";
 
-/** The Team members table's columns. Only Organization admins see last sign-ins (ADR-0012). */
-function memberColumns(showSignIns: boolean): Column[] {
+/**
+ * Under 640px of the table's own width, the Team role, and an Organization
+ * admin's last sign-in, go under the name, and the row keeps only its ⋯,
+ * so the table never scrolls sideways (lists-at-scale.md §4.6, §6.2).
+ */
+const compactBelow = 640;
+
+/**
+ * The Team members table's columns. Only Organization admins see last
+ * sign-ins (ADR-0012), and only those who manage the Team have actions.
+ */
+function memberColumns(showSignIns: boolean, compact: boolean, actions: boolean): Column[] {
   return [
     "Name",
-    "Team role",
-    ...(showSignIns ? ["Last sign-in"] : []),
-    { label: "Actions", kind: "actions", className: stickyActionsHead },
+    ...(compact ? [] : ["Team role", ...(showSignIns ? ["Last sign-in"] : [])]),
+    ...(actions
+      ? [{ label: "Actions", kind: "actions" as const, className: stickyActionsHead }]
+      : []),
   ];
 }
 
@@ -108,7 +130,9 @@ function memberColumns(showSignIns: boolean): Column[] {
  * A Team: its members, and the app registrations it claims (the master list
  * scoped to the Team). Team owners and Organization admins add, promote,
  * demote and remove members, and delete the Team; any Team member can
- * leave it. Its Team members and Organization admins see its defaults for
+ * leave it, from the header (lists-at-scale.md §6.2). The members are a
+ * paged list, Team owners first, searched by the API, with the search in
+ * the URL, as ?q=…. Its Team members and Organization admins see its defaults for
  * its Rotation bindings, which its Team owners change, and its Activity.
  * Anyone else in the Organization sees only its Team owners (ADR-0012).
  */
@@ -139,18 +163,57 @@ export function TeamPage() {
     }
   }, [team.isError]);
   const canManage = team.data?.canManage === true;
-  const org = useQuery(orgQuery(orgSlug));
-  const canSeeActivity =
-    (team.data !== undefined && team.data.myRole !== null) || org.data?.role === "admin";
+  const orgAdmin = useOrg().role === "admin";
+  const canSeeActivity = (team.data !== undefined && team.data.myRole !== null) || orgAdmin;
   // A Team's member list is for its own members and Organization admins,
   // who can manage every Team.
   const canSeeMembers = team.data !== undefined && (team.data.myRole !== null || canManage);
-  const members = useQuery({ ...teamMembersQuery(orgSlug, teamId), enabled: canSeeMembers });
   const claimed = useQuery(appRegistrationCountQuery(orgSlug, { teamId }));
   // The open tab lives in the URL, so Back returns to it, and a link can
-  // open one. The Activity's filters do too, so a link can open it filtered.
+  // open one. The Activity's filters do too, so a link can open it filtered,
+  // and so does the Members tab's search.
   const search = validateTeamSearch(useSearch({ strict: false }));
   const [tab, openTab] = useUrlTab(search.tab, "members");
+  const replaceSearch = useReplaceSearch();
+  // Only while its tab is open: once another is, the URL is that tab's.
+  const box = useSearchBox({
+    search: search.q,
+    onSearch: (q) => {
+      void replaceSearch(q === undefined ? {} : { q }, { keepScroll: true });
+    },
+    active: tab === "members",
+  });
+  const members = usePagedList(
+    "team-members",
+    (rows) => ({
+      ...teamMemberListQuery(orgSlug, teamId, search.q === undefined ? {} : { q: search.q }, rows),
+      enabled: canSeeMembers,
+    }),
+    {
+      items: (p) => p.members,
+      total: (p) => p.total,
+      noun: { one: "member", many: "members" },
+      id: (m) => m.account.id,
+    },
+  );
+  // What's typed, as it's searched for.
+  const typed = trimmedSearch(cutToMaxLength(box.text));
+  // The whole Team, which a search is of: the list's own total without
+  // one, so the tab opens with one request.
+  const whole = useQuery({
+    ...teamMemberCountQuery(orgSlug, teamId, {}),
+    enabled: canSeeMembers && (search.q !== undefined || typed !== undefined),
+  });
+  const wholeCount = search.q === undefined ? members.foot.total : whole.data;
+  // Leave Team…, from the header: your Team role, or null while it's
+  // closed. It stays open while it's sent, though a reload says you've
+  // left meanwhile and the button that opened it has gone.
+  const [leaving, setLeaving] = useState<TeamRole | null>(null);
+  // While it's open, it follows your Team role as the Team reloads, and
+  // keeps the last one you had once a reload says you've left.
+  const myRole = team.data?.myRole ?? null;
+  if (leaving !== null && myRole !== null && myRole !== leaving) setLeaving(myRole);
+  const leaveButton = useRef<HTMLButtonElement>(null);
   const filters = activityFilters(search);
   // A panel loads once it's first opened, then keeps its state.
   const [opened, setOpened] = useState<ReadonlySet<TabValue>>(() => new Set(["members", tab]));
@@ -158,39 +221,55 @@ export function TeamPage() {
   // A linked tab this person can't see opens Members instead, in place of
   // the link's entry, once the Team and their role have loaded to say so.
   const refused =
-    (tab === "activity" || tab === "defaults") &&
-    team.data !== undefined &&
-    org.data !== undefined &&
-    !canSeeActivity;
+    (tab === "activity" || tab === "defaults") && team.data !== undefined && !canSeeActivity;
   const refuse = useEffectEvent(() => {
     openTab("members", { replace: true });
   });
   useEffect(() => {
     if (refused) refuse();
   }, [refused]);
-  const notificationsPanel = useRef<HTMLDivElement>(null);
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
-  // Changing a member's Team role, or removing them, naming a replacement
-  // if they're the last Team owner.
+  // The Team, and the Requests view's counts and lists: adding someone who
+  // asked to join approves their request, and a Team role decides who may
+  // decide them.
+  const refresh = () =>
+    Promise.all(
+      ["teams", "requests"].map((key) =>
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, key] }),
+      ),
+    );
+  // Changing a member's Team role, or removing them, or leaving, naming a
+  // replacement if they're the last Team owner. The row is put in place, or
+  // taken out, at once, however many pages are shown, before the list is
+  // checked (lists-at-scale.md §4.5).
   const change = async (
-    member: TeamMember,
+    accountId: string,
     action: MemberChange,
     replacement: string | undefined,
   ) => {
     try {
-      if (action === "promote") {
-        await setTeamMemberRole(orgSlug, teamId, member.account.id, "owner");
-      } else if (action === "demote") {
-        await setTeamMemberRole(orgSlug, teamId, member.account.id, "member", replacement);
+      if (action === "remove") {
+        await removeTeamMember(orgSlug, teamId, accountId, replacement);
+        removeListedTeamMember(queryClient, orgSlug, teamId, accountId);
       } else {
-        await removeTeamMember(orgSlug, teamId, member.account.id, replacement);
+        const changed = await setTeamMemberRole(
+          orgSlug,
+          teamId,
+          accountId,
+          action === "promote" ? "owner" : "member",
+          action === "demote" ? replacement : undefined,
+        );
+        patchListedTeamMember(queryClient, orgSlug, teamId, changed);
       }
     } catch (error) {
       // A conflict, such as a Team owner count this page had stale, is
       // reloaded before the dialog says so, so it then asks for, or stops
-      // asking for, a replacement as the Team now needs.
-      if (error instanceof ApiError && error.status === 409) await refresh();
+      // asking for, a replacement as the Team now needs. So is a refusal:
+      // you may no longer manage the Team, and once the dialog closes, the
+      // page offers only what you may do.
+      if (error instanceof ApiError && (error.status === 409 || error.status === 403)) {
+        await refresh();
+      }
       throw error;
     }
     await Promise.all([
@@ -209,13 +288,12 @@ export function TeamPage() {
       </main>
     );
   }
-  const notFound = team.error instanceof ApiError && team.error.status === 404;
   // A reload that fails for a moment leaves the page as it was, with a
   // settings form's unsaved changes, under why. A Team that's gone doesn't.
-  if (team.data === undefined || notFound) {
+  if (loadFailed(team) || team.data === undefined) {
     return (
       <main className={`${pageWidth} py-8`}>
-        <PageHeader title={notFound ? "Team not found" : "Couldn’t load the Team"} />
+        <PageHeader title={isNotFound(team.error) ? "Team not found" : "Couldn’t load the Team"} />
         <ErrorAlert error={team.error} />
       </main>
     );
@@ -223,9 +301,25 @@ export function TeamPage() {
 
   const t = team.data;
   const ownerCount = t.owners.length;
-  const onTeam = new Set((members.data ?? []).map((m) => m.account.id));
-  const showSignIns = org.data?.role === "admin";
-  const columns = memberColumns(showSignIns);
+  // Those shown, whom Add a member doesn't offer; the API refuses anyone
+  // else already on the Team, saying so.
+  const onTeam = new Set((members.items ?? []).map((m) => m.account.id));
+  const showSignIns = orgAdmin;
+  const myAccount = me.data?.account;
+  // Anyone on the Team may leave it; an Organization admin who isn't, can't.
+  const canLeave = t.myRole !== null && myAccount !== undefined;
+  const leaveTrigger = canLeave && (
+    <Button
+      ref={leaveButton}
+      variant="danger"
+      onClick={() => {
+        setLeaving(t.myRole);
+      }}
+    >
+      Leave Team…
+    </Button>
+  );
+  const divider = <span aria-hidden className="h-5 w-px bg-border-strong max-[860px]:hidden" />;
 
   const panel = (value: TabValue, content: ReactNode) => (opened.has(value) ? content : null);
 
@@ -246,10 +340,20 @@ export function TeamPage() {
           </span>
         }
         actions={
+          // The order direction.md §3 sets: the primary, the red ghost, a
+          // divider, the utilities, and the action that removes the Team
+          // last, after its own divider. Without that, Leave Team… is the
+          // last, as the action that removes something of yours.
           <>
             <RequestToJoin orgSlug={orgSlug} team={t} placement="header" />
             {canManage && (
               <AddMemberDialog orgSlug={orgSlug} team={t} onTeam={onTeam} onAdded={refresh} />
+            )}
+            {canManage && leaveTrigger && (
+              <>
+                {leaveTrigger}
+                {divider}
+              </>
             )}
             <Link
               to="/o/$orgSlug/notifications"
@@ -263,164 +367,164 @@ export function TeamPage() {
             </Link>
             {canManage && (
               <>
-                <span aria-hidden className="h-5 w-px bg-border-strong max-[860px]:hidden" />
+                {divider}
                 <DeleteTeamDialog orgSlug={orgSlug} team={t} />
+              </>
+            )}
+            {!canManage && leaveTrigger && (
+              <>
+                {divider}
+                {leaveTrigger}
               </>
             )}
           </>
         }
       />
+      {leaving && myAccount && (
+        <MemberChangeDialog
+          account={myAccount}
+          role={t.myRole ?? leaving}
+          team={t}
+          self
+          orgAdmin={orgAdmin}
+          action="remove"
+          lastOwner={t.myRole === "owner" && ownerCount === 1}
+          orgSlug={orgSlug}
+          onConfirm={(replacement) => change(myAccount.id, "remove", replacement)}
+          onClose={() => {
+            setLeaving(null);
+          }}
+          onGone={(teamGone) => {
+            titleOnceGone.current = teamGone;
+            void refresh();
+          }}
+          onCloseAutoFocus={(event) => {
+            // Back to Leave Team…, or, once you've left and it's gone, to
+            // the page's title, as the page has changed around you.
+            event.preventDefault();
+            if (leaveButton.current?.isConnected) leaveButton.current.focus();
+            else focusPageTitle();
+          }}
+        />
+      )}
       {team.error && (
         <div className="mb-5">
           <ErrorAlert error={team.error} />
         </div>
       )}
 
-      <div className="grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
-        <Tabs
-          label="Team"
-          className="min-w-0"
-          // A linked tab this person can't see opens Members instead.
-          value={(tab === "activity" || tab === "defaults") && !canSeeActivity ? "members" : tab}
-          onValueChange={(v) => {
-            openTab(v as TabValue);
-          }}
-          tabs={[
-            {
-              value: "members",
-              label: "Members",
-              count: canSeeMembers ? members.data?.length : t.memberCount,
-              content: !canSeeMembers ? (
-                <TeamOwners team={t} />
-              ) : (
-                <>
-                  <MembershipRequestsCallout orgSlug={orgSlug} teamId={teamId} className="mb-3" />
-                  <ErrorAlert error={members.error} />
-                  {!members.isError && (
-                    <Table head={columns} label={`Members of ${t.name}`}>
-                      {members.data === undefined ? (
-                        <SkeletonRows columns={columns.length} />
-                      ) : (
-                        members.data.map((m) => (
-                          <MemberRow
-                            key={m.account.id}
-                            member={m}
-                            team={t}
-                            showSignIn={showSignIns}
-                            self={m.account.id === me.data?.account.id}
-                            orgAdmin={org.data?.role === "admin"}
-                            lastOwner={m.role === "owner" && ownerCount === 1}
-                            orgSlug={orgSlug}
-                            onChange={(action, replacement) => change(m, action, replacement)}
-                            onReload={(teamGone) => {
-                              titleOnceGone.current = teamGone;
-                              void refresh();
-                            }}
-                          />
-                        ))
-                      )}
-                    </Table>
-                  )}
-                </>
-              ),
-            },
-            {
-              value: "app-registrations",
-              label: "App registrations",
-              count: claimed.data,
-              content: panel(
-                "app-registrations",
-                <>
-                  <AppRegistrationList
-                    orgSlug={orgSlug}
-                    filters={{ teamId }}
-                    filtered={false}
-                    besideCount={
-                      <Link
-                        to="/o/$orgSlug/app-registrations"
-                        params={{ orgSlug }}
-                        search={{ teamId }}
-                        className={linkStyles}
-                      >
-                        Open in the master list
-                      </Link>
-                    }
-                    empty={
-                      <EmptyState title="No app registrations yet">
-                        The {t.name} Team hasn’t claimed any. Claim them from the master list.
-                      </EmptyState>
-                    }
-                  />
-                </>,
-              ),
-            },
-            {
-              value: "notifications",
-              label: "Notifications",
-              content: (
-                <div ref={notificationsPanel} tabIndex={-1} className="outline-none">
-                  {panel(
-                    "notifications",
-                    <>
-                      <TeamDigestPanel orgSlug={orgSlug} teamId={teamId} />
-                      {/* Who gets it is for the Team's own members and Organization admins. */}
-                      {canSeeActivity && (
-                        <TeamEmailCard
-                          orgSlug={orgSlug}
-                          teamId={teamId}
-                          teamName={t.name}
-                          myId={me.data?.account.id}
-                        />
-                      )}
-                    </>,
-                  )}
-                </div>
-              ),
-            },
-            ...(canSeeActivity
-              ? [
-                  {
-                    value: "defaults",
-                    label: "Defaults",
-                    content: panel(
-                      "defaults",
-                      <TeamDefaultsPanel orgSlug={orgSlug} teamId={teamId} teamName={t.name} />,
-                    ),
-                  },
-                  {
-                    value: "activity",
-                    label: "Activity",
-                    content: panel(
-                      "activity",
-                      <TeamActivity
-                        orgSlug={orgSlug}
-                        team={{ id: teamId, name: t.name }}
-                        filters={filters}
-                      />,
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-
-        <aside
-          aria-label={`About ${t.name}`}
-          className="flex flex-col gap-4 min-[1024px]:sticky min-[1024px]:top-16"
-        >
-          <AtAGlance orgSlug={orgSlug} team={t} />
-          <TeamDigestCard
-            orgSlug={orgSlug}
-            teamId={teamId}
-            onEdit={() => {
-              flushSync(() => {
-                openTab("notifications");
-              });
-              notificationsPanel.current?.focus();
-            }}
-          />
-        </aside>
-      </div>
+      <AtAGlance orgSlug={orgSlug} team={t} />
+      <Tabs
+        label="Team"
+        // A linked tab this person can't see opens Members instead.
+        value={(tab === "activity" || tab === "defaults") && !canSeeActivity ? "members" : tab}
+        onValueChange={(v) => {
+          openTab(v as TabValue);
+        }}
+        tabs={[
+          {
+            value: "members",
+            label: "Members",
+            count: canSeeMembers ? wholeCount : t.memberCount,
+            content: !canSeeMembers ? (
+              <TeamOwners team={t} />
+            ) : (
+              <>
+                <MembershipRequestsCallout orgSlug={orgSlug} teamId={teamId} className="mb-3" />
+                <MembersPanel
+                  team={t}
+                  q={search.q}
+                  box={box}
+                  typed={typed}
+                  paged={members}
+                  wholeCount={wholeCount}
+                  myId={myAccount?.id}
+                  showSignIns={showSignIns}
+                  orgAdmin={orgAdmin}
+                  ownerCount={ownerCount}
+                  orgSlug={orgSlug}
+                  changeMember={change}
+                  onReload={(teamGone) => {
+                    titleOnceGone.current = teamGone;
+                    void refresh();
+                  }}
+                />
+              </>
+            ),
+          },
+          {
+            value: "app-registrations",
+            label: "App registrations",
+            count: claimed.data,
+            content: panel(
+              "app-registrations",
+              <>
+                <AppRegistrationList
+                  orgSlug={orgSlug}
+                  filters={{ teamId }}
+                  filtered={false}
+                  within="team"
+                  besideCount={
+                    <Link
+                      to="/o/$orgSlug/app-registrations"
+                      params={{ orgSlug }}
+                      search={{ teamId }}
+                      className={linkStyles}
+                    >
+                      Open in the master list
+                    </Link>
+                  }
+                  empty={
+                    <EmptyState title="No app registrations yet">
+                      The {t.name} Team hasn’t claimed any. Claim them from the master list.
+                    </EmptyState>
+                  }
+                />
+              </>,
+            ),
+          },
+          {
+            value: "notifications",
+            label: "Notifications",
+            content: panel(
+              "notifications",
+              <TeamNotifications
+                key={teamId}
+                orgSlug={orgSlug}
+                teamId={teamId}
+                teamName={t.name}
+                // Who gets it is for the Team's own members and Organization admins.
+                showWho={canSeeActivity}
+                myId={me.data?.account.id}
+              />,
+            ),
+          },
+          ...(canSeeActivity
+            ? [
+                {
+                  value: "defaults",
+                  label: "Defaults",
+                  content: panel(
+                    "defaults",
+                    <TeamDefaultsPanel orgSlug={orgSlug} teamId={teamId} teamName={t.name} />,
+                  ),
+                },
+                {
+                  value: "activity",
+                  label: "Activity",
+                  content: panel(
+                    "activity",
+                    <TeamActivity
+                      orgSlug={orgSlug}
+                      team={{ id: teamId, name: t.name }}
+                      filters={filters}
+                    />,
+                  ),
+                },
+              ]
+            : []),
+        ]}
+      />
     </main>
   );
 }
@@ -465,162 +569,456 @@ function TeamOwners({ team }: { team: Team }) {
 }
 
 /**
- * The Team in numbers, for the rail: one count of its claimed app
- * registrations, as Your Teams on the Overview shows it. Expired client
- * secrets are toned by their share of all the Team's client secrets, and
- * expiring ones by their share of its active ones. What Lookout rotates
- * itself is plain counts.
+ * The Team in numbers, a strip between the page's header and its tabs, as
+ * it's said of the page whichever tab is open (direction.md §3, Detail page
+ * layout): one count of its claimed app registrations, as Your Teams on the
+ * Overview shows it. Expired client secrets are toned by their share of all
+ * the Team's client secrets, and expiring ones by their share of its active
+ * ones. What Lookout rotates itself is plain counts, after a rule: it needs
+ * nobody. Its members, its app registrations and when it was created are
+ * the tabs' counts and the header's.
+ *
+ * It measures its own width, not the window's: one row from 900px, the
+ * five and then the two under them, in the same columns, from 560px, and
+ * narrower, a list, a label on the left and its value on the right.
  */
 function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
   const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { teamId: team.id }));
   const s = summary.data;
   const failed = summary.isError;
-  // Ruled rows have a rule above them: what Lookout rotates itself, which
-  // needs nobody, stands apart from what does.
-  const rows: { term: string; detail: ReactNode; ruled?: boolean }[] = [
-    { term: "Members", detail: team.memberCount.toLocaleString() },
-    {
-      term: "Claimed app registrations",
-      detail: <CountValue count={s?.appRegistrations.total} failed={failed} />,
-    },
-    {
-      term: "Partially managed",
-      detail: (
-        <PartiallyManagedCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />
-      ),
-    },
-    {
-      term: expiredLabel,
-      detail: <ExpiredCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
-    },
-    {
-      term: expiringLabel,
-      detail: <ExpiringCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
-    },
-    {
-      term: "Unmanaged client secrets",
-      detail: <UnmanagedCount summary={s} failed={failed} />,
-    },
-    {
-      term: "Exempt client secrets",
-      detail: <ExemptCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
-    },
-    {
-      term: `Rotating in ${String(expiringWithinDays)} days`,
-      detail: <RotatingCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
-      ruled: true,
-    },
-    {
-      term: "Superseded, still working",
-      detail: <SupersededCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
-    },
-    { term: "Created", detail: <Time at={team.createdAt} />, ruled: true },
+  const counts = { orgSlug, teamId: team.id, summary: s, failed };
+  const needsSomeone: [string, ReactNode][] = [
+    ["Partially managed", <PartiallyManagedCount key="p" {...counts} />],
+    [expiredLabel, <ExpiredCount key="x" {...counts} />],
+    [expiringLabel, <ExpiringCount key="e" {...counts} />],
+    ["Unmanaged client secrets", <UnmanagedCount key="u" summary={s} failed={failed} />],
+    ["Exempt client secrets", <ExemptCount key="ex" {...counts} />],
   ];
-  return (
-    <Card region title="At a glance">
-      <dl className="flex flex-col gap-2 text-sm">
-        {rows.map((r) => (
-          <div
-            key={r.term}
-            className={cx(
-              "flex items-center justify-between gap-3",
-              r.ruled && "mt-1 border-t border-border pt-3",
-            )}
-          >
-            <dt className="text-fg-2">{r.term}</dt>
-            <dd className="text-right font-semibold text-fg tabular-nums">{r.detail}</dd>
-          </div>
-        ))}
-      </dl>
-    </Card>
+  const rotatesItself: [string, ReactNode][] = [
+    [`Rotating in ${String(expiringWithinDays)} days`, <RotatingCount key="r" {...counts} />],
+    ["Superseded, still working", <SupersededCount key="s" {...counts} />],
+  ];
+  const list = (rows: [string, ReactNode][], className: string) => (
+    <dl
+      className={cx(
+        "flex flex-col gap-2 @min-[560px]:grid @min-[560px]:grid-cols-subgrid",
+        className,
+      )}
+    >
+      {rows.map(([term, detail]) => (
+        <div
+          key={term}
+          className="flex min-w-0 items-center justify-between gap-3 @min-[560px]:grid @min-[560px]:grid-rows-[2rem_auto] @min-[560px]:content-start @min-[560px]:justify-stretch @min-[560px]:gap-1.5"
+        >
+          <dt className="text-sm text-fg-2 @min-[560px]:line-clamp-2 @min-[560px]:self-end @min-[560px]:text-xs @min-[560px]:font-medium @min-[560px]:text-fg-3">
+            {term}
+          </dt>
+          <dd className="flex min-h-[22px] items-center font-semibold text-fg tabular-nums">
+            {/* One flex item, so the spaces inside a count, as in "9 · 15%", stay. */}
+            <span>{detail}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
+  return (
+    <div className="@container mb-5">
+      <div
+        role="region"
+        aria-label={`${team.name} at a glance`}
+        className="flex flex-col rounded-lg border border-border bg-surface px-4 py-3 text-fg shadow-sm @min-[560px]:grid @min-[560px]:grid-cols-[repeat(5,minmax(0,1fr))] @min-[560px]:gap-x-4 @min-[900px]:grid-cols-[repeat(5,minmax(0,1fr))_1px_repeat(2,minmax(0,1fr))]"
+      >
+        {list(needsSomeone, "@min-[560px]:col-span-5")}
+        <div
+          aria-hidden
+          className="my-3 h-px bg-border @min-[560px]:col-span-5 @min-[900px]:col-span-1 @min-[900px]:my-0 @min-[900px]:h-auto"
+        />
+        {list(rotatesItself, "@min-[560px]:col-span-2")}
+      </div>
+    </div>
+  );
+}
+
+/** A change to a Team member that a row asked for, and what asked for it, where focus goes back to. */
+interface Changing {
+  member: TeamMember;
+  action: MemberChange;
+  from: HTMLElement | null;
+}
+
+/**
+ * The Members tab: a page of the Team's members at a time, Team owners
+ * first, searched by name, email or username (lists-at-scale.md §6.2). The
+ * API searches, ranks and pages; while it answers, the rows on screen
+ * narrow at once by the same rules. Your own row is marked "You", and has
+ * no Leave Team: that's in the header.
+ */
+function MembersPanel({
+  team,
+  q,
+  box,
+  typed,
+  paged,
+  wholeCount,
+  myId,
+  showSignIns,
+  orgAdmin,
+  ownerCount,
+  orgSlug,
+  changeMember,
+  onReload,
+}: {
+  team: Team;
+  /** The URL's search. */
+  q: string | undefined;
+  box: SearchBoxState;
+  /** What's typed, as it's searched for. */
+  typed: string | undefined;
+  paged: PagedList<TeamMember, TeamMemberList>;
+  /** How many members the Team has, once known. */
+  wholeCount: number | undefined;
+  myId: string | undefined;
+  showSignIns: boolean;
+  orgAdmin: boolean;
+  ownerCount: number;
+  orgSlug: string;
+  /** Changes a member's Team role, or removes them, once their dialog is confirmed. */
+  changeMember: (
+    accountId: string,
+    action: MemberChange,
+    replacement: string | undefined,
+  ) => Promise<void>;
+  onReload: (teamGone: boolean) => void;
+}) {
+  const list = paged.query;
+  const total = paged.foot.total;
+  // While a search is out, the rows on screen narrow at once (§5.1).
+  const shown = useSearchedList(paged, {
+    q,
+    typed,
+    fields: (m) => [m.account.displayName, m.account.email, m.account.username],
+  });
+  const members = shown.items;
+
+  // The change a row's dialog asks about. It's the panel's, not the row's,
+  // so the dialog stays open while it's sent, though the row goes, as on
+  // removing someone, or its actions do, as on making yourself a Team
+  // member without being an Organization admin. It shows them as the rows
+  // now have them, or as they were once their row has gone.
+  const [changing, setChanging] = useState<Changing>();
+  const current =
+    (changing && paged.items?.find((m) => m.account.id === changing.member.account.id)) ??
+    changing?.member;
+  const changingSelf = current !== undefined && current.account.id === myId;
+
+  const root = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const width = useWidth(root);
+  const compact = width > 0 && width < compactBelow;
+  const columns = memberColumns(showSignIns, compact, team.canManage);
+  const label = `Members of ${team.name}`;
+
+  // Selection (bulk-actions.md slice 8), for those who manage the Team, the
+  // only ones a bulk Remove applies to: of the rows ticked or every member
+  // that matches the search.
+  const selectable = team.canManage;
+  const bulk = useBulkSelection<TeamMember>({
+    orgSlug,
+    queryKey: teamMemberListQuery(orgSlug, team.id, q === undefined ? {} : { q }, paged.foot.rows)
+      .queryKey,
+    rows: selectable ? members : [],
+    id: (m) => m.account.id,
+    total,
+    what: searchMatchWhat(q),
+    plural: "members",
+    actions: [
+      {
+        ...removeTeamMembers,
+        applies: (m) => removeTeamMembers.applies({ self: m.account.id === myId }),
+      },
+    ],
+    query: (except) => ({ memberQuery: q === undefined ? {} : { q }, except }),
+    // A Team's members, by IDs or by its search, are of the Team.
+    scope: { teamId: team.id },
+    afterStart: () => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]"),
+  });
+  const status = (covered: boolean) => (
+    <SearchedListStatus
+      list={shown}
+      paged={paged}
+      noun="member"
+      whole={wholeCount}
+      covered={covered}
+    />
+  );
+  const skeletonHead = selectable
+    ? [{ label: "Select", hidden: true, className: "w-10" }, ...columns]
+    : columns;
+
+  return (
+    <>
+      <BulkLines orgSlug={orgSlug} of="team_members" teamId={team.id} />
+      <SearchBox
+        box={box}
+        label="Search this Team’s members"
+        placeholder="Search this Team’s members…"
+        searching={shown.searching}
+        inputRef={searchInput}
+      />
+      <div ref={root} className="mt-4">
+        <ErrorAlert error={list.error} />
+        {selectable ? (
+          <SelectionBar
+            status={status}
+            words={bulk.words}
+            label="Actions for the selected members"
+            actions={bulk.barActions}
+            onSelectAll={bulk.selection.selectAllMatching}
+            onClear={bulk.selection.clear}
+          />
+        ) : (
+          <div className="mb-2.5">{status(false)}</div>
+        )}
+        {bulk.dialog}
+        <ListBody
+          rows={members}
+          failed={list.isError}
+          head={skeletonHead}
+          label={label}
+          loading="Loading members…"
+          empty={
+            !shown.narrowed &&
+            q !== undefined && (
+              <EmptyState
+                icon={SearchX}
+                title={`No member matches “${q}”`}
+                action={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      // Its button goes with the message: focus goes back to the box, as from the ✕.
+                      box.clear();
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    Clear search
+                  </Button>
+                }
+              >
+                The search looks at names, email addresses and usernames.
+              </EmptyState>
+            )
+          }
+        >
+          {(members) => (
+            <>
+              <CloseMatchesNote list={shown} />
+              <Table
+                head={columns}
+                label={label}
+                selection={
+                  selectable
+                    ? {
+                        head: bulk.selection.head,
+                        label: `Select all ${members.length.toLocaleString()} shown`,
+                        onToggle: bulk.selection.toggleShown,
+                      }
+                    : undefined
+                }
+              >
+                {members.map((m) => (
+                  <MemberRow
+                    key={m.account.id}
+                    member={m}
+                    selected={selectable ? bulk.selection.isSelected(m.account.id) : undefined}
+                    onSelect={
+                      selectable
+                        ? (on, shift) => {
+                            bulk.selection.toggle(m.account.id, on, shift);
+                          }
+                        : undefined
+                    }
+                    team={team}
+                    showSignIn={showSignIns}
+                    compact={compact}
+                    mark={shown.mark}
+                    self={m.account.id === myId}
+                    onAction={(action, from) => {
+                      setChanging({ member: m, action, from });
+                    }}
+                  />
+                ))}
+              </Table>
+            </>
+          )}
+        </ListBody>
+        {!shown.narrowed && <ListFoot foot={paged.foot} />}
+      </div>
+      {changing && current && (
+        <MemberChangeDialog
+          // A fresh dialog for each member.
+          key={changing.member.account.id}
+          account={current.account}
+          role={current.role}
+          team={team}
+          self={changingSelf}
+          orgAdmin={orgAdmin}
+          action={changing.action}
+          lastOwner={current.role === "owner" && ownerCount === 1}
+          orgSlug={orgSlug}
+          onConfirm={(replacement) =>
+            changeMember(changing.member.account.id, changing.action, replacement)
+          }
+          onClose={() => {
+            setChanging(undefined);
+          }}
+          onGone={onReload}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const target = changing.from;
+            if (target?.isConnected) {
+              target.focus();
+            } else if (changingSelf && changing.action === "demote") {
+              // You can't manage the Team now, so the page has changed
+              // around you: start again at its title.
+              focusPageTitle();
+            } else {
+              document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus();
+            }
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** Focuses the page's title, made focusable from script only. */
+function focusPageTitle() {
+  const title = document.querySelector<HTMLElement>("main h1");
+  if (title) {
+    title.tabIndex = -1;
+    title.focus();
+  }
 }
 
 /**
  * One Team member. Its one text action changes their Team role, once a
- * dialog has asked; the menu beside it removes them, or, on your own row,
- * leaves the Team.
+ * dialog has asked; the menu beside it removes them. Your own row has only
+ * the role change, as Leave Team… is in the page's header. Under 640px
+ * (compact), the role change is in the menu too, so the row keeps only its
+ * ⋯, as a phone has no room for the button beside the name. The dialog is
+ * the panel's (onAction).
  */
 function MemberRow({
   member,
+  selected = false,
+  onSelect,
   team,
   showSignIn,
+  compact,
+  mark,
   self,
-  orgAdmin,
-  lastOwner,
-  orgSlug,
-  onChange,
-  onReload,
+  onAction,
 }: {
   member: TeamMember;
+  /** Whether it's ticked, in a table with selection. */
+  selected?: boolean;
+  /** Ticks or unticks it, in a table with selection; shift, with Shift held, the rows between (bulk-actions.md §5). */
+  onSelect?: (on: boolean, shift: boolean) => void;
   team: Team;
   /** Whether to show their last sign-in, which only Organization admins see. */
   showSignIn: boolean;
+  /** Whether the Team role, and the last sign-in, go under the name. */
+  compact: boolean;
+  /** What to mark in the name and the line under it: the search, or nothing for close matches. */
+  mark: string | undefined;
   self: boolean;
-  /** Whether you're an Organization admin, who manages every Team whatever your Team role. */
-  orgAdmin: boolean;
-  /** Whether they're its only Team owner, so a change needs a replacement. */
-  lastOwner: boolean;
-  /** The Organization to search for a replacement Team owner in. */
-  orgSlug: string;
-  onChange: (action: MemberChange, replacement: string | undefined) => Promise<void>;
-  /** Reloads the Team and its members, saying whether the Team was found deleted. */
-  onReload: (teamGone: boolean) => void;
+  /** Asks for a change, from the button or the menu that asked, where focus goes back to. */
+  onAction: (action: MemberChange, from: HTMLElement | null) => void;
 }) {
   const { account, role } = member;
   const name = account.displayName;
-  const [changing, setChanging] = useState<MemberChange | null>(null);
+  const detail = account.email ?? account.username;
   const roleButton = useRef<HTMLButtonElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
-  // Where focus goes once the dialog closes: what opened it, if it's still
-  // there, or else the Members panel.
-  const returnFocus = useRef<RefObject<HTMLButtonElement | null>>(roleButton);
-  const canRemove = team.canManage || self;
-  const removeLabel = self ? "Leave Team" : "Remove";
-
+  const canRemove = team.canManage && !self;
+  const roleChange: MemberChange = role === "member" ? "promote" : "demote";
   const roleLabel = role === "member" ? "Make Team owner" : "Make Team member";
-  const roleAction = team.canManage && (
-    <Button
-      ref={roleButton}
-      size="sm"
-      variant="ghost"
-      // Its name, "Make Team owner: <name>", starts with what it shows.
-      aria-label={`${roleLabel}: ${name}`}
-      onClick={() => {
-        returnFocus.current = roleButton;
-        setChanging(role === "member" ? "promote" : "demote");
-      }}
-    >
-      {roleLabel}
-    </Button>
-  );
+  // Beside the name above 640px; in the menu below it.
+  const roleButtonShown = team.canManage && !compact;
+  const menu = canRemove || (team.canManage && compact);
 
   return (
-    <tr>
-      <Cell>
+    <tr data-selected={selected || undefined}>
+      {onSelect && (
+        <SelectCell checked={selected} label={`Select ${name}`} onChange={onSelect} top={compact} />
+      )}
+      <Cell className={cx(compact && "w-full")}>
         <div className="flex items-center gap-2.5">
           <Avatar name={name} size="sm" />
           <div className="min-w-0">
-            <span className="block font-medium">{name}</span>
-            {(account.email ?? account.username) && (
-              <span className="block text-xs text-fg-3">{account.email ?? account.username}</span>
+            <span className="block">
+              <span className="font-medium [overflow-wrap:anywhere] [&_mark]:text-fg">
+                <Highlight text={name} query={mark ?? ""} />
+              </span>
+              {self && (
+                <>
+                  {" "}
+                  <Pill tone="outline">You</Pill>
+                </>
+              )}
+            </span>
+            {detail && (
+              // A mark's text on this --fg-3 line is --fg-2, which reads on --surface-3.
+              <span className="block text-xs text-fg-3 [overflow-wrap:anywhere] [&_mark]:text-fg-2">
+                <Highlight text={detail} query={mark ?? ""} />
+              </span>
+            )}
+            {compact && (
+              <span className="block text-xs whitespace-normal text-fg-2">
+                <span className="font-medium">{teamRoleLabel[role]}</span>
+                {showSignIn && member.lastSignInAt && (
+                  <>
+                    {" · Last sign-in "}
+                    <Time at={member.lastSignInAt} dateOnly />
+                  </>
+                )}
+              </span>
             )}
           </div>
         </div>
       </Cell>
-      <Cell>
-        <Pill tone={role === "owner" ? "accent" : "neutral"}>{teamRoleLabel[role]}</Pill>
-      </Cell>
-      {showSignIn && (
-        <Cell className="whitespace-nowrap text-fg-2">
-          {member.lastSignInAt && <Time at={member.lastSignInAt} />}
-        </Cell>
+      {!compact && (
+        <>
+          <Cell>
+            <Pill tone={role === "owner" ? "accent" : "neutral"}>{teamRoleLabel[role]}</Pill>
+          </Cell>
+          {showSignIn && (
+            <Cell className="whitespace-nowrap text-fg-2">
+              {member.lastSignInAt && <Time at={member.lastSignInAt} />}
+            </Cell>
+          )}
+        </>
       )}
-      <Cell actions className={stickyActions}>
-        <div className="inline-flex items-center gap-1">
-          {roleAction}
-          {canRemove &&
-            (roleAction ? (
+      {team.canManage && (
+        <Cell actions className={stickyActions}>
+          <div className="inline-flex items-center gap-1">
+            {roleButtonShown && (
+              <Button
+                ref={roleButton}
+                size="sm"
+                variant="ghost"
+                // Its name, "Make Team owner: <name>", starts with what it shows.
+                aria-label={`${roleLabel}: ${name}`}
+                onClick={() => {
+                  onAction(roleChange, roleButton.current);
+                }}
+              >
+                {roleLabel}
+              </Button>
+            )}
+            {menu && (
               <DropdownMenu
                 align="end"
                 label={`More actions for ${name}`}
@@ -634,65 +1032,31 @@ function MemberRow({
                   />
                 }
               >
-                <DropdownMenuItem
-                  danger
-                  icon={self ? LogOut : UserMinus}
-                  onSelect={() => {
-                    returnFocus.current = menuButton;
-                    setChanging("remove");
-                  }}
-                >
-                  {removeLabel}
-                </DropdownMenuItem>
+                {compact && (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      onAction(roleChange, menuButton.current);
+                    }}
+                  >
+                    {roleLabel}…
+                  </DropdownMenuItem>
+                )}
+                {canRemove && (
+                  <DropdownMenuItem
+                    danger
+                    icon={UserMinus}
+                    onSelect={() => {
+                      onAction("remove", menuButton.current);
+                    }}
+                  >
+                    Remove…
+                  </DropdownMenuItem>
+                )}
               </DropdownMenu>
-            ) : (
-              <Button
-                ref={menuButton}
-                size="sm"
-                variant="danger"
-                onClick={() => {
-                  returnFocus.current = menuButton;
-                  setChanging("remove");
-                }}
-              >
-                {removeLabel}
-              </Button>
-            ))}
-        </div>
-        {changing && (
-          <MemberChangeDialog
-            member={member}
-            team={team}
-            self={self}
-            orgAdmin={orgAdmin}
-            action={changing}
-            lastOwner={lastOwner}
-            orgSlug={orgSlug}
-            onConfirm={(replacement) => onChange(changing, replacement)}
-            onClose={() => {
-              setChanging(null);
-            }}
-            onGone={onReload}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              const target = returnFocus.current.current;
-              if (target?.isConnected) {
-                target.focus();
-              } else if (self && changing === "demote") {
-                // You can't manage the Team now, so the page has changed
-                // around you: start again at its title.
-                const title = document.querySelector<HTMLElement>("main h1");
-                if (title) {
-                  title.tabIndex = -1;
-                  title.focus();
-                }
-              } else {
-                document.querySelector<HTMLElement>("[role=tabpanel]:not([hidden])")?.focus();
-              }
-            }}
-          />
-        )}
-      </Cell>
+            )}
+          </div>
+        </Cell>
+      )}
     </tr>
   );
 }
@@ -706,12 +1070,14 @@ interface SentChange {
 }
 
 /**
- * Confirms changing a Team member's Team role, or removing them. When
+ * Confirms changing a Team member's Team role, or removing them, or, for
+ * your own membership, leaving the Team (lists-at-scale.md §6.2). When
  * they're the last Team owner, it also asks who takes over, as every Team
- * keeps one. A role change shows a toast once it's done.
+ * keeps one. A role change, and leaving, show a toast once they're done.
  */
 function MemberChangeDialog({
-  member,
+  account,
+  role,
   team,
   self,
   orgAdmin: liveOrgAdmin,
@@ -723,7 +1089,10 @@ function MemberChangeDialog({
   onGone,
   onCloseAutoFocus,
 }: {
-  member: TeamMember;
+  /** Whose membership it changes. */
+  account: { id: string; displayName: string };
+  /** Their Team role, before the change. */
+  role: TeamRole;
   team: Team;
   self: boolean;
   /** Whether you're an Organization admin, who can undo your own Team role change. */
@@ -745,7 +1114,9 @@ function MemberChangeDialog({
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(true);
   const [replacement, setReplacement] = useState<AccountSummary>();
-  const name = member.account.displayName;
+  const name = account.displayName;
+  // Removing yourself is leaving, with its own words.
+  const leaving = self && action === "remove";
   // Whether you're an Organization admin decides the words for your own row,
   // so it's reloaded as that opens, reusing a reload that's already out.
   useEffect(() => {
@@ -773,6 +1144,13 @@ function MemberChangeDialog({
           title: self
             ? `You’re now a Team member of the ${team.name} Team.`
             : `Made ${name} a Team member of the ${team.name} Team.`,
+          ...(sent.replacement && {
+            description: `${sent.replacement.displayName} is a Team owner now.`,
+          }),
+        });
+      } else if (leaving) {
+        toast.show({
+          title: `You left the ${team.name} Team.`,
           ...(sent.replacement && {
             description: `${sent.replacement.displayName} is a Team owner now.`,
           }),
@@ -810,10 +1188,17 @@ function MemberChangeDialog({
           ? "Make yourself a Team member"
           : `Make ${name} a Team member`
         : self
-          ? "Leave this Team"
+          ? "Leave Team"
           : `Remove ${name}`;
-  // A role change names the Team, which the verb leaves out.
-  const title = action === "remove" ? `${verb}?` : `${verb} of ${team.name}?`;
+  // A role change names the Team, which the verb leaves out. Leaving names
+  // it under the title, as the one object it acts on.
+  const title = leaving
+    ? "Leave the Team"
+    : action === "remove"
+      ? `${verb}?`
+      : `${verb} of ${team.name}?`;
+  // Who stays a Team owner once you've left, as the dialog opened.
+  const remaining = team.owners.filter((o) => o.id !== account.id).length;
   const consequence =
     action === "promote"
       ? self
@@ -825,10 +1210,8 @@ function MemberChangeDialog({
             ? `You’ll stay on the ${team.name} Team as a Team member, no longer listed as one of its Team owners or sent its Team owners’ emails, such as requests to join. As an Organization admin, you can still manage it.`
             : `You’ll stay on the ${team.name} Team as a Team member, no longer sent its Team owners’ emails, such as requests to join, and can no longer manage its members, claim or release app registrations for it, or configure their rotation. Another Team owner or an Organization admin can make you a Team owner again.`
           : `${name} stays on the ${team.name} Team as a Team member.`
-        : self
-          ? orgAdmin
-            ? `You leave the ${team.name} Team. As an Organization admin, you can add yourself back.`
-            : `You leave the ${team.name} Team. A Team owner can add you back.`
+        : leaving
+          ? leaveConsequence(team.name, role, remaining, replacing, orgAdmin)
           : `${name} leaves the ${team.name} Team. You can add them back.`;
 
   return (
@@ -856,11 +1239,13 @@ function MemberChangeDialog({
         if (gone) onGone(gone.code === "team_not_found");
       }}
       title={title}
+      subject={leaving ? team.name : undefined}
       description={consequence}
       footer={
         <>
           <DialogClose>
-            <Button disabled={confirm.isPending}>Cancel</Button>
+            {/* Leaving's way out says what stays. */}
+            <Button disabled={confirm.isPending}>{leaving ? "Stay on the Team" : "Cancel"}</Button>
           </DialogClose>
           <Button
             ref={verbButton}
@@ -903,12 +1288,13 @@ function MemberChangeDialog({
                 {self ? "You’re" : `${name} is`} this Team’s only Team owner. Choose who becomes
                 Team owner in {self ? "your" : "their"} place. They join the Team if they aren’t on
                 it.
+                {leaving && " Or delete the Team instead, with Delete Team…."}
               </p>
             </Callout>
             <MemberSearch
               orgSlug={orgSlug}
               label="Replacement Team owner"
-              exclude={new Set([member.account.id])}
+              exclude={new Set([account.id])}
               // While it's sent, and once it's done, who was sent, and no
               // other can be picked.
               value={sending ? confirm.variables.replacement : replacement}
@@ -927,6 +1313,33 @@ function MemberChangeDialog({
       </form>
     </Dialog>
   );
+}
+
+/**
+ * What leaving a Team means for you (lists-at-scale.md §6.2): what you stop
+ * getting, how many Team owners remain if you're one, and how to come back.
+ * An Organization admin still manages it, and adds themselves back.
+ */
+function leaveConsequence(
+  teamName: string,
+  role: TeamRole,
+  remaining: number,
+  replacing: boolean,
+  orgAdmin: boolean,
+): string {
+  const back = orgAdmin
+    ? "As an Organization admin, you can still manage it, and add yourself back."
+    : "To come back, send a Membership request.";
+  if (role === "member") {
+    return orgAdmin
+      ? `You’ll stop getting the ${teamName} Team’s email. ${back}`
+      : `You’ll stop getting the ${teamName} Team’s email, and can’t manage its app registrations. ${back}`;
+  }
+  // The only Team owner names who takes over, in the dialog.
+  const remain = replacing
+    ? ""
+    : ` ${remaining === 1 ? "1 Team owner remains" : `${remaining.toLocaleString()} Team owners remain`}.`;
+  return `You’ll stop being a Team owner of the ${teamName} Team, and stop getting its email.${remain} ${back}`;
 }
 
 /** Add a member: the page's primary action, opening a dialog. */
@@ -1054,7 +1467,7 @@ function DeleteTeamDialog({ orgSlug, team }: { orgSlug: string; team: Team }) {
       }}
       trigger={<Button variant="danger">Delete Team…</Button>}
       title={`Delete the ${team.name} Team?`}
-      description="This ends every membership of the Team, releases every app registration it claims and cancels its pending Claim requests. It can’t be undone."
+      description="This ends every membership of the Team, releases every app registration it claims and cancels its pending requests. It can’t be undone."
       footer={
         <>
           <DialogClose>

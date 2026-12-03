@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -73,49 +71,6 @@ func (s *Service) ListOrganizations(ctx context.Context, operatorID uuid.UUID) (
 	return rows, nil
 }
 
-// Members lists the Organization's members: the member directory, which
-// only Organization admins see (ADR-0012). Other members use SearchMembers.
-func (s *Service) Members(ctx context.Context, m Membership) ([]dbq.ListMembersRow, error) {
-	if !m.IsAdmin() {
-		return nil, ErrForbidden
-	}
-	rows, err := s.q.ListMembers(ctx, m.OrgID)
-	if err != nil {
-		return nil, fmt.Errorf("list members: %w", err)
-	}
-	return rows, nil
-}
-
-// Member search limits.
-const (
-	MinMemberSearchLength = 2
-	MaxMemberSearchLength = 100
-	MaxMemberSearchLimit  = 20
-)
-
-// ErrInvalidMemberSearch means a member search's query, not counting spaces
-// at either end, is shorter than MinMemberSearchLength or longer than
-// MaxMemberSearchLength characters, or its limit isn't between 1 and
-// MaxMemberSearchLimit.
-var ErrInvalidMemberSearch = errors.New("invalid member search")
-
-// SearchMembers finds the Organization's members whose display name, email
-// or username contains query, ignoring case: at most limit of them, and only
-// who they are. Any member may, to pick people such as for a Team, without
-// seeing the member directory (ADR-0012).
-func (s *Service) SearchMembers(ctx context.Context, m Membership, query string, limit int) ([]dbq.SearchMembersRow, error) {
-	query = strings.TrimSpace(query)
-	if n := utf8.RuneCountInString(query); n < MinMemberSearchLength || n > MaxMemberSearchLength ||
-		limit < 1 || limit > MaxMemberSearchLimit {
-		return nil, ErrInvalidMemberSearch
-	}
-	rows, err := s.q.SearchMembers(ctx, dbq.SearchMembersParams{OrganizationID: m.OrgID, Query: query, MaxResults: int32(limit)})
-	if err != nil {
-		return nil, fmt.Errorf("search members: %w", err)
-	}
-	return rows, nil
-}
-
 // SetMemberRole promotes or demotes a member. Only Organization admins can,
 // and the Organization must keep at least one Organization admin.
 func (s *Service) SetMemberRole(ctx context.Context, m Membership, accountID uuid.UUID, role Role) (dbq.GetMemberRow, error) {
@@ -173,41 +128,84 @@ func (s *Service) RemoveMember(ctx context.Context, m Membership, accountID uuid
 		return ErrForbidden
 	}
 	return s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		target, err := s.lockedMember(ctx, q, m, accountID)
-		if err != nil {
-			return err
-		}
-		if Role(target.Role) == RoleAdmin {
-			if err := lastAdminCheck(ctx, q, m.OrgID); err != nil {
-				return err
-			}
-		}
-		if err := s.cancelMemberRequests(ctx, tx, q, m, m.actor(), accountID); err != nil {
-			return err
-		}
-		teams, err := leaveTeams(ctx, q, m, target, replacements)
-		if err != nil {
-			return err
-		}
-		// A replacement may have joined a Team to take over.
-		if err := s.approveJoined(ctx, tx, q, m, m.actor()); err != nil {
-			return err
-		}
-		if _, err := q.RemoveMember(ctx, dbq.RemoveMemberParams{OrganizationID: m.OrgID, AccountID: accountID}); err != nil {
-			return fmt.Errorf("remove member: %w", err)
-		}
-		if err := q.ClearDefaultOrganization(ctx, dbq.ClearDefaultOrganizationParams{ID: accountID, OrganizationID: m.OrgID}); err != nil {
-			return fmt.Errorf("clear the removed member's Default Organization: %w", err)
-		}
-		return audit.Record(ctx, q, audit.Entry{
-			Organization: &m.OrgID,
-			Actor:        m.actor(),
-			Action:       audit.MemberRemoved,
-			TargetType:   audit.TargetAccount,
-			TargetID:     accountID.String(),
-			Details:      map[string]any{"displayName": target.DisplayName, "role": target.Role, "teams": teams},
-		})
+		return s.removeMemberIn(ctx, tx, q, m, accountID, replacements, nil)
 	})
+}
+
+// removeMemberIn removes a member from the Organization in q's transaction,
+// as one Remove does: for a bulk action's row, bulkActionID, whose status it
+// checks after the Organization's lock and before anything changes
+// (ErrBulkActionStopped), and on whose row it records that it removed them,
+// in the same transaction. A bulk action never removes the person running
+// it (ErrBulkSelf). Its audit entries then name the bulk action: the
+// member's removal, each Team they left, and each Membership request of
+// theirs it cancelled.
+func (s *Service) removeMemberIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, accountID uuid.UUID,
+	replacements map[uuid.UUID]uuid.UUID, bulkActionID *uuid.UUID,
+) error {
+	if bulkActionID != nil {
+		BeforeBulkAct(ctx)
+	}
+	role, err := lockAsMember(ctx, q, m)
+	if err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		if err := CheckBulkActionRunning(ctx, q, *bulkActionID); err != nil {
+			return err
+		}
+	}
+	if role != RoleAdmin {
+		return ErrForbidden
+	}
+	if bulkActionID != nil && accountID == m.AccountID {
+		return ErrBulkSelf
+	}
+	target, err := q.GetMember(ctx, dbq.GetMemberParams{OrganizationID: m.OrgID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read member: %w", err)
+	}
+	if Role(target.Role) == RoleAdmin {
+		if err := lastAdminCheck(ctx, q, m.OrgID); err != nil {
+			return err
+		}
+	}
+	if err := s.cancelMemberRequests(ctx, tx, q, m, m.actor(), accountID, bulkActionID); err != nil {
+		return err
+	}
+	teams, err := leaveTeams(ctx, q, m, target, replacements, bulkActionID)
+	if err != nil {
+		return err
+	}
+	// A replacement may have joined a Team to take over.
+	if err := s.approveJoined(ctx, tx, q, m, m.actor()); err != nil {
+		return err
+	}
+	if _, err := q.RemoveMember(ctx, dbq.RemoveMemberParams{OrganizationID: m.OrgID, AccountID: accountID}); err != nil {
+		return fmt.Errorf("remove member: %w", err)
+	}
+	if err := q.ClearDefaultOrganization(ctx, dbq.ClearDefaultOrganizationParams{ID: accountID, OrganizationID: m.OrgID}); err != nil {
+		return fmt.Errorf("clear the removed member's Default Organization: %w", err)
+	}
+	details := map[string]any{"displayName": target.DisplayName, "role": target.Role, "teams": teams}
+	if err := audit.Record(ctx, q, audit.Entry{
+		Organization: &m.OrgID,
+		Actor:        m.actor(),
+		Action:       audit.MemberRemoved,
+		TargetType:   audit.TargetAccount,
+		TargetID:     accountID.String(),
+		Details:      details,
+		BulkAction:   bulkActionID,
+	}); err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		return markBulkItemActed(ctx, q, *bulkActionID, accountID)
+	}
+	return nil
 }
 
 // lockAsAdmin locks the Organization against other membership changes, then

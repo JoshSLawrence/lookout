@@ -137,7 +137,7 @@ Isolation tests (`isolation_test.go`) cover every new route; non-members get 404
 
 ### 1.6 UI
 
-**Requests page** (`/o/:slug/requests`, every member). Page header "Requests" with description: "Claim requests for app registrations a Team isn't an Entra owner of, and Membership requests from people who want to join a Team. You see what you can decide, what you submitted, and what's been decided." Pills: `3 to decide` (warning, dot) when > 0.
+**Requests page** (`/o/:slug/requests`, every member). Page header "Requests" with description: "Requests to claim an app registration or join a Team." Pills: `3 to decide` (warning, dot) when > 0.
 
 - `Tabs` (routed via `?tab=`): **To decide** (count) · **Yours** (count) · **Decided**.
 - Filter chips: All · Claim requests · Membership requests; `role="status"` line "3 requests · Membership requests" above the table.
@@ -183,7 +183,7 @@ Members see Your Teams first; Organization admins see Organization first (their 
 ### 2.3 Changes
 
 - **Domain:** none.
-- **API:** `GET /orgs/{slug}/teams?mine=true` from §4 feeds the table. Counts from the existing count endpoint with `teamId`, `expiringWithinDays`, `managed`. Membership request counts from `GET membership-requests?status=pending` (§1), grouped client-side by Team.
+- **API:** `GET /orgs/{slug}/teams?mine=true` from §4 feeds the table. Counts from the existing count endpoint with `teamId`, `expiringWithinDays`, `managed`. Each Team row's Membership requests to decide from `GET requests/counts?kind=membership&teamId=…`, one request a Team, and the requests card's from `GET requests/counts` (lists-at-scale slice 7, #393), counted on the server.
 - **UI:** `OrgHomePage.tsx` gains `YourTeams` (table + empty state) and the role-ordered layout; the `Count` card for requests takes the new label/detail/link. Skeleton rows while loading (never a lone "Loading…").
 - **Security:** no new data is exposed; the Organization counts were already visible to members and match what the master list shows them.
 

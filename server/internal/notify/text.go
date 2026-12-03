@@ -68,6 +68,7 @@ func textTemplateFuncs() map[string]any {
 		// parts list the same facts.
 		"row":             c["row"],
 		"bindingRows":     c["bindingRows"],
+		"nameRows":        c["nameRows"],
 		"plural":          c["plural"],
 		"withoutArticle":  c["withoutArticle"],
 		"sentence":        c["sentence"],

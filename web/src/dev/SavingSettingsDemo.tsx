@@ -133,8 +133,19 @@ export function SavingSettings() {
         <BarState label="Saving">
           <SaveBar count={3} saving onDiscard={() => undefined} />
         </BarState>
+        <BarState label="Checking, before anything is sent">
+          <SaveBar count={2} saving checking onDiscard={() => undefined} />
+        </BarState>
         <BarState label="Saved, for 4 seconds">
           <SaveBar count={0} saved={3} onDiscard={() => undefined} />
+        </BarState>
+        <BarState label="Saved, with what it did">
+          <SaveBar
+            count={0}
+            saved={2}
+            savedNote="3 extra addresses now get nothing until their domains are allowed again."
+            onDiscard={() => undefined}
+          />
         </BarState>
         <BarState label="Can’t save yet">
           <SaveBar
@@ -244,7 +255,7 @@ export function SavingSettings() {
         >
           Leave without saving, after a save failed?…
         </Button>
-        {/* As over a stop link's Turn off that failed while it was open. */}
+        {/* As over a Save from the bar that failed while it was open. */}
         <LeaveDialog
           open={leavingAfterFailure}
           count={2}
@@ -270,7 +281,7 @@ export function SavingSettings() {
         >
           Leave without saving, while a save runs?…
         </Button>
-        {/* As over a stop link's Turn off, while it saves. */}
+        {/* As over a Save from the bar, while it saves. */}
         <LeaveDialog
           open={leavingWhileSaving}
           count={2}
@@ -297,7 +308,8 @@ function BarState({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="mt-3">
       <p className="text-xs text-fg-3">{label}</p>
-      <div>{children}</div>
+      {/* The 20px a form puts above its bar. */}
+      <div className="mt-5">{children}</div>
     </div>
   );
 }

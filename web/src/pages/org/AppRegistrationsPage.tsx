@@ -1,23 +1,23 @@
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
-import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
-import {
-  Fragment,
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Bell, ChevronDown, Inbox, SearchX, SlidersHorizontal, X } from "lucide-react";
+import { Fragment, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type {
   AppRegistration,
   AppRegistrationFilters,
+  BulkActionName,
+  BulkSelection,
   EntraTenant,
   Management,
 } from "../../api/client";
-import { appRegistrationsQuery, entraTenantsQuery, orgQuery, teamQuery } from "../../api/queries";
+import {
+  appRegistrationCountQuery,
+  appRegistrationsQuery,
+  entraTenantsQuery,
+  orgQuery,
+  teamQuery,
+} from "../../api/queries";
 import {
   BindingsAttention,
   BindingsHint,
@@ -26,6 +26,10 @@ import {
   PopoverButton,
   RowPills,
 } from "../../components/AppRegistrationParts";
+import { hasBindingsHint } from "../../bindings";
+import { claim, cleanUpExpired, matchesWhat, request, selectionWords } from "../../bulkActions";
+import { BulkConfirmDialog, BulkLines } from "../../components/BulkActions";
+import { CloseMatchesNote, SearchedListStatus } from "../../components/SearchedList";
 import { ClaimActions } from "../../components/Claims";
 import { TeamSearch } from "../../components/TeamSearch";
 import {
@@ -36,14 +40,17 @@ import {
   ErrorAlert,
   Expander,
   Field,
+  Highlight,
   Input,
+  ListBody,
   ListFoot,
-  ListStatus,
   Name,
   PageHeader,
   Pill,
+  SearchBox,
   Select,
-  SkeletonRows,
+  SelectCell,
+  SelectionBar,
   Table,
   buttonStyles,
   cx,
@@ -55,15 +62,21 @@ import {
   stickyActionsHead,
   type Definition,
   type Column,
+  type SelectionAction,
 } from "../../components/ui";
 import { controlFocus, controlMotion, toneStyles } from "../../components/ui/styles";
 import { isConnection, managementLabel, managements, writeAccessLabel } from "../../labels";
+import { cutToMaxLength } from "../../search";
 import { draftFromMasterList } from "../../subscriptions";
 import { useEntryOpen } from "../../useEntryOpen";
+import { useManageableTeams } from "../../useManageableTeams";
 import { usePagedList } from "../../usePagedList";
+import { useSearchedList } from "../../useSearchedList";
+import { useSelection } from "../../useSelection";
+import { useSearchBox, type SearchBoxState } from "../../useSearchBox";
 import { useReplaceSearch } from "../../useUrlSearch";
+import { trimmedSearch } from "../../useUrlSearchBox";
 import { useWidth } from "../../useWidth";
-import { useUrlSearchBox } from "../../useUrlSearchBox";
 import {
   bindingStates,
   isFiltered,
@@ -72,13 +85,12 @@ import {
 } from "./masterListSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
-/** How long the name filter waits for typing to pause. */
-const NAME_DEBOUNCE_MS = 300;
-
 /**
  * The master list: every app registration in the Organization's Entra
- * tenants. Its filters and sort live in the URL, so a filtered list can be
- * shared; the API filters, sorts and pages it.
+ * tenants. Its search, filters and sort live in the URL, so a filtered list
+ * can be shared; the API searches, filters, sorts and pages it. The search
+ * is the one search (lists-at-scale.md §6.6), of names and application
+ * (client) IDs.
  */
 export function AppRegistrationsPage() {
   const orgSlug = useOrgSlug();
@@ -90,6 +102,13 @@ export function AppRegistrationsPage() {
   const clearFilters = () => {
     setSearch({ sort: search.sort, order: search.order });
   };
+  const box = useSearchBox({
+    search: search.name,
+    onSearch: (name) => {
+      setSearch({ ...search, name });
+    },
+  });
+  const searchInput = useRef<HTMLInputElement>(null);
 
   const tenants = useQuery(entraTenantsQuery(orgSlug));
   // The name of the Team filtered by, which may have been deleted since.
@@ -98,13 +117,16 @@ export function AppRegistrationsPage() {
     enabled: search.teamId !== undefined,
     retry: false,
   });
-  const active = activeFilters(search, tenants.data ?? [], team.data?.name);
+  // The search has its own box, with its own ✕, so it isn't a chip.
+  const active = activeFilters(search, tenants.data ?? [], team.data?.name).filter(
+    (f) => f.key !== "name",
+  );
 
   return (
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="App registrations"
-        description="Every app registration in this Organization’s Entra tenants, as Lookout last synced them. Expand one to see its client secrets and certificates, or open it for its Entra owners and Notes."
+        description="Every app registration in this Organization’s Entra tenants, as Lookout last synced them."
         actions={
           <Link
             to="/o/$orgSlug/notifications"
@@ -124,6 +146,8 @@ export function AppRegistrationsPage() {
         tenants={tenants.data ?? []}
         teamName={team.data?.name}
         onChange={setSearch}
+        box={box}
+        searchInput={searchInput}
       />
 
       <AppRegistrationList
@@ -132,6 +156,7 @@ export function AppRegistrationsPage() {
         filtered={isFiltered(search)}
         className="mt-4"
         onClearFilters={clearFilters}
+        searchBox={{ box, input: searchInput }}
         besideCount={
           active.length > 0 && (
             <>
@@ -174,30 +199,39 @@ export function AppRegistrationsPage() {
 }
 
 /**
- * Which columns the list has room for. Name with its pill, and the actions,
- * always show. The rest go, least important first, as the list narrows,
- * and the expanded row shows them instead; on a phone the next expiry goes
- * under the name, and the actions one over the other. How many Rotation
- * bindings need attention goes beside the name where there's room for
- * both, and else under it.
+ * The page a list is on, when it's one Team's or one Entra tenant's: its
+ * rows then leave out what the page is, the Team or the Entra tenant.
+ */
+export type ListWithin = "team" | "entra-tenant";
+
+/**
+ * Which columns the list has room for. Name, with its Pills and its Entra
+ * tenant on the line under it (direction.md, Detail page layout), and the
+ * actions always show. The rest go, least important first, as the list
+ * narrows, and the expanded row shows them instead; on a phone the Team
+ * goes under the name, after the Entra tenant, the next expiry with the
+ * Pills, and the actions one over the other.
  */
 interface Layout {
-  attention: boolean;
+  /** Whether the rows name their Entra tenant: not on the Entra tenant's own page. */
   tenant: boolean;
+  /** Whether the rows name their Team anywhere: not on the Team's own page. */
+  teamShown: boolean;
+  /** Whether the Team has a column. */
   team: boolean;
   count: boolean;
   expiry: boolean;
   writeAccess: boolean;
 }
 
-function layoutFor(width: number): Layout {
+function layoutFor(width: number, within: ListWithin | undefined): Layout {
   // Unmeasured, such as before the first layout, assume room for all.
   const w = width === 0 ? Number.POSITIVE_INFINITY : width;
   return {
-    attention: w >= 1100,
-    team: w >= 940,
+    tenant: within !== "entra-tenant",
+    teamShown: within !== "team",
+    team: within !== "team" && w >= 940,
     count: w >= 940,
-    tenant: w >= 800,
     expiry: w >= 640,
     writeAccess: w >= 640,
   };
@@ -205,9 +239,9 @@ function layoutFor(width: number): Layout {
 
 function columnsFor(layout: Layout): Column[] {
   return [
-    { label: "Expand", hidden: true, className: "w-9" },
+    // On a phone the expander is under the row's box, in its column.
+    ...(layout.expiry ? [{ label: "Expand", hidden: true, className: "w-6 pr-0 pl-0" }] : []),
     { label: "Name", className: "w-full" },
-    ...(layout.tenant ? ["Entra tenant"] : []),
     ...(layout.team ? ["Team"] : []),
     // Two-word headings may wrap, to spare the width a one-line row needs.
     ...(layout.count
@@ -219,17 +253,42 @@ function columnsFor(layout: Layout): Column[] {
   ];
 }
 
+/** filters, but for the search and the order. */
+function unsearched(filters: AppRegistrationFilters): AppRegistrationFilters {
+  const rest = { ...filters };
+  delete rest.name;
+  delete rest.sort;
+  delete rest.order;
+  return rest;
+}
+
+/** filters, but for the search and the order, as a key. */
+function besidesSearch(filters: AppRegistrationFilters): string {
+  const rest = unsearched(filters);
+  return JSON.stringify(rest, Object.keys(rest).sort());
+}
+
 /**
  * A page at a time of the master list, filtered: the master list itself,
- * and a Team's view of the app registrations it claims.
+ * a Team's view of the app registrations it claims, and an Entra tenant's.
+ * Its rows can be selected, and acted on together (bulk-actions.md): the
+ * selection bar takes the status line's place while any are, and the line
+ * of a bulk action the person started is above it.
+ *
+ * With a searchBox, filters.name is its search (lists-at-scale.md §6.6):
+ * each word is marked in the names; while a new search is out, the rows on
+ * screen narrow at once by the same rules; and when nothing matches, the
+ * closest are listed, under a Callout that says so.
  */
 export function AppRegistrationList({
   orgSlug,
   filters,
   filtered,
   onClearFilters,
+  searchBox,
   besideCount,
   empty,
+  within,
   className,
 }: {
   orgSlug: string;
@@ -238,10 +297,14 @@ export function AppRegistrationList({
   filtered: boolean;
   /** Offered when nothing matches the filters. */
   onClearFilters?: () => void;
+  /** The search box whose search is filters.name, and its input, to give focus back to. */
+  searchBox?: { box: SearchBoxState; input: RefObject<HTMLInputElement | null> };
   /** Beside the count, such as the active filters, whether or not it loads. */
   besideCount?: ReactNode;
   /** What to show when there are none at all, rather than "No app registrations yet". */
   empty?: ReactNode;
+  /** The Team's or Entra tenant's page it's on, whose rows leave that out. */
+  within?: ListWithin;
   className?: string;
 }) {
   const tenants = useQuery(entraTenantsQuery(orgSlug));
@@ -251,71 +314,218 @@ export function AppRegistrationList({
     {
       items: (p) => p.appRegistrations,
       total: (p) => p.total,
-      describe: (added, shown, total) =>
-        `${added.toLocaleString()} more ${added === 1 ? "app registration" : "app registrations"} shown. Showing ${shown.toLocaleString()} of ${(total ?? shown).toLocaleString()}.`,
       noun: { one: "app registration", many: "app registrations" },
       id: (a) => a.id,
     },
   );
   const list = paged.query;
   const tenantsById = new Map((tenants.data ?? []).map((t) => [t.tenantId, t]));
-  const apps = paged.items ?? [];
   const total = paged.foot.total;
+  const searched = filters.name;
+  // What's typed, as it's searched for.
+  const typed = searchBox && trimmedSearch(cutToMaxLength(searchBox.box.text));
+  // While a search is out, the rows on screen with the same other filters
+  // narrow at once (§5.1).
+  const besides = besidesSearch(filters);
+  const shown = useSearchedList(paged, {
+    q: searched,
+    typed,
+    fields: (a) => [a.displayName, a.appId],
+    scope: besides,
+  });
+  const apps = shown.items ?? [];
+  // The whole list a search is of, for "of 5,000" and "Searching 5,000…".
+  const whole = useQuery({
+    ...appRegistrationCountQuery(orgSlug, unsearched(filters)),
+    enabled: searchBox !== undefined && (searched !== undefined || typed !== undefined),
+  });
+  const wholeCount = searched === undefined ? total : whole.data;
+  // Filtered by more than the search.
+  const filteredBesides = filtered && besides !== "{}";
   const root = useRef<HTMLDivElement>(null);
-  const layout = layoutFor(useWidth(root));
+  const layout = layoutFor(useWidth(root), within);
   const columns = columnsFor(layout);
+
+  // Selection (bulk-actions.md §4, §5): any change to the query, its page
+  // size included, starts afresh.
+  const selection = useSelection({
+    key: hashKey(appRegistrationsQuery(orgSlug, filters, paged.foot.rows).queryKey),
+    rows: shown.items?.map((a) => a.id),
+    total,
+  });
+  // Which Teams the person manages, for the count on the bar's buttons,
+  // asked for once a row is ticked.
+  const manageable = useManageableTeams(orgSlug, !selection.empty);
+  const can = { manage: manageable.canManage, claim: manageable.first !== undefined };
+  const [acting, setActing] = useState<BulkActionName>();
+  const [sent, setSent] = useState<BulkSelection>();
+  const words =
+    selection.empty || total === undefined
+      ? undefined
+      : selectionWords({
+          selection: selection.state,
+          selected: selection.selected,
+          total,
+          shown: apps.length,
+          allShownTicked: selection.head === "all",
+          what: filtered ? matchesWhat(filters, {}) : "",
+          plural: "app registrations",
+        });
+  // An action is there only if it applies to a selected row; with all
+  // that match, the browser can't know, so it is, with no count (§3), but
+  // for Claim and Request, which need a Team the person may claim or
+  // request for.
+  const actions = [claim, request, cleanUpExpired].flatMap((a): SelectionAction[] => {
+    let label = a.label;
+    if ((a === claim || a === request) && !can.claim) return [];
+    if (selection.state.kind === "ids") {
+      const ticked = apps.filter((app) => selection.isSelected(app.id));
+      const applies = ticked.filter((app) => a.applies(app, can)).length;
+      if (applies === 0) return [];
+      if (applies < ticked.length) label = a.some(applies, ticked.length);
+    }
+    return [
+      {
+        label: `${label}…`,
+        danger: a.danger,
+        onClick: () => {
+          setSent(
+            selection.state.kind === "ids"
+              ? { ids: [...selection.state.ids] }
+              : { query: filters, except: [...selection.state.except] },
+          );
+          setActing(a.action);
+        },
+      },
+    ];
+  });
+  const status = (covered: boolean) => (
+    <SearchedListStatus
+      list={shown}
+      paged={paged}
+      noun="app registration"
+      whole={wholeCount}
+      qualifiers={[
+        (searched === undefined ? filtered : filteredBesides) && "matching these filters",
+      ]}
+      covered={covered}
+    >
+      {besideCount}
+    </SearchedListStatus>
+  );
   return (
     <div ref={root} className={className}>
       <ErrorAlert error={list.error} />
-      <ListStatus
-        count={total}
-        noun="app registration"
-        qualifiers={[filtered && "matching these filters"]}
-        loaded={paged.status}
+      <BulkLines orgSlug={orgSlug} />
+      <SelectionBar
+        status={status}
+        words={words}
+        label="Actions for the selected app registrations"
+        actions={actions}
+        onSelectAll={selection.selectAllMatching}
+        onClear={selection.clear}
+      />
+      {acting && sent && (
+        <BulkConfirmDialog
+          orgSlug={orgSlug}
+          action={acting}
+          selection={sent}
+          onClose={() => {
+            setActing(undefined);
+          }}
+          onStarted={() => {
+            selection.clear();
+          }}
+          afterStart={() => root.current?.querySelector<HTMLElement>("thead input[type=checkbox]")}
+        />
+      )}
+      <ListBody
+        rows={shown.items}
+        failed={list.isError}
+        head={[{ label: "Select", hidden: true, className: "w-10" }, ...columns]}
+        label="App registrations"
+        loading="Loading app registrations…"
+        empty={
+          !shown.narrowed &&
+          (searched !== undefined && searchBox ? (
+            <EmptyState
+              icon={SearchX}
+              title={`No app registration matches “${searched}”`}
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      // Its button goes with the message: focus goes back to the box, as from the ✕.
+                      searchBox.box.clear();
+                      searchBox.input.current?.focus();
+                    }}
+                  >
+                    Clear search
+                  </Button>
+                  {filteredBesides && onClearFilters && (
+                    <Button size="sm" onClick={onClearFilters}>
+                      Clear filters
+                    </Button>
+                  )}
+                </div>
+              }
+            >
+              {filteredBesides
+                ? "The search looks at names and application (client) IDs, of the app registrations that match the filters."
+                : "The search looks at names and application (client) IDs."}
+            </EmptyState>
+          ) : filtered ? (
+            <EmptyState
+              icon={SearchX}
+              title="Nothing matches these filters"
+              action={
+                onClearFilters && (
+                  <Button variant="primary" size="sm" onClick={onClearFilters}>
+                    Clear filters
+                  </Button>
+                )
+              }
+            >
+              No app registration in this Organization’s Entra tenants matches them all.
+            </EmptyState>
+          ) : (
+            (empty ?? <NoAppRegistrationsYet orgSlug={orgSlug} />)
+          ))
+        }
       >
-        {besideCount}
-      </ListStatus>
-      {list.isPending && (
-        <>
-          <p className="sr-only">Loading app registrations…</p>
-          <Table head={columns} className="relative">
-            <SkeletonRows columns={columns.length} />
-          </Table>
-        </>
-      )}
-      {list.data &&
-        apps.length === 0 &&
-        (filtered ? (
-          <EmptyState
-            icon={SearchX}
-            title="Nothing matches these filters"
-            action={
-              onClearFilters && (
-                <Button variant="primary" size="sm" onClick={onClearFilters}>
-                  Clear filters
-                </Button>
-              )
-            }
-          >
-            No app registration in this Organization’s Entra tenants matches them all.
-          </EmptyState>
-        ) : (
-          (empty ?? <NoAppRegistrationsYet orgSlug={orgSlug} />)
-        ))}
-      {apps.length > 0 && (
-        <Table head={columns} className="relative">
-          {apps.map((a) => (
-            <Row
-              key={a.id}
-              orgSlug={orgSlug}
-              app={a}
-              tenant={tenantsById.get(a.entraTenantId)}
-              layout={layout}
-            />
-          ))}
-        </Table>
-      )}
-      <ListFoot foot={paged.foot} />
+        {(apps) => (
+          <>
+            <CloseMatchesNote list={shown} />
+            <Table
+              head={columns}
+              label="App registrations"
+              selection={{
+                head: selection.head,
+                label: `Select all ${apps.length.toLocaleString()} shown`,
+                onToggle: selection.toggleShown,
+              }}
+            >
+              {apps.map((a) => (
+                <Row
+                  key={a.id}
+                  orgSlug={orgSlug}
+                  app={a}
+                  tenant={tenantsById.get(a.entraTenantId)}
+                  layout={layout}
+                  mark={shown.mark}
+                  selected={selection.isSelected(a.id)}
+                  onSelect={(on, shift) => {
+                    selection.toggle(a.id, on, shift);
+                  }}
+                />
+              ))}
+            </Table>
+          </>
+        )}
+      </ListBody>
+      {!shown.narrowed && <ListFoot foot={paged.foot} />}
     </div>
   );
 }
@@ -347,6 +557,30 @@ function NoAppRegistrationsYet({ orgSlug }: { orgSlug: string }) {
   );
 }
 
+/**
+ * The filters set, each after " · ", as a bulk action's result page says
+ * what it was started from: " · Contoso · Expired, unmanaged".
+ */
+export function FiltersSaid({
+  orgSlug,
+  filters,
+}: {
+  orgSlug: string;
+  filters: AppRegistrationFilters;
+}) {
+  const tenants = useQuery({
+    ...entraTenantsQuery(orgSlug),
+    enabled: filters.entraTenantId !== undefined,
+  });
+  const team = useQuery({
+    ...teamQuery(orgSlug, filters.teamId ?? ""),
+    enabled: filters.teamId !== undefined,
+    retry: false,
+  });
+  const said = activeFilters(filters, tenants.data ?? [], team.data?.name);
+  return <>{said.map((f) => ` · ${f.label}`).join("")}</>;
+}
+
 /** A filter that's set, as a chip: what it says, and what removing it sets. */
 interface ActiveFilter {
   key: string;
@@ -366,7 +600,7 @@ function activeFilters(
   };
   const yesNo = (v: boolean | undefined, yes: string, no: string) => (v ? yes : no);
   if (search.name !== undefined) {
-    add("name", `Name contains “${search.name}”`, { name: undefined });
+    add("name", `“${search.name}”`, { name: undefined });
   }
   if (search.entraTenantId !== undefined) {
     const tenant = tenants.find((t) => t.tenantId === search.entraTenantId);
@@ -698,10 +932,11 @@ const moreFilterKeys = [
 const expiryChoices = [7, 30, 90];
 
 /**
- * The toolbar: the name search, the four filters people use most, More
- * filters for the rest, and the sort on the right. The Team filter offers
- * claimed or not; a search under More filters finds one Team, since an
- * Organization can have more Teams than a list can hold.
+ * The toolbar: the search, the four filters people use most, More filters
+ * for the rest, and the sort on the right. The Team filter offers claimed
+ * or not; a search under More filters finds one Team, since an
+ * Organization can have more Teams than a list can hold. With a search and
+ * no sort chosen, the list is best match first, which the sort says.
  */
 function Filters({
   orgSlug,
@@ -709,6 +944,8 @@ function Filters({
   tenants,
   teamName,
   onChange,
+  box,
+  searchInput,
 }: {
   orgSlug: string;
   search: MasterListSearch;
@@ -716,6 +953,9 @@ function Filters({
   /** The name of the Team filtered by, once it's loaded. */
   teamName: string | undefined;
   onChange: (s: MasterListSearch) => void;
+  /** The search box, whose search is search.name. */
+  box: SearchBoxState;
+  searchInput: RefObject<HTMLInputElement | null>;
 }) {
   const moreId = useId();
   const set = (patch: Partial<MasterListSearch>) => {
@@ -726,20 +966,9 @@ function Filters({
     moreFilterKeys.some((k) => search[k] !== undefined),
   );
 
-  // The name filter waits for typing to pause before it changes the URL.
-  const { text: name, setText: setName, typed, sent, composition } = useUrlSearchBox(search.name);
-  const sendNow = () => {
-    sent(typed);
-    onChange({ ...search, name: typed });
-  };
-  const send = useEffectEvent(sendNow);
-  useEffect(() => {
-    if (typed === search.name) return;
-    const timer = setTimeout(send, NAME_DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [typed, search.name]);
+  // With a search and no sort chosen, it's ranked (§5.3).
+  const ranked =
+    search.name !== undefined && search.sort === undefined && search.order === undefined;
 
   const team =
     search.teamId ??
@@ -756,30 +985,15 @@ function Filters({
       }}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-[1_1_200px] sm:max-w-[280px]">
-          <Search
-            aria-hidden
-            size={15}
-            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-3"
-          />
-          <Input
-            type="search"
-            aria-label="Name contains"
-            placeholder="Name contains…"
-            value={name}
-            maxLength={200}
-            onChange={(e) => {
-              setName(e.target.value);
-            }}
-            {...composition}
-            // Leaving the box, such as for a link, puts what's typed in the
-            // URL at once, so the entry keeps it.
-            onBlur={() => {
-              if (typed !== search.name) sendNow();
-            }}
-            className="pl-8"
-          />
-        </div>
+        <SearchBox
+          box={box}
+          label="Search app registrations"
+          placeholder="Search app registrations…"
+          inputRef={searchInput}
+          // The full width on a phone, with the filters under it; beside
+          // them above, at most SearchBox's 320px.
+          className="min-w-0 sm:flex-[1_1_200px]"
+        />
         <ChipSelect
           label="Entra tenant"
           value={search.entraTenantId ?? ""}
@@ -865,8 +1079,12 @@ function Filters({
           <Select
             className="w-auto"
             selectClassName="h-[30px] max-w-60 text-[13px] [field-sizing:content]"
-            value={`${search.sort ?? "name"}:${search.order ?? "asc"}`}
+            value={ranked ? "best" : `${search.sort ?? "name"}:${search.order ?? "asc"}`}
             onChange={(e) => {
+              if (e.target.value === "best") {
+                set({ sort: undefined, order: undefined });
+                return;
+              }
               const [sort, order] = e.target.value.split(":");
               set({
                 sort: sort as MasterListSearch["sort"],
@@ -874,6 +1092,7 @@ function Filters({
               });
             }}
           >
+            {search.name !== undefined && <option value="best">Best match first</option>}
             <option value="name:asc">Name, A to Z</option>
             <option value="name:desc">Name, Z to A</option>
             <option value="nextExpiry:asc">Next expiry, soonest first</option>
@@ -886,12 +1105,12 @@ function Filters({
       <div
         id={moreId}
         hidden={!moreOpen}
-        className="mt-3 grid animate-fade-down grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-3.5 gap-y-2.5 rounded-md border border-dashed border-border-strong bg-surface px-3.5 py-3"
+        // Each row's controls line up at its foot, however their labels wrap.
+        className="mt-3 grid animate-fade-down grid-cols-[repeat(auto-fit,minmax(180px,1fr))] items-end gap-x-3.5 gap-y-2.5 rounded-md border border-dashed border-border-strong bg-surface px-3.5 py-3"
       >
         <TeamSearch
           orgSlug={orgSlug}
           label="Claimed by"
-          className="self-start"
           clearOnPick
           onChange={(t) => {
             set({ teamId: t.id, claimed: undefined });
@@ -1082,22 +1301,41 @@ function Row({
   app,
   tenant,
   layout,
+  mark,
+  selected,
+  onSelect,
 }: {
   orgSlug: string;
   app: AppRegistration;
   tenant: EntraTenant | undefined;
   layout: Layout;
+  /** What to mark in its name: the search, or nothing for close matches. */
+  mark: string | undefined;
+  selected: boolean;
+  onSelect: (on: boolean, shift: boolean) => void;
 }) {
   // Kept with the history entry, so Back opens it again.
   const [open, setOpen] = useEntryOpen(`app-registration ${app.id}`);
   const detailId = useId();
   const phone = !layout.expiry;
   const attention = <BindingsAttention app={app} />;
+  const expander = (
+    <Expander
+      expanded={open}
+      onToggle={() => {
+        setOpen(!open);
+      }}
+      label={`the client secrets of ${app.displayName}`}
+      controls={open ? detailId : undefined}
+    />
+  );
   // What the row has no column for, the expanded row shows. The Entra
   // tenant goes under the name instead, so the same name in two tenants
-  // reads as two rows.
+  // reads as two rows, and on a phone the Team goes after it.
   const moved: Definition[] = [
-    ...(layout.team ? [] : [{ term: "Team", detail: <TeamLink orgSlug={orgSlug} app={app} /> }]),
+    ...(layout.team || phone || !layout.teamShown
+      ? []
+      : [{ term: "Team", detail: <TeamLink orgSlug={orgSlug} app={app} /> }]),
     ...(layout.count ? [] : [{ term: "Client secrets", detail: app.clientSecretCount }]),
     ...(layout.writeAccess
       ? []
@@ -1105,67 +1343,103 @@ function Row({
   ];
   return (
     <Fragment>
-      <tr className="whitespace-nowrap">
-        <Cell className={cx("w-9 pr-0", phone && "pl-1.5 align-top")}>
-          <Expander
-            expanded={open}
-            onToggle={() => {
-              setOpen(!open);
-            }}
-            label={`the client secrets of ${app.displayName}`}
-            controls={open ? detailId : undefined}
-          />
-        </Cell>
-        {/* The name column takes the room the others leave. Short of it,
-            the name shortens, with the whole of it on hover and in its
-            accessible name; its pills never do. Under it go its Rotation
-            bindings. Without a tenant column, the tenant goes under the name
-            too; on a phone, with the next expiry and the pills. */}
-        <Cell className={cx("max-w-0", phone ? "min-w-40" : "min-w-52")}>
-          <div className="flex items-center gap-1.5">
+      <tr className="whitespace-nowrap" data-selected={selected || undefined}>
+        {/* The box column's 40px come from the name's (bulk-actions.md
+            §11.2). Beside the box, the expander needs no padding of its
+            own, and the name less; on a phone, where each row is a block of
+            lines, the expander goes under the box, in its column, so the
+            name keeps the room for its row's counts on the smallest phone.
+            There the name needs no left padding, as the box's column
+            already leaves 12px beside it, and keeps its right padding,
+            clear of the actions beside it. */}
+        <SelectCell
+          checked={selected}
+          label={`Select ${app.displayName}`}
+          onChange={onSelect}
+          top={phone}
+        >
+          {phone ? expander : undefined}
+        </SelectCell>
+        {!phone && <Cell className="w-6 pr-0 pl-0">{expander}</Cell>}
+        {/* The name column takes the room the others leave. The name is
+            two lines at most, then cut, with the whole of it in its tooltip
+            and on its page (direction.md, Names); a name with no spaces
+            breaks inside the column rather than widening it. On the line
+            under it, its Pills, which never shorten, then in 12px its Entra
+            tenant and its Rotation bindings. On a phone, "Entra tenant ·
+            Team" is under the name, then its Rotation bindings, then the
+            next expiry with the Pills, each on a line of its own. */}
+        {/* data-cell names it for the e2e tests, wherever the box and the
+            expander put it, whether or not the name is cut. */}
+        <Cell
+          data-cell="name"
+          className={cx("max-w-0", phone ? "min-w-34 pr-2.5 pl-0" : "min-w-52 pr-1.5 pl-1.5")}
+        >
+          <Name anywhere>
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
               params={{ orgSlug, appRegistrationId: app.id }}
-              title={app.displayName}
-              className={cx("mr-0.5 min-w-16 truncate font-medium", dataLinkStyles)}
+              className={cx("font-medium", dataLinkStyles)}
             >
-              {app.displayName}
+              <Highlight text={app.displayName} query={mark ?? ""} />
             </Link>
-            {!phone && <RowPills app={app} />}
-            {layout.attention && attention}
-          </div>
-          {!layout.tenant && (
-            <TenantName tenant={tenant} className="mt-0.5 block truncate text-xs text-fg-3" />
-          )}
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 not-empty:mt-0.5">
-            <BindingsHint orgSlug={orgSlug} app={app} />
-            {!layout.attention && !phone && attention}
-          </div>
-          {phone && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <ExpiryPill endAt={app.nextExpiryAt} />
+          </Name>
+          {phone ? (
+            <>
+              {/* "Entra tenant · Team": two Names, so a long tenant can't
+                  hide the Team, a link focus would land on unseen. The
+                  tenant is one line, cut, as its page's header has it
+                  whole; the Team, or Unclaimed, follows it on its line, or
+                  takes the next, two lines at most. */}
+              {(layout.tenant || layout.teamShown) && (
+                <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1 text-xs text-fg-3">
+                  {layout.tenant && (
+                    <Name lines={1} anywhere>
+                      <TenantName tenant={tenant} dot={layout.teamShown} />
+                    </Name>
+                  )}
+                  {layout.teamShown && (
+                    <Name anywhere>
+                      <TeamLink orgSlug={orgSlug} app={app} />
+                    </Name>
+                  )}
+                </div>
+              )}
+              {hasBindingsHint(app) && (
+                <div className="mt-0.5">
+                  <BindingsHint orgSlug={orgSlug} app={app} />
+                </div>
+              )}
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <ExpiryPill endAt={app.nextExpiryAt} />
+                <RowPills app={app} />
+                {attention}
+              </div>
+            </>
+          ) : (
+            // Each part of the line is an item of its own, so they pack as
+            // words would. The Entra tenant is one line, cut, as its page's
+            // header has it whole, so a long one costs the row one line at
+            // most; the "·" after it lets the Rotation bindings start the
+            // next.
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <RowPills app={app} />
               {attention}
+              {layout.tenant && (
+                <Name lines={1} anywhere className="text-xs text-fg-3">
+                  <TenantName tenant={tenant} dot={hasBindingsHint(app)} />
+                </Name>
+              )}
+              <BindingsHint orgSlug={orgSlug} app={app} items />
             </div>
           )}
         </Cell>
-        {layout.tenant && (
-          <Cell>
-            {/* One line, at most 128px, as before: an exception to the Names
-                rule until slice 3 changes the list's rows (direction.md,
-                Names; ui-review-at-scale.md §5.1). */}
-            <Name lines={1} className="w-max max-w-32">
-              <TenantName tenant={tenant} titled={false} />
-            </Name>
-          </Cell>
-        )}
         {layout.team && (
           <Cell>
-            {/* One line, at most 96px, as before: an exception to the Names
-                rule until slice 3 changes the list's rows. Unclaimed isn't a
-                name, and is never cut. */}
+            {/* Two lines at most, in a column 170px wide, as the name's
+                takes the rest. Unclaimed isn't a name, and is never cut. */}
             {app.teamId ? (
-              <Name lines={1} className="w-max max-w-24">
+              <Name anywhere className="min-w-37.5">
                 <TeamLink orgSlug={orgSlug} app={app} />
               </Name>
             ) : (
@@ -1205,7 +1479,10 @@ function Row({
       </tr>
       {open && (
         <tr id={detailId}>
-          <td colSpan={columnsFor(layout).length} className="bg-surface-2 py-3 pr-4 pl-12">
+          <td
+            colSpan={columnsFor(layout).length + 1}
+            className={cx("bg-surface-2 py-3 pr-4", phone ? "pl-12" : "pl-[88px]")}
+          >
             {/* Zero wide to the table's layout, and as wide as the cell
                 once laid out, so wide credentials scroll inside their own
                 container rather than widen the table. */}
@@ -1221,21 +1498,16 @@ function Row({
 }
 
 /**
- * The Entra tenant's name. Cut to one line with className, it's whole in
- * its title; in a Name, which sets the title only while it's cut, it has
- * none of its own (titled false).
+ * The Entra tenant's name, in a Name, which gives it a title while it's cut.
+ * With dot, a "·" after it, which the title leaves out: what follows it is
+ * an item of its own. Cut, the "·" goes with what's cut.
  */
-function TenantName({
-  tenant,
-  className,
-  titled = true,
-}: {
-  tenant: EntraTenant | undefined;
-  className?: string;
-  titled?: boolean;
-}) {
+function TenantName({ tenant, dot = false }: { tenant: EntraTenant | undefined; dot?: boolean }) {
   return (
-    <span title={titled ? tenant?.displayName : undefined} className={className}>
+    <span
+      data-after={dot ? "\u00a0·" : undefined}
+      className={dot ? "after:content-[attr(data-after)]" : undefined}
+    >
       {tenant?.displayName ?? "—"}
     </span>
   );

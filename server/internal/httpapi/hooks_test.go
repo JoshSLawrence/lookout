@@ -32,6 +32,9 @@ type hooks struct {
 	// afterSetSecret runs after each Key Vault write that succeeded, and what it
 	// returns is the write's answer.
 	afterSetSecret func() error
+	// afterExpiredRecordLocks runs inside the transaction that records what
+	// a Clean up expired deleted, once it holds its locks.
+	afterExpiredRecordLocks func()
 	// beforeRemovePassword runs before each removePassword, with the key
 	// ID.
 	beforeRemovePassword func(keyID uuid.UUID)

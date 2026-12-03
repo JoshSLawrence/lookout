@@ -324,15 +324,37 @@ playwright_results() {
 # need no stack, as they run against a Vite dev server of their own
 # (web/playwright.config.ts).
 GALLERY_PROJECTS='components|components-visual'
+# The Playwright projects that render in the pinned screenshot browser: the
+# visual ones, and the scale test, which measures there.
+SCREENSHOT_PROJECTS='.*visual|scale'
 
-# gallery_shard ARGS -> whether a shard's Playwright arguments, in the file
-# ARGS one a line, as `e2e-shards.ts plan` prints them, name only the
-# component gallery's projects, so the shard needs no stack.
-gallery_shard() {
-  local projects
-  projects="$(grep -E -- '^--project=' "$1" || true)"
-  [[ -n "$projects" ]] || return 1
-  ! grep -qvE -- "^--project=($GALLERY_PROJECTS)\$" <<<"$projects"
+# A run's projects decide what it needs. They come from the arguments of a
+# shard (shard_projects) or from the JSON list of the tests (listed_projects),
+# never from Playwright's text output.
+
+# shard_projects ARGS -> the projects a shard's Playwright arguments, in the
+# file ARGS one a line, as `e2e-shards.ts plan` prints them, name, one a line.
+shard_projects() {
+  sed -n 's/^--project=//p' "$1"
+}
+
+# listed_projects LIST -> the projects of the tests in LIST, a JSON report
+# that list_tests wrote, one a line. Run it from web/.
+listed_projects() {
+  node scripts/e2e-shards.ts projects "$1"
+}
+
+# gallery_projects_only PROJECTS -> whether PROJECTS, one a line, are all the
+# component gallery's, so their tests need no stack. None isn't.
+gallery_projects_only() {
+  [[ -n "$1" ]] || return 1
+  ! grep -qvE -- "^($GALLERY_PROJECTS)\$" <<<"$1"
+}
+
+# needs_screenshot_browser PROJECTS -> whether any of PROJECTS, one a line,
+# renders in the pinned screenshot browser.
+needs_screenshot_browser() {
+  grep -qE -- "^($SCREENSHOT_PROJECTS)\$" <<<"$1"
 }
 
 # list_tests FILE ARGS... -> write the tests `playwright test ARGS...` would

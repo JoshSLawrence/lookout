@@ -6,6 +6,7 @@ import type { AuditEntry, AuditObject } from "../api/client";
 import type { AuditList } from "../auditList";
 import { OpenableObjects, actorLink, sentenceLinks } from "../auditLinks";
 import { actingRoleLabel, auditOutcome, auditSentence } from "../labels";
+import { BindingName } from "./BindingName";
 import {
   Button,
   Cell,
@@ -13,6 +14,7 @@ import {
   ErrorAlert,
   ListFoot,
   ListStatus,
+  Name,
   Pill,
   Row,
   SkeletonRows,
@@ -23,7 +25,9 @@ import {
   type PillTone,
 } from "./ui";
 
-const columns: Column[] = ["When", "Who", "What"];
+// What, the sentence, takes the spare width: When and Who are as wide as
+// what's in them, Who 170px at most for a long name (direction.md, Names).
+const columns: Column[] = ["When", "Who", { label: "What", className: "w-full" }];
 
 // Each column's cells. Stacked, under 640px of the table's width: When at
 // 12px; Who 2px under it, on a 24px line, with the role after the name;
@@ -42,12 +46,24 @@ export function WhenCell({ children }: { children: ReactNode }) {
 
 /**
  * An entry's Who cell: who, then the role they acted in, under the name,
- * or after it and " · " once the table is stacked.
+ * or after it and " · " once the table is stacked. The name is a Name, two
+ * lines at most (direction.md, Names), in a column of 170px, as What takes
+ * the rest. Stacked, it's an inline box as wide as the name, up to the
+ * row's width, so the role follows a short name on its line and a long
+ * one's next line. What it holds, a link or plain text, is a block of 24px
+ * lines, so a link's box is its lines, each the 24px tap area, with no
+ * padding: an inline link needs 4px above and below its text to fill its
+ * line, and a block's would reach into What's first line.
  */
 export function WhoCell({ children, actingRole }: { children: ReactNode; actingRole: string }) {
   return (
-    <Cell className="min-w-36 align-top @max-[40rem]:mt-0.5 @max-[40rem]:leading-6 @max-[40rem]:[&_a]:py-1">
-      {children}
+    <Cell className="align-top @max-[40rem]:mt-0.5 @max-[40rem]:leading-6">
+      <Name
+        anywhere
+        className="@min-[40rem]:min-w-37.5 @max-[40rem]:inline-block @max-[40rem]:max-w-full @max-[40rem]:align-top"
+      >
+        {children}
+      </Name>
       {/* A screen reader hears the spaces, not the dot. */}
       <span className="hidden text-xs text-fg-3 @max-[40rem]:inline">
         {" "}
@@ -102,14 +118,20 @@ function Sentence({
   return sentence.map((part, i) => {
     if (typeof part === "string") return part;
     const link = links[i];
-    if (link === undefined) return part.name;
+    // A Rotation binding is named vault first, as BindingName draws it.
+    const shown = part.binding ? (
+      <BindingName key={i} binding={part.binding} form="inline" />
+    ) : (
+      part.name
+    );
+    if (link === undefined) return shown;
     return (
       // Its kind is in its name, after the words it shows, rather than in
       // hidden text, which Chromium sets apart with a space ("Vault writer ,
       // Key Vault connection") and places outside the table's scroll
       // container, widening a phone's page.
       <Link key={link.key} {...link.link} className={dataLinkStyles} aria-label={link.label}>
-        {part.name}
+        {shown}
       </Link>
     );
   });

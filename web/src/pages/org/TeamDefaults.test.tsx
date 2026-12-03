@@ -287,6 +287,8 @@ describe("A Team's Defaults tab", () => {
           appRegistrationId: "e1e1e1e1-0000-4000-8000-000000000001",
           appRegistration: "billing-api",
           keyVaultSecretName: "billing-api-client-secret",
+          vaultUri: "https://kv-payments.vault.azure.net/",
+          registeredVault: null,
           field: "rotationThresholdDays",
           days: 20,
         },
@@ -296,6 +298,8 @@ describe("A Team's Defaults tab", () => {
           appRegistrationId: "e1e1e1e1-0000-4000-8000-000000000002",
           appRegistration: "ledger-export",
           keyVaultSecretName: "ledger-export-secret",
+          vaultUri: "https://kv-payments.vault.azure.net/",
+          registeredVault: null,
           field: "deletionWarningOffsetDays",
           days: 10,
         },
@@ -322,7 +326,7 @@ describe("A Team's Defaults tab", () => {
         .getAllByRole("listitem")
         .map((li) => li.textContent),
     ).toEqual([
-      "rotation threshold 20 days on the Rotation binding billing-api-client-secret of billing-api",
+      "rotation threshold 20 days on the Rotation binding kv-payments.vault.azure.net / billing-api-client-secret of billing-api",
     ]);
     expect(form).toHaveTextContent("Locking clears 1 override:");
     expect(form).toHaveTextContent(
@@ -428,6 +432,33 @@ describe("A Team's Defaults tab", () => {
     // Found again, so a form that has gone can't pass.
     expect(within(theForm()).getByLabelText("Rotation threshold (days)")).toHaveValue("30");
     expect(lockOf()).not.toBeChecked();
+    expect(bar()).toBeNull();
+  });
+
+  it("forgets what a Lock filled in when a reload brings a new version, so the value saved since stays (#430)", async () => {
+    const panel = await openDefaults(payments, nothingSet());
+    const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    const lockOf = () =>
+      within(form).getByRole("checkbox", { name: /^Lock the rotation threshold/ });
+    // The blank threshold, Locked, is filled with the Organization's 30.
+    await userEvent.click(lockOf());
+    expect(threshold).toHaveValue("30");
+    expect(bar()).toHaveTextContent("2 unsaved changes");
+    // Meanwhile, someone saves 30 as the Team's own, unlocked, and a reload
+    // brings their version.
+    server.use(
+      handlers.teamRotationDefaults(nothingSet({ own: { rotationThresholdDays: 30 }, version: 1 })),
+    );
+    await lastQueryClient?.refetchQueries({
+      queryKey: teamRotationDefaultsQuery("contoso", payments.id).queryKey,
+    });
+    await waitFor(() => {
+      expect(bar()).toHaveTextContent("1 unsaved change");
+    });
+    // Unticked, the Lock leaves their 30, with nothing unsaved.
+    await userEvent.click(lockOf());
+    expect(within(theForm()).getByLabelText("Rotation threshold (days)")).toHaveValue("30");
     expect(bar()).toBeNull();
   });
 

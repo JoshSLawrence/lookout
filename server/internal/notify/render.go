@@ -36,7 +36,8 @@ type TestData struct {
 }
 
 // ClaimRequestSubmittedData is what the email to Organization admins about
-// a new claim request says.
+// a new claim request says, or, with Count, about a bulk Request's claim
+// requests, all for one Team with one justification (bulk-actions.md §8.7).
 type ClaimRequestSubmittedData struct {
 	OrganizationName    string `json:"organizationName"`
 	TeamName            string `json:"teamName"`
@@ -45,10 +46,13 @@ type ClaimRequestSubmittedData struct {
 	Justification       string `json:"justification"`
 	// RequestsURL is the Organization's Requests page.
 	RequestsURL string `json:"requestsUrl"`
+	appRegistrations
 }
 
 // ClaimRequestDecidedData is what the email to the requesting Team's Team
-// owners about a decided claim request says.
+// owners about a decided claim request says, or, with Count, about several
+// of the Team's decided alike in one bulk action, such as a bulk Claim
+// (bulk-actions.md §8.7).
 type ClaimRequestDecidedData struct {
 	OrganizationName    string `json:"organizationName"`
 	TeamName            string `json:"teamName"`
@@ -60,9 +64,138 @@ type ClaimRequestDecidedData struct {
 	// DecidedBy is the Organization admin who decided it.
 	DecidedBy string `json:"decidedBy"`
 	Reason    string `json:"reason,omitempty"`
+	// ClaimedBy, for one denied automatically because another Team claimed
+	// the app registration directly, is that Team, which Reason names too:
+	// several such say it once, for them all.
+	ClaimedBy string `json:"claimedBy,omitempty"`
+	// ApprovedFor, for one denied automatically because an Organization
+	// admin approved another Team's request for the app registration, is
+	// that Team, which Reason names too: several such say it once, for
+	// them all.
+	ApprovedFor string `json:"approvedFor,omitempty"`
+	// AppRegistrationURL is the app registration's page, for one.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+	// RequestsURL is the Organization's Requests page, which an email about
+	// several links to.
+	RequestsURL string `json:"requestsUrl,omitempty"`
+	appRegistrations
+}
+
+// AppRegistrationTransferredData is what the email to one Team's Team
+// owners about an app registration moving from the Team FromTeam to the
+// Team ToTeam says (#408): each Team gets its own, Receiving saying which.
+type AppRegistrationTransferredData struct {
+	OrganizationName    string `json:"organizationName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	FromTeam            string `json:"fromTeam"`
+	ToTeam              string `json:"toTeam"`
+	// Receiving is whether it's the email to the receiving Team's Team
+	// owners.
+	Receiving bool `json:"receiving"`
+	// TransferredBy is who transferred it.
+	TransferredBy string `json:"transferredBy"`
+	// Bindings and Exemptions are how many Rotation bindings and
+	// exemptions moved with it.
+	Bindings   int `json:"bindings"`
+	Exemptions int `json:"exemptions"`
+	// ChangedBindings is how many of the bindings now rotate with other
+	// settings, under the receiving Team's defaults, which only its email
+	// says.
+	ChangedBindings int `json:"changedBindings,omitempty"`
 	// AppRegistrationURL is the app registration's page.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
+
+// Moved says what moved with the app registration: "with 3 Rotation
+// bindings and 1 exemption", or "with no Rotation bindings".
+func (d AppRegistrationTransferredData) Moved() string {
+	bindings := "no Rotation bindings"
+	if d.Bindings > 0 {
+		bindings = many(d.Bindings, "Rotation binding")
+	}
+	if d.Exemptions == 0 {
+		return "with " + bindings
+	}
+	return "with " + bindings + " and " + many(d.Exemptions, "exemption")
+}
+
+// Manages says who manages it now, as each Team's email puts it.
+func (d AppRegistrationTransferredData) Manages() string {
+	if d.Receiving {
+		return "The " + d.ToTeam + " Team manages it from now on, and gets its email."
+	}
+	return "The " + d.FromTeam + " Team no longer manages it or gets its email."
+}
+
+// Changed says how many bindings now use the receiving Team's defaults:
+// "2 Rotation bindings now use the Payments Team’s defaults", or "" if
+// none does.
+func (d AppRegistrationTransferredData) Changed() string {
+	switch {
+	case !d.Receiving || d.ChangedBindings == 0:
+		return ""
+	case d.ChangedBindings == 1:
+		return "1 Rotation binding now uses the " + d.ToTeam + " Team’s defaults."
+	}
+	return many(d.ChangedBindings, "Rotation binding") + " now use the " + d.ToTeam + " Team’s defaults."
+}
+
+// TransferRequestSubmittedData is what the email to the receiving Team's
+// Team owners about a Transfer request says (#408).
+type TransferRequestSubmittedData struct {
+	OrganizationName    string `json:"organizationName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	FromTeam            string `json:"fromTeam"`
+	ToTeam              string `json:"toTeam"`
+	RequestedBy         string `json:"requestedBy"`
+	// Bindings and Exemptions are how many Rotation bindings and
+	// exemptions would move with it.
+	Bindings   int `json:"bindings"`
+	Exemptions int `json:"exemptions"`
+	// Note is the sender's note, or "".
+	Note string `json:"note,omitempty"`
+	// RequestsURL is the Organization's Requests page.
+	RequestsURL string `json:"requestsUrl"`
+}
+
+// Moved says what would move with the app registration: "with 3 Rotation
+// bindings and 1 exemption", or "with no Rotation bindings".
+func (d TransferRequestSubmittedData) Moved() string {
+	return AppRegistrationTransferredData{Bindings: d.Bindings, Exemptions: d.Exemptions}.Moved()
+}
+
+// TransferRequestDecidedData is what the email to the giving Team's Team
+// owners about a declined Transfer request, or one Lookout cancelled,
+// says (#408).
+type TransferRequestDecidedData struct {
+	OrganizationName    string `json:"organizationName"`
+	AppRegistrationName string `json:"appRegistrationName"`
+	FromTeam            string `json:"fromTeam"`
+	ToTeam              string `json:"toTeam"`
+	// Automatic is whether Lookout cancelled it; otherwise DecidedBy
+	// declined it.
+	Automatic bool   `json:"automatic"`
+	DecidedBy string `json:"decidedBy,omitempty"`
+	// Reason is the decliner's reason, or why Lookout cancelled it, or "".
+	Reason string `json:"reason,omitempty"`
+	// AppRegistrationURL is the app registration's page.
+	AppRegistrationURL string `json:"appRegistrationUrl"`
+}
+
+// MaxListedAppRegistrations is the most app registrations an email about
+// several lists by name; it counts the rest (bulk-actions.md §8.7).
+const MaxListedAppRegistrations = 20
+
+// appRegistrations are the app registrations an email about several of
+// them is about: the first MaxListedAppRegistrations of their names, and
+// how many in all. Count is 0 in an email about one.
+type appRegistrations struct {
+	AppRegistrations []string `json:"appRegistrations,omitempty"`
+	Count            int      `json:"count,omitempty"`
+}
+
+// More is how many of them the email doesn't name.
+func (a appRegistrations) More() int { return max(a.Count-len(a.AppRegistrations), 0) }
 
 // MembershipRequestSubmittedData is what the email to a Team's owners about
 // a new Membership request says.
@@ -101,6 +234,10 @@ type RotatedData struct {
 	AppRegistrationName string `json:"appRegistrationName"`
 	VaultURI            string `json:"vaultUri"`
 	KeyVaultSecretName  string `json:"keyVaultSecretName"`
+	// RegisteredVault is the name of the Registered vault the binding is
+	// on, if it's on one, which its subject names it by (binding). Empty
+	// in an event recorded before events had it.
+	RegisteredVault string `json:"registeredVault,omitempty"`
 	// NewKeyID is the new current client secret's, which expires at
 	// ExpiresAt.
 	NewKeyID  string    `json:"newKeyId"`
@@ -138,6 +275,10 @@ type RotationFailedData struct {
 	AppRegistrationName string `json:"appRegistrationName"`
 	VaultURI            string `json:"vaultUri"`
 	KeyVaultSecretName  string `json:"keyVaultSecretName"`
+	// RegisteredVault is the name of the Registered vault the binding is
+	// on, if it's on one, which its subject names it by (binding). Empty
+	// in an event recorded before events had it.
+	RegisteredVault string `json:"registeredVault,omitempty"`
 	// Failures is how many rotations in a row have failed.
 	Failures int `json:"failures"`
 	// Error says what failed and what to do about it.
@@ -372,6 +513,10 @@ type BrokenBindingData struct {
 	AppRegistrationName string `json:"appRegistrationName"`
 	VaultURI            string `json:"vaultUri"`
 	KeyVaultSecretName  string `json:"keyVaultSecretName"`
+	// RegisteredVault is the name of the Registered vault the binding is
+	// on, if it's on one, which its subject names it by (binding). Empty
+	// in an event recorded before events had it.
+	RegisteredVault string `json:"registeredVault,omitempty"`
 	// MissingKeyID is the current client secret's, which has gone from
 	// Entra.
 	MissingKeyID string `json:"missingKeyId"`
@@ -634,6 +779,32 @@ var funcs = map[string]any{
 	// exemption is an exempt client secret's line: “Rotated by hand.”,
 	// since 12 Nov 2026.
 	"exemption": formatExemption,
+	// many counts as plural does, with a comma between each group of three
+	// digits: (many .Count "app registration") is "2,000 app
+	// registrations".
+	"many": many,
+	// digits writes a number with a comma between each group of three
+	// digits: "1,980".
+	"digits": groupDigits,
+	// binding names a Rotation binding as the app does, vault first:
+	// (binding .RegisteredVault .VaultURI .KeyVaultSecretName) is
+	// "contoso-prod / test-secret".
+	"binding": bindingName,
+}
+
+// bindingName is a Rotation binding's name, as the app's bindingLabel has
+// it (#398): its vault, then its Key Vault secret's name, as
+// "contoso-prod / test-secret". The vault is its Registered vault's name,
+// or else its vault URI's host; with neither, the secret's name is alone.
+func bindingName(registeredVault, vaultURI, keyVaultSecretName string) string {
+	vault := registeredVault
+	if vault == "" {
+		vault = strings.TrimSuffix(strings.TrimPrefix(vaultURI, "https://"), "/")
+	}
+	if vault == "" {
+		return keyVaultSecretName
+	}
+	return vault + " / " + keyVaultSecretName
 }
 
 func formatExemption(e *ExemptionNote) string {
@@ -748,9 +919,18 @@ var kinds = map[Kind]kind{
 		return &MembershipRequestSubmittedData{}
 	}),
 	KindMembershipRequestDecided: parse("membership_request_decided", func() any { return &MembershipRequestDecidedData{} }),
-	KindRotated:                  parse("rotated", func() any { return &RotatedData{} }),
-	KindRotationFailed:           parse("rotation_failed", func() any { return &RotationFailedData{} }),
-	KindConnectionRotated:        parse("connection_rotated", func() any { return &ConnectionRotatedData{} }),
+	KindAppRegistrationTransferred: parse("app_registration_transferred", func() any {
+		return &AppRegistrationTransferredData{}
+	}),
+	KindTransferRequestSubmitted: parse("transfer_request_submitted", func() any {
+		return &TransferRequestSubmittedData{}
+	}),
+	KindTransferRequestDecided: parse("transfer_request_decided", func() any {
+		return &TransferRequestDecidedData{}
+	}),
+	KindRotated:           parse("rotated", func() any { return &RotatedData{} }),
+	KindRotationFailed:    parse("rotation_failed", func() any { return &RotationFailedData{} }),
+	KindConnectionRotated: parse("connection_rotated", func() any { return &ConnectionRotatedData{} }),
 	KindConnectionRotationFailed: parse("connection_rotation_failed", func() any {
 		return &ConnectionRotationFailedData{}
 	}),
@@ -827,7 +1007,9 @@ type sendContext struct {
 	TeamID    string
 	TeamOwner bool
 	// WithholdError leaves out why a rotation failed (RotationFailedData),
-	// for a recipient who may not know (mayKnowVault).
+	// and the name of a binding's Registered vault, which names it by its
+	// vault URI's host instead, for a recipient who may not know which vault
+	// it's on (mayKnowVault; ADR-0013).
 	WithholdError bool
 }
 
@@ -851,8 +1033,15 @@ func render(k Kind, raw []byte, to string, reason Reason, sc sendContext, now ti
 	if err := json.Unmarshal(raw, data); err != nil {
 		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
 	}
-	if d, ok := data.(*RotationFailedData); ok && sc.WithholdError {
-		d.Error = withheldError
+	if sc.WithholdError {
+		switch d := data.(type) {
+		case *RotationFailedData:
+			d.Error, d.RegisteredVault = withheldError, ""
+		case *RotatedData:
+			d.RegisteredVault = ""
+		case *BrokenBindingData:
+			d.RegisteredVault = ""
+		}
 	}
 	// Every kind's data names its Organization, which the frame shows, and
 	// a Rotation binding's kinds its app registration, which an extra

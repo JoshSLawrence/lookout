@@ -96,7 +96,6 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     appRegistration: connectionApp,
     note: { body: "", version: 0, updatedAt: null, updatedBy: null },
     clientSecretNotes: [],
-    clientSecretCleanups: [],
     canEditNotes: true,
     claimRequests: [],
     bindings: [],
@@ -106,6 +105,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     canExempt: false,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
+    pendingTransfer: null,
     ...over,
   };
 }
@@ -116,7 +116,7 @@ function useOrg() {
     handlers.getOrganization(contoso),
     handlers.entraTenants({ entraTenants: [tenant] }),
     handlers.teams({ teams: [] }),
-    handlers.claimRequests([]),
+    ...handlers.requests(),
     handlers.orgDefaults(builtinDefaults()),
   );
 }

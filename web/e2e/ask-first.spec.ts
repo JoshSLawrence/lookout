@@ -4,12 +4,14 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
 import {
+  cellUnder,
   createOrganization,
   createTeam,
   csrf,
   fakeContoso,
   inviteDana,
   orgTab,
+  pageReady,
   pickMember,
   signIn,
   unique,
@@ -23,6 +25,24 @@ import {
 
 const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 900 };
+
+/**
+ * Opens a Team role change for who on the Team page: from the button
+ * beside their name, or, when the members table is under 640px wide, from
+ * their row's ⋯. Returns what opened it, where focus goes back to.
+ */
+async function openTeamRoleChange(page: Page, who: string, label: string) {
+  const button = page.getByRole("button", { name: `${label}: ${who}` });
+  const menu = page.getByRole("button", { name: `More actions for ${who}` });
+  await expect(button.or(menu).first()).toBeVisible();
+  if (await button.isVisible()) {
+    await button.click();
+    return button;
+  }
+  await menu.click();
+  await page.getByRole("menuitem", { name: `${label}…` }).click();
+  return menu;
+}
 
 /** Records the PUTs whose path ends with suffix, as they're sent. */
 function recordPuts(page: Page, suffix: RegExp) {
@@ -73,15 +93,20 @@ async function expectAccessible(page: Page) {
   expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
 }
 
-/** At a phone's width, the dialog fits the window, and its buttons can be seen. */
+/**
+ * At a phone's width, the dialog fits the window, and its buttons can be
+ * seen. It opens with an animation, which a loaded machine slows: so each
+ * check retries until the dialog settles.
+ */
 async function expectFitsAPhone(dialog: Locator) {
-  const box = await dialog.boundingBox();
-  expect(box).not.toBeNull();
-  if (box === null) return;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(phone.width);
+  await expect(async () => {
+    const box = await dialog.boundingBox();
+    if (box === null) throw new Error("The dialog isn't on the page.");
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(phone.width);
+  }).toPass(pageReady);
   for (const button of await dialog.getByRole("button").all()) {
-    await expect(button).toBeInViewport();
+    await expect(button).toBeInViewport(pageReady);
   }
 }
 
@@ -245,18 +270,16 @@ test("a Team role change and an Organization role change ask first, and say they
   await page.getByRole("button", { name: "Add a member" }).click();
   await pickMember(page, "Organization member", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Add to Team" }).click();
-  const role = page
-    .getByRole("row", { name: /Dana Invitee/ })
-    .getByRole("cell")
-    .nth(1);
+  // Her Team role: its own column, or the line under her name when the
+  // table is under 640px wide.
+  const role = page.getByRole("row", { name: /Dana Invitee/ }).getByText(/^Team (owner|member)$/);
   await expect(role).toHaveText("Team member");
   const toasts = page.getByRole("region", { name: "Notifications" });
 
   await test.step("making Dana a Team owner asks first, then says it's done", async () => {
     const sent = recordPuts(page, /\/teams\/[^/]+\/members\/[^/]+\/role$/);
     await page.setViewportSize(desktop);
-    const promote = page.getByRole("button", { name: "Make Team owner: Dana Invitee" });
-    await promote.click();
+    const promote = await openTeamRoleChange(page, "Dana Invitee", "Make Team owner");
     const dialog = page.getByRole("dialog", {
       name: `Make Dana Invitee a Team owner of ${team}?`,
     });
@@ -269,7 +292,7 @@ test("a Team role change and an Organization role change ask first, and say they
     expect(sent).toEqual([]);
     await expect(role).toHaveText("Team member");
 
-    await promote.click();
+    await openTeamRoleChange(page, "Dana Invitee", "Make Team owner");
     await expectFocusKeptOnFailure(
       page,
       dialog,
@@ -282,8 +305,9 @@ test("a Team role change and an Organization role change ask first, and say they
     expect(sent).toHaveLength(1);
     sent.length = 0;
 
+    // On a phone, from her row's ⋯.
     await page.setViewportSize(phone);
-    await promote.click();
+    await openTeamRoleChange(page, "Dana Invitee", "Make Team owner");
     await expectFitsAPhone(dialog);
     await dialog.getByRole("button", { name: "Make Dana Invitee a Team owner" }).click();
     await expect(dialog).toBeHidden();
@@ -295,8 +319,7 @@ test("a Team role change and an Organization role change ask first, and say they
 
   await test.step("making her a Team member again asks first, then says it's done", async () => {
     const sent = recordPuts(page, /\/teams\/[^/]+\/members\/[^/]+\/role$/);
-    const demote = page.getByRole("button", { name: "Make Team member: Dana Invitee" });
-    await demote.click();
+    await openTeamRoleChange(page, "Dana Invitee", "Make Team member");
     const dialog = page.getByRole("dialog", {
       name: `Make Dana Invitee a Team member of ${team}?`,
     });
@@ -333,7 +356,7 @@ test("a Team role change and an Organization role change ask first, and say they
     await expect(role).toHaveText("Team owner");
     await setDana("member");
 
-    await page.getByRole("button", { name: "Make Team member: Avery Operator" }).click();
+    await openTeamRoleChange(page, "Avery Operator", "Make Team member");
     const dialog = page.getByRole("dialog", { name: `Make yourself a Team member of ${team}?` });
     await expect(dialog.getByRole("combobox")).toHaveCount(0);
     const verb = dialog.getByRole("button", { name: "Make yourself a Team member" });
@@ -354,10 +377,7 @@ test("a Team role change and an Organization role change ask first, and say they
   await test.step("making Dana an Organization admin asks first, then says it's done", async () => {
     const sent = recordPuts(page, /\/orgs\/[^/]+\/members\/[^/]+\/role$/);
     await orgTab(page, "Members").click();
-    const orgRole = page
-      .getByRole("row", { name: /Dana Invitee/ })
-      .getByRole("cell")
-      .nth(1);
+    const orgRole = cellUnder(page.getByRole("row", { name: /Dana Invitee/ }), "Role");
     await expect(orgRole).toHaveText("Member");
     const promote = page.getByRole("button", { name: "Make Organization admin: Dana Invitee" });
     await promote.click();
@@ -383,21 +403,27 @@ test("a Team role change and an Organization role change ask first, and say they
     expect(sent).toHaveLength(1);
     sent.length = 0;
 
+    // On a phone, the row keeps only its ⋯, which has the role change too,
+    // and the role goes under the name.
     await page.setViewportSize(phone);
-    await promote.click();
+    const more = page.getByRole("button", { name: "More actions for Dana Invitee" });
+    await more.click();
+    await page.getByRole("menuitem", { name: "Make Organization admin…" }).click();
     await expectFitsAPhone(dialog);
     await dialog.getByRole("button", { name: "Make Dana Invitee an Organization admin" }).click();
     await expect(dialog).toBeHidden();
     await expect(toasts).toContainText("Made Dana Invitee an Organization admin.");
-    await expect(orgRole).toHaveText("Organization admin");
+    await expect(page.getByRole("row", { name: /Dana Invitee/ })).toContainText(
+      "Organization admin · Last sign-in",
+    );
     await settle(page);
     expect(sent).toHaveLength(1);
   });
 
   await test.step("making her a member again asks first, then says it's done", async () => {
     const sent = recordPuts(page, /\/orgs\/[^/]+\/members\/[^/]+\/role$/);
-    const demote = page.getByRole("button", { name: "Make member: Dana Invitee" });
-    await demote.click();
+    await page.getByRole("button", { name: "More actions for Dana Invitee" }).click();
+    await page.getByRole("menuitem", { name: "Make member…" }).click();
     const dialog = page.getByRole("dialog", { name: "Make Dana Invitee a member?" });
     await expectFitsAPhone(dialog);
     await page.setViewportSize(desktop);
@@ -405,12 +431,9 @@ test("a Team role change and an Organization role change ask first, and say they
     await dialog.getByRole("button", { name: "Make Dana Invitee a member" }).click();
     await expect(dialog).toBeHidden();
     await expect(toasts).toContainText("Dana Invitee is no longer an Organization admin.");
-    await expect(
-      page
-        .getByRole("row", { name: /Dana Invitee/ })
-        .getByRole("cell")
-        .nth(1),
-    ).toHaveText("Member");
+    await expect(cellUnder(page.getByRole("row", { name: /Dana Invitee/ }), "Role")).toHaveText(
+      "Member",
+    );
     await settle(page);
     expect(sent).toHaveLength(1);
   });

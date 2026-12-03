@@ -2,6 +2,7 @@ import type {
   AppRegistration,
   AuditEntry,
   AuditObject,
+  BulkActionName,
   ClientSecret,
   ClaimRequest,
   DigestCadence,
@@ -18,8 +19,10 @@ import type {
   TeamDefaultOverride,
   TeamEmailGroup,
   TeamRole,
+  TransferRequest,
   WriteMode,
 } from "./api/client";
+import { bindingLabel, type NamedBinding } from "./bindingNames";
 import { vaultHost } from "./keyVaults";
 
 /** How the UI names each role, in the glossary's words. */
@@ -124,6 +127,9 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   claim_request_decided: "Claim request decided",
   membership_request_submitted: "Membership request",
   membership_request_decided: "Membership request decided",
+  app_registration_transferred: "App registration transferred",
+  transfer_request_submitted: "Transfer request",
+  transfer_request_decided: "Transfer request declined or cancelled",
   rotated: "Rotated",
   rotation_failed: "Rotation failed",
   deleted: "Deleted",
@@ -223,6 +229,7 @@ const auditGroupLabels: Record<string, string> = {
   claims: "Claims",
   rotation: "Rotation",
   cleanup: "Cleanup",
+  bulk_actions: "Bulk actions",
   audit_log: "Audit log",
 };
 
@@ -304,6 +311,11 @@ const auditActionLabels: Record<string, string> = {
   "note.edited": "Note edited",
   "app_registration.claimed": "Claimed",
   "app_registration.released": "Released",
+  "app_registration.transferred": "Transferred",
+  "transfer_request.submitted": "Transfer requested",
+  "transfer_request.accepted": "Transfer accepted",
+  "transfer_request.declined": "Transfer declined",
+  "transfer_request.cancelled": "Transfer cancelled",
   "claim_request.submitted": "Claim request submitted",
   "claim_request.approved": "Claim request approved",
   "claim_request.denied": "Claim request denied",
@@ -339,6 +351,9 @@ const auditActionLabels: Record<string, string> = {
   "client_secret.orphan_ambiguous": "Orphaned client secret ambiguous",
   "client_secret.cleaned_up": "Expired client secret cleaned up",
   "client_secret.cleanup_unconfirmed": "Expired client secret cleanup unconfirmed",
+  "bulk_action.started": "Bulk action started",
+  "bulk_action.stopped": "Bulk action stopped",
+  "bulk_action.finished": "Bulk action finished",
 };
 
 export function auditActionLabel(action: string): string {
@@ -506,10 +521,18 @@ export interface AuditName {
    */
   appRegistrationId?: string;
   /**
+   * A Rotation binding named vault first, which `BindingName` draws: name is
+   * its text, "contoso-prod / test-secret".
+   */
+  binding?: NamedBinding;
+  /**
    * The Team of a request or an extra address, whose requests or tab shows
-   * it. An extra address with none is the Organization digest's.
+   * it, or of a bulk action on its members, whose result page is under it.
+   * An extra address with none is the Organization digest's.
    */
   teamId?: string;
+  /** A bulk action's action, which says where its result page is. */
+  bulkAction?: BulkActionName;
   /**
    * Several client secrets with one name, by key ID: it links, to their
    * tab, if any one of them may be opened.
@@ -608,16 +631,42 @@ function team(
 }
 
 /**
- * A Rotation binding an entry names by its Key Vault secret's name: its
- * target, or the binding whose ID is id. Its page is under its app
- * registration's, so it needs that too.
+ * A Rotation binding an entry names: its target, or the binding whose ID is
+ * id. Its page is under its app registration's, so it needs that too.
+ *
+ * It's named vault first, "contoso-prod / test-secret", as a Key Vault
+ * secret's name is unique only within its vault (#398): by the Registered
+ * vault its details name, where the reader may know it, or else by the host
+ * of their vaultUri, or, in an entry that has neither, by the Key Vault
+ * secret's name alone. of is the part of the details that has them, the
+ * entry's own by default. With alone, the sentence names its Registered
+ * vault in words of its own, so it's the name alone.
  */
-function binding(e: AuditEntry, id?: string): AuditName | string {
-  const name = text(e.details, "keyVaultSecretName");
+function binding(
+  e: AuditEntry,
+  {
+    id,
+    of = e.details,
+    alone = false,
+  }: { id?: string; of?: Record<string, unknown>; alone?: boolean } = {},
+): AuditName | string {
+  const vault = text(of, "registeredVault");
+  const named: NamedBinding = {
+    registeredVault: vault ? { name: vault } : null,
+    vaultUri: alone ? "" : text(of, "vaultUri"),
+    keyVaultSecretName: text(of, "keyVaultSecretName"),
+  };
+  const name = bindingLabel(alone ? { ...named, registeredVault: null } : named);
   const bindingId = id ?? (e.target.type === "rotation_binding" ? e.target.id : "");
   const appRegistrationId = e.appRegistrationId ?? text(e.details, "appRegistrationId");
   if (!bindingId || !appRegistrationId) return name;
-  return { type: "rotation_binding", id: bindingId, name, appRegistrationId };
+  return {
+    type: "rotation_binding",
+    id: bindingId,
+    name,
+    appRegistrationId,
+    ...(name === named.keyVaultSecretName ? {} : { binding: named }),
+  };
 }
 
 /**
@@ -668,7 +717,7 @@ function organizationSettings(
  */
 function request(
   e: AuditEntry,
-  type: "claim_request" | "membership_request",
+  type: "claim_request" | "membership_request" | "transfer_request",
   words: string,
   about: string[],
   id: string = e.target.id,
@@ -871,7 +920,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return describeExtraAddressSettingsChange(d);
     case "note.edited":
       if (text(d, "bindingId")) {
-        return s`Edited the Note on the Rotation binding ${binding(e, text(d, "bindingId"))} of ${app(e)}`;
+        return s`Edited the Note on the Rotation binding ${binding(e, { id: text(d, "bindingId") })} of ${app(e)}`;
       }
       return text(d, "clientSecret") || text(d, "clientSecretId")
         ? s`Edited the Note on the client secret ${clientSecret(e, text(d, "clientSecret") || text(d, "clientSecretKeyId"), text(d, "clientSecretKeyId"))} of ${app(e)}`
@@ -882,6 +931,35 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return d.reason
         ? s`Released ${app(e)} from ${team(e)}${endedExemptions(d)}: ${text(d, "reason")}`
         : s`Released ${app(e)} from ${team(e)}${endedExemptions(d)}`;
+    case "app_registration.transferred": {
+      const ids = record(d.teamId);
+      const names = record(d.team);
+      const from = named("team", text(ids, "from"), text(names, "from"));
+      const to = named("team", text(ids, "to"), text(names, "to"));
+      return d.method === "transfer_request"
+        ? s`Transferred ${app(e)} from ${from} to ${to}, ${transferredWith(d, ", by an accepted transfer request")}`
+        : s`Transferred ${app(e)} from ${from} to ${to}, ${transferredWith(d)}`;
+    }
+    case "transfer_request.submitted": {
+      const { from, to } = transferTeams(e);
+      return s`Asked ${to} to take ${app(e)} from ${from}`;
+    }
+    case "transfer_request.accepted": {
+      const { from, to } = transferTeams(e);
+      return s`Accepted the ${transferRequest(e)} for ${app(e)}, from ${from} to ${to}`;
+    }
+    case "transfer_request.declined": {
+      const { from, to } = transferTeams(e);
+      return d.reason
+        ? s`Declined the ${transferRequest(e)} for ${app(e)}, from ${from} to ${to}: “${text(d, "reason")}”`
+        : s`Declined the ${transferRequest(e)} for ${app(e)}, from ${from} to ${to}`;
+    }
+    case "transfer_request.cancelled": {
+      const { from, to } = transferTeams(e);
+      return d.automatic === true
+        ? s`Cancelled the ${transferRequest(e)} for ${app(e)}, from ${from} to ${to}, automatically: ${text(d, "reason")}`
+        : s`Cancelled the ${transferRequest(e)} for ${app(e)}, from ${from} to ${to}`;
+    }
     case "claim_request.submitted":
       return s`Requested ${app(e)} for ${team(e)}`;
     case "claim_request.approved":
@@ -902,15 +980,23 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return s`Removed the exemption of ${exemptionSubject(e)}`;
     case "app_registration.dropped":
       return s`Dropped ${target(e, text(d, "displayName"))}, 30 days after it was deleted in Entra`;
-    case "rotation_binding.created":
+    case "rotation_binding.created": {
+      // " in Payments production" names its Registered vault, where it
+      // does: otherwise the binding's name says its vault first.
+      const created = binding(e, { alone: text(d, "registeredVault") !== "" });
       if (d.startedFrom === "new") {
-        return s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}, starting with a new client secret`;
+        return s`Bound ${app(e)} to the Key Vault secret ${created}${inVault(d)}, starting with a new client secret`;
       }
       return d.adopted === true
-        ? s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}, adopting its current client secret${endedExemption(d)}`
-        : s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}${endedExemption(d)}`;
-    case "rotation_binding.updated":
-      return s`Changed the Rotation binding ${binding(e)} of ${app(e)}${movedTo(d)}`;
+        ? s`Bound ${app(e)} to the Key Vault secret ${created}${inVault(d)}, adopting its current client secret${endedExemption(d)}`
+        : s`Bound ${app(e)} to the Key Vault secret ${created}${inVault(d)}${endedExemption(d)}`;
+    }
+    case "rotation_binding.updated": {
+      // As it was, if it moved, as the move says where to; else as it is.
+      const moved = movedTo(d);
+      const was = { ...d, ...record(moved.length > 0 ? d.from : d.to) };
+      return s`Changed the Rotation binding ${binding(e, { of: was })} of ${app(e)}${moved}`;
+    }
     case "rotation_binding.deleted": {
       // It's gone, so its name is plain text (#377). Only what was still
       // in Entra stays there: a Broken binding's current client secret isn't.
@@ -929,12 +1015,19 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         vault && d.keyVaultSecretWritten === true
           ? s`, which wrote to ${named("key_vault", text(d, "registeredVaultId"), vault)}`
           : inVault(d);
+      // Where that names its Registered vault, its name is alone; else it
+      // says its vault first. It's gone, so it's plain text either way.
+      const gone = bindingLabel({
+        registeredVault: null,
+        vaultUri: vault ? "" : text(d, "vaultUri"),
+        keyVaultSecretName: text(d, "keyVaultSecretName"),
+      });
       if (tracked.length === 0) {
-        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}: the binding had no client secret yet`;
+        return s`Deleted the Rotation binding ${gone} of ${app(e)}${where}: the binding had no client secret yet`;
       }
       // It had some, all gone from Entra already, such as a Broken one's.
       if (left.length === 0) {
-        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}, leaving nothing in Entra`;
+        return s`Deleted the Rotation binding ${gone} of ${app(e)}${where}, leaving nothing in Entra`;
       }
       const keyIds = left.map((cs) => text(cs, "keyId")).filter((k) => k !== "");
       const secret = clientSecret(e, plural(left.length, "client secret"), keyIds[0] ?? "");
@@ -948,7 +1041,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
               about: names(app(e)),
               ...(keyIds.length < 2 ? {} : { anyOf: keyIds }),
             };
-      return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${where}, leaving ${secrets} in Entra`;
+      return s`Deleted the Rotation binding ${gone} of ${app(e)}${where}, leaving ${secrets} in Entra`;
     }
     case "rotation_binding.extra_address_added":
       return s`Added ${text(d, "address")} to the Rotation binding ${binding(e)} of ${app(e)}`;
@@ -1041,6 +1134,10 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         : s`Changed the app registration default of ${app(e)}`;
     case "audit_log.exported":
       return describeExport(d);
+    case "bulk_action.started":
+    case "bulk_action.stopped":
+    case "bulk_action.finished":
+      return describeBulkAction(e);
     default:
       return e.action;
   }
@@ -1071,6 +1168,25 @@ function subscription(e: AuditEntry): AuditName {
 /** The claim request an entry is about, by words, and the names that say which. */
 function claimRequest(e: AuditEntry): AuditName | string {
   return request(e, "claim_request", "claim request", names(team(e), app(e)));
+}
+
+/** A transfer's or Transfer request's two Teams, each linked while it's there. */
+function transferTeams(e: AuditEntry): { from: AuditName | string; to: AuditName | string } {
+  const ids = record(e.details.teamId);
+  const names = record(e.details.team);
+  return {
+    from: named("team", text(ids, "from"), text(names, "from")),
+    to: named("team", text(ids, "to"), text(names, "to")),
+  };
+}
+
+/**
+ * The Transfer request an entry is about, by its words "transfer request",
+ * which the Requests list shows by its kind and receiving Team.
+ */
+function transferRequest(e: AuditEntry): AuditName | string {
+  const { from, to } = transferTeams(e);
+  return request(e, "transfer_request", "transfer request", names(app(e), from, to));
 }
 
 /**
@@ -1161,6 +1277,31 @@ function capitalized(sentence: AuditSentence): AuditSentence {
 function endedExemptions(d: Record<string, unknown>): string {
   const n = Array.isArray(d.exemptionsEnded) ? d.exemptionsEnded.length : 0;
   return n === 0 ? "" : `, ending ${plural(n, "exemption")}`;
+}
+
+/**
+ * What a transfer's entry says moved with the app registration, and what
+ * changed of it: "with 3 Rotation bindings and 1 exemption: 2 with setting
+ * changes, 1 own value cleared, 1 on a vault not shared with Payments".
+ */
+function transferredWith(d: Record<string, unknown>, how = ""): string {
+  const bindings = Array.isArray(d.bindings) ? d.bindings.map(record) : [];
+  const exemptions = typeof d.exemptions === "number" ? d.exemptions : 0;
+  const cleared = typeof d.ownValuesCleared === "number" ? d.ownValuesCleared : 0;
+  const what =
+    bindings.length === 0 ? "no Rotation bindings" : plural(bindings.length, "Rotation binding");
+  const out =
+    (exemptions > 0 ? `with ${what} and ${plural(exemptions, "exemption")}` : `with ${what}`) + how;
+  const changed = bindings.filter((b) => Array.isArray(b.changes) && b.changes.length > 0).length;
+  const unshared = bindings.filter((b) => b.vaultShared === false).length;
+  const parts = [
+    changed > 0 ? `${String(changed)} with setting changes` : "",
+    cleared > 0 ? `${plural(cleared, "own value")} cleared` : "",
+    unshared > 0
+      ? `${String(unshared)} on a vault not shared with ${text(record(d.team), "to")}`
+      : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? `${out}: ${parts.join(", ")}` : out;
 }
 
 /**
@@ -1256,6 +1397,16 @@ export const claimRequestStatusLabel: Record<ClaimRequest["status"], string> = {
   approved: "Approved",
   denied: "Denied",
   cancelled: "Cancelled",
+};
+
+/** Every request's status: a Transfer request is accepted or declined (#408). */
+export const requestStatusLabel: Record<
+  ClaimRequest["status"] | TransferRequest["status"],
+  string
+> = {
+  ...claimRequestStatusLabel,
+  accepted: "Accepted",
+  declined: "Declined",
 };
 
 const entraChangeNames: Record<string, string> = {
@@ -1703,6 +1854,11 @@ const overrideFieldNames: Record<string, string> = {
   deletionWarningOffsetDays: "deletion-warning offset",
 };
 
+/** The name of the default an override's field sets, in a sentence: "rotation threshold". */
+export function overrideFieldName(field: string): string {
+  return overrideFieldNames[field] ?? field;
+}
+
 /** What keeps an override, and which value it is. */
 type OverrideOf = Pick<RotationOverride, "appRegistration" | "field"> & {
   /**
@@ -1711,16 +1867,28 @@ type OverrideOf = Pick<RotationOverride, "appRegistration" | "field"> & {
    */
   kind: RotationOverride["kind"] | "app_registration_default";
   keyVaultSecretName?: string | null;
+  /**
+   * The binding's vault, which names it first: an audit entry's from before
+   * entries recorded it has none.
+   */
+  vaultUri?: string;
+  registeredVault?: { name: string } | null;
 };
 
 /**
  * One override of an Organization default, set to days, as a phrase:
- * "rotation threshold 21 days on the Rotation binding payroll of Payroll API".
+ * "rotation threshold 21 days on the Rotation binding contoso-prod / payroll
+ * of Payroll API".
  */
 export function describeOverride(o: OverrideOf, days: number): string {
+  const named = bindingLabel({
+    registeredVault: o.registeredVault ?? null,
+    vaultUri: o.vaultUri ?? "",
+    keyVaultSecretName: o.keyVaultSecretName ?? "",
+  });
   const where =
     o.kind === "rotation_binding"
-      ? `the Rotation binding ${o.keyVaultSecretName ?? ""} of ${o.appRegistration}`
+      ? `the Rotation binding ${named} of ${o.appRegistration}`
       : `the app registration default of ${o.appRegistration}`;
   return `${overrideFieldNames[o.field] ?? o.field} ${String(days)} days on ${where}`;
 }
@@ -1733,22 +1901,6 @@ export function describeTeamDefault(
   t: Pick<TeamDefaultOverride, "team" | "field" | "days" | "locked">,
 ): string {
   return `${overrideFieldNames[t.field] ?? t.field} ${String(t.days)} days, the Team default of ${t.team}${t.locked ? ", Locked" : ""}`;
-}
-
-/**
- * The Teams that set their own value of one Organization default, as a
- * sentence: "2 Teams set their own: Payments (45 days, Locked) and Identity
- * (20 days)."
- */
-export function teamsThatSetTheirOwn(
-  teams: Pick<TeamDefaultOverride, "team" | "days" | "locked">[],
-): string {
-  const each = teams.map((t) => `${t.team} (${String(t.days)} days${t.locked ? ", Locked" : ""})`);
-  const list =
-    each.length > 1
-      ? `${each.slice(0, -1).join(", ")} and ${each[each.length - 1] ?? ""}`
-      : (each[0] ?? "");
-  return `${teams.length === 1 ? "1 Team sets its own" : `${String(teams.length)} Teams set their own`}: ${list}.`;
 }
 
 /**
@@ -1830,6 +1982,10 @@ function describeClearedOverrides(v: unknown): string {
             kind,
             appRegistration: text(o, "appRegistration"),
             keyVaultSecretName: text(o, "keyVaultSecretName"),
+            vaultUri: text(o, "vaultUri"),
+            registeredVault: text(o, "registeredVault")
+              ? { name: text(o, "registeredVault") }
+              : null,
             field: text(o, "field") as RotationOverride["field"],
           },
           old,
@@ -1891,4 +2047,116 @@ function describeExport(d: Record<string, unknown>): string {
   const filtered =
     typeof filters === "object" && filters !== null && Object.keys(filters).length > 0;
   return `Exported the audit log as ${format}${filtered ? ", filtered" : ""}: ${entries}`;
+}
+
+/** How a bulk action on requests' entries say what it does. */
+const requestDecisions: Record<string, { ing: string; ed: string; Ed: string } | undefined> = {
+  "requests.approve": { ing: "approving", ed: "approved", Ed: "Approved" },
+  "requests.deny": { ing: "denying", ed: "denied", Ed: "Denied" },
+  "requests.cancel": { ing: "cancelling", ed: "cancelled", Ed: "Cancelled" },
+};
+
+/** How a bulk action on members' or Invitations' entries say what it does (bulk-actions.md slice 8). */
+const memberBulkActions: Record<
+  string,
+  { ing: string; ed: string; Ed: string; noun: string } | undefined
+> = {
+  "team_members.remove": { ing: "removing", ed: "removed", Ed: "Removed", noun: "member" },
+  "members.remove": { ing: "removing", ed: "removed", Ed: "Removed", noun: "member" },
+  "invitations.revoke": { ing: "revoking", ed: "revoked", Ed: "Revoked", noun: "Invitation" },
+  "invitations.resend": { ing: "resending", ed: "resent", Ed: "Resent", noun: "Invitation" },
+};
+
+/**
+ * A bulk action's own entry: what it does, as the result line will say it
+ * (bulk-actions.md §9), and how many rows. Each object it changed has an
+ * entry of its own. The first count names the bulk action, which links to
+ * its result page while it's kept.
+ */
+function describeBulkAction(e: AuditEntry): AuditSentence {
+  const d = e.details;
+  const action = e.action;
+  const n = (key: string) => (typeof d[key] === "number" ? d[key] : 0);
+  const bulkAction = text(d, "action");
+  const teamId = text(d, "teamId");
+  // The words that link to its result page: one of its counts.
+  const result = (words: string): AuditName => ({
+    ...target(e, words),
+    ...(bulkAction ? { bulkAction: bulkAction as BulkActionName } : {}),
+    ...(teamId ? { teamId } : {}),
+  });
+  const cleanup = bulkAction === "app_registrations.clean_up_expired";
+  const claim = bulkAction === "app_registrations.claim";
+  const request = bulkAction === "app_registrations.request";
+  const forTeam = text(d, "team") ? ` for the ${text(d, "team")} Team` : "";
+  const skipping = n("skipped") > 0 ? `, skipping ${n("skipped").toLocaleString()}` : "";
+  const notStarted = n("notStarted").toLocaleString();
+  const failed = n("failed") > 0 ? `; ${n("failed").toLocaleString()} failed` : "";
+  const decision = requestDecisions[bulkAction];
+  if (decision) {
+    const requests = (k: number) => result(counted(k, "request"));
+    switch (action) {
+      case "bulk_action.started":
+        return s`Started ${decision.ing} ${requests(n("rows"))}${skipping}`;
+      case "bulk_action.stopped":
+        return s`Stopped ${decision.ing} requests: ${requests(n("done"))} ${decision.ed}, ${notStarted} not started`;
+      default:
+        return s`${decision.Ed} ${requests(n("done"))}${failed}`;
+    }
+  }
+  const member = memberBulkActions[bulkAction];
+  if (member) {
+    const from =
+      bulkAction === "team_members.remove"
+        ? ` from the ${text(d, "team") || "deleted"} Team`
+        : bulkAction === "members.remove"
+          ? " from the Organization"
+          : "";
+    const rows = (k: number) => result(counted(k, member.noun));
+    switch (action) {
+      case "bulk_action.started":
+        return s`Started ${member.ing} ${rows(n("rows"))}${from}${skipping}`;
+      case "bulk_action.stopped":
+        return s`Stopped ${member.ing} ${member.noun}s${from}: ${rows(n("done"))} ${member.ed}, ${notStarted} not started`;
+      default:
+        return s`${member.Ed} ${rows(n("done"))}${from}${failed}`;
+    }
+  }
+  if (request || claim) {
+    const apps = (k: number) => result(counted(k, "app registration"));
+    const [ing, ed, Ed] = request
+      ? ["requesting", "requested", "Requested"]
+      : ["claiming", "claimed", "Claimed"];
+    switch (action) {
+      case "bulk_action.started":
+        return s`Started ${ing} ${apps(n("rows"))}${forTeam}${skipping}`;
+      case "bulk_action.stopped":
+        return s`Stopped ${ing}${forTeam}: ${apps(n("done"))} ${ed}, ${notStarted} not started`;
+      default:
+        return s`${Ed} ${apps(n("done"))}${forTeam}${failed}`;
+    }
+  }
+  if (bulkAction === "teams.delete") {
+    const teams = (k: number) => result(counted(k, "Team"));
+    switch (action) {
+      case "bulk_action.started":
+        return s`Started deleting ${teams(n("rows"))}${skipping}`;
+      case "bulk_action.stopped":
+        return s`Stopped deleting Teams: ${teams(n("done"))} deleted, ${notStarted} not started`;
+      default:
+        return s`Deleted ${teams(n("done"))}${failed}`;
+    }
+  }
+  const what = cleanup ? "cleaning up expired client secrets" : "a bulk action";
+  const rows = (k: number) => result(counted(k, cleanup ? "app registration" : "row"));
+  switch (action) {
+    case "bulk_action.started":
+      return s`Started ${what} on ${rows(n("rows"))}${skipping}`;
+    case "bulk_action.stopped":
+      return s`Stopped ${what}: ${rows(n("done"))} done, ${notStarted} not started`;
+    default:
+      return cleanup
+        ? s`Cleaned up ${counted(n("clientSecretsDeleted"), "expired client secret")} on ${rows(n("done"))}${failed}`
+        : s`Finished a bulk action: ${rows(n("done"))} done${failed}`;
+  }
 }

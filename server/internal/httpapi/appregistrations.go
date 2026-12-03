@@ -34,61 +34,25 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 		return nil, err
 	}
 	p := req.Params
-	o := entra.ListOptions{
-		Size: entra.DefaultPageSize,
-		Sort: entra.SortName,
-		Filter: entra.Filter{
-			EntraTenantID:                         p.EntraTenantId,
-			TeamID:                                p.TeamId,
-			Claimed:                               p.Claimed,
-			Managed:                               p.Managed,
-			HasUnmanagedClientSecrets:             p.HasUnmanagedClientSecrets,
-			HasExemptClientSecrets:                p.HasExemptClientSecrets,
-			HasClientSecretsWithoutExpiryWarnings: p.HasClientSecretsWithoutExpiryWarnings,
-			MinClientSecrets:                      p.MinClientSecrets,
-			MaxClientSecrets:                      p.MaxClientSecrets,
-			ExpiringWithinDays:                    p.ExpiringWithinDays,
-			HasExpiredClientSecrets:               p.HasExpiredClientSecrets,
-			HasOrphanedClientSecrets:              p.HasOrphanedClientSecrets,
-			WriteAccess:                           p.WriteAccess,
-			HasExpiredUnmanagedClientSecrets:      p.HasExpiredUnmanagedClientSecrets,
-			UnmanagedExpiringWithinDays:           p.UnmanagedExpiringWithinDays,
-			HasOrphanedAttentionClientSecrets:     p.HasOrphanedAttentionClientSecrets,
-			HasSupersededClientSecrets:            p.HasSupersededClientSecrets,
-			RotatingWithinDays:                    p.RotatingWithinDays,
-		},
+	// The search, filters and order, as a bulk action's selection parses
+	// them too (listquery.go).
+	query, err := listQueryOf(p)
+	if err != nil {
+		return nil, err
 	}
-	if p.BindingState != nil {
-		o.Filter.BindingState = entra.BindingState(*p.BindingState)
+	lq, bad := parseListQuery(query)
+	if bad != "" {
+		return badRequest(bad), nil
 	}
-	if p.Management != nil {
-		for _, m := range *p.Management {
-			o.Filter.Management = append(o.Filter.Management, entra.Management(m))
-		}
-	}
+	o := entra.ListOptions{Size: entra.DefaultPageSize, Filter: lq.filter, Sort: lq.sort, Descending: lq.descending}
 	if p.Limit != nil {
 		o.Size = *p.Limit
-	}
-	if p.Name != nil {
-		o.Filter.Name = *p.Name
-	}
-	if p.Sort != nil {
-		o.Sort = entra.Sort(*p.Sort)
-	}
-	if p.Order != nil {
-		if *p.Order != api.Asc && *p.Order != api.Desc {
-			return badRequest("order must be asc or desc."), nil
-		}
-		o.Descending = *p.Order == api.Desc
 	}
 	if p.Cursor != nil {
 		o.After = *p.Cursor
 	}
 	if o.Size < 1 || o.Size > entra.MaxPageSize {
 		return badRequest(fmt.Sprintf("limit must be between 1 and %d.", entra.MaxPageSize)), nil
-	}
-	if !o.Sort.Valid() {
-		return badRequest("sort must be name, nextExpiry or clientSecretCount."), nil
 	}
 	// The page, its connections' self-rotations and its Rotation bindings'
 	// counts are read in one snapshot, so a row's client secrets agree
@@ -115,7 +79,7 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	out := api.AppRegistrationPage{AppRegistrations: make([]api.AppRegistration, len(page.Items)), Total: page.Total}
+	out := api.AppRegistrationPage{AppRegistrations: make([]api.AppRegistration, len(page.Items)), Total: page.Total, CloseMatches: &page.CloseMatches}
 	apps := make([]*api.AppRegistration, len(page.Items))
 	for i, a := range page.Items {
 		out.AppRegistrations[i] = appRegistrationJSON(a, counts[a.ID])
@@ -286,8 +250,8 @@ func noteFailure(err error, notFound string) (apiError, error) {
 }
 
 // appRegistrationDetail is an app registration with its Notes, whether
-// the member may edit them, and the pending claim requests for it that
-// the member may see.
+// the member may edit them, the pending claim requests for it that the
+// member may see, and its pending Transfer request.
 func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership, id uuid.UUID) (api.AppRegistrationDetail, error) {
 	// The client secrets, a connection's self-rotation and the Rotation
 	// bindings are read in one snapshot, so a rotation that commits
@@ -296,16 +260,12 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 	// (#273), or a self-rotation naming a client secret it doesn't list.
 	var a entra.AppRegistration
 	var selfRotations map[selfrotation.AppKey]selfrotation.View
-	var cleanups []bindings.ExpiredCleanup
 	rotation, err := s.Bindings.ForAppWith(ctx, m, id, func(db dbq.DBTX) error {
 		var err error
 		if a, err = s.Entra.AppRegistrationIn(ctx, db, m, id); err != nil {
 			return err
 		}
-		if selfRotations, err = s.selfRotationsOf(ctx, db, m, a); err != nil {
-			return err
-		}
-		cleanups, err = bindings.ExpiredCleanupsOf(ctx, db, m.OrgID, id)
+		selfRotations, err = s.selfRotationsOf(ctx, db, m, a)
 		return err
 	})
 	if err != nil {
@@ -331,6 +291,10 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 	if err != nil {
 		return api.AppRegistrationDetail{}, err
 	}
+	pending, err := s.Claims.PendingTransfer(ctx, m, id)
+	if err != nil {
+		return api.AppRegistrationDetail{}, err
+	}
 	out := api.AppRegistrationDetail{
 		AppRegistration:                appRegistrationJSON(a, bindings.CountsOf(rotation.Bindings)),
 		Note:                           noteJSON(notes.Note{}),
@@ -342,12 +306,12 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		CanExempt:                      canExempt,
 		CanSeeActivity:                 canSeeActivity,
 		RotationPropagationWaitSeconds: int(s.Bindings.PropagationWait / time.Second),
-		ClientSecretCleanups:           make([]api.ClientSecretCleanup, len(cleanups)),
-	}
-	for i, c := range cleanups {
-		out.ClientSecretCleanups[i] = api.ClientSecretCleanup{KeyId: c.KeyID, CleanupQueued: c.Queued, CleanupError: c.Error, CleanupUncertain: c.Uncertain}
 	}
 	withSelfRotation(selfRotations, &out.AppRegistration)
+	if pending != nil {
+		t := transferRequestJSON(*pending)
+		out.PendingTransfer = &t
+	}
 	for i, r := range requests {
 		out.ClaimRequests[i] = claimRequestJSON(m, r)
 	}

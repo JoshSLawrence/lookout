@@ -315,7 +315,7 @@ func TestKeyVaultSettingsRecheckAdmin(t *testing.T) {
 	member := tenancy.Membership{OrgID: o.orgID, AccountID: o.blake.accountID, Role: tenancy.RoleMember}
 	_, read := h.keyVaults.Settings(t.Context(), member)
 	_, changed := h.keyVaults.UpdateSettings(t.Context(), member, keyvaults.SettingsUpdate{Version: 2})
-	_, listed := h.keyVaults.Unregistered(t.Context(), member)
+	_, listed := h.keyVaults.Unregistered(t.Context(), member, keyvaults.Page{Limit: keyvaults.DefaultLimit})
 	for what, err := range map[string]error{"read": read, "changed": changed, "listed": listed} {
 		if !errors.Is(err, tenancy.ErrForbidden) {
 			t.Errorf("a Team owner %s them: %v", what, err)
@@ -1261,13 +1261,17 @@ func TestUnregisteredVaults(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
-	list := func() api.UnregisteredVaultList {
+	page := func(query string) api.UnregisteredVaultList {
 		t.Helper()
-		res := h.get(o.avery.Client, "/api/v1/orgs/contoso/unregistered-vaults")
+		res := h.get(o.avery.Client, "/api/v1/orgs/contoso/unregistered-vaults?"+query)
 		wantStatus(t, res, http.StatusOK)
 		return decode[api.UnregisteredVaultList](t, res)
 	}
-	if got := list(); len(got.Vaults) != 0 || got.Total != 0 || got.BindingsTotal != 0 {
+	list := func() api.UnregisteredVaultList {
+		t.Helper()
+		return page("")
+	}
+	if got := list(); len(got.Vaults) != 0 || got.Total != 0 || got.BindingsTotal != 0 || got.NextCursor != nil {
 		t.Errorf("with none in use: %+v", got)
 	}
 	orders := o.orders()
@@ -1343,20 +1347,42 @@ func TestUnregisteredVaults(t *testing.T) {
 		t.Errorf("another Organization's vault is listed: %+v", got.RegisteredVault)
 	}
 
-	// As many as it lists, the most used first and then by URI, with the
-	// totals of them all.
+	// 25 a page unless asked, the most used first and then by URI, with the
+	// totals of them all on every page; every one is reached once, in
+	// order, page by page.
 	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, extra_recipients, created_by)
 		SELECT organization_id, app_registration_id, 'https://kv-' || lpad(n::text, 3, '0') || '.vault.azure.net/', 's', '{}', created_by
 		FROM rotation_bindings, generate_series(1, 250) n WHERE app_registration_id = $1`, o.hr.Id)
 	got = list()
-	if len(got.Vaults) != keyvaults.MaxUnregistered || got.Total != 252 || got.BindingsTotal != 254 {
+	if len(got.Vaults) != keyvaults.DefaultLimit || got.Total != 252 || got.BindingsTotal != 254 || got.NextCursor == nil {
 		t.Fatalf("%d vaults of %d, %d bindings", len(got.Vaults), got.Total, got.BindingsTotal)
 	}
-	if got.Vaults[0].VaultUri != testVault || got.Vaults[1].VaultUri != otherVault ||
-		got.Vaults[2].VaultUri != "https://kv-001.vault.azure.net/" || got.Vaults[199].VaultUri != "https://kv-198.vault.azure.net/" {
-		t.Errorf("listed %s, %s, %s, … %s", got.Vaults[0].VaultUri, got.Vaults[1].VaultUri, got.Vaults[2].VaultUri, got.Vaults[199].VaultUri)
+	var all []api.UnregisteredVault
+	cursor := ""
+	for pages := 0; ; pages++ {
+		if pages > 10 {
+			t.Fatal("more pages than vaults")
+		}
+		p := page("limit=40" + cursor)
+		if p.Total != 252 || p.BindingsTotal != 254 {
+			t.Errorf("page %d counts %d vaults, %d bindings", pages, p.Total, p.BindingsTotal)
+		}
+		all = append(all, p.Vaults...)
+		if p.NextCursor == nil {
+			break
+		}
+		cursor = "&cursor=" + *p.NextCursor
 	}
-	for _, v := range got.Vaults {
+	if len(all) != 252 || all[0].VaultUri != testVault || all[1].VaultUri != otherVault ||
+		all[2].VaultUri != "https://kv-001.vault.azure.net/" || all[251].VaultUri != "https://kv-250.vault.azure.net/" {
+		t.Errorf("reached %d: %s, %s, %s, … %s", len(all), all[0].VaultUri, all[1].VaultUri, all[2].VaultUri, all[len(all)-1].VaultUri)
+	}
+	seen := map[string]bool{}
+	for _, v := range all {
+		if seen[v.VaultUri] {
+			t.Errorf("%s listed twice", v.VaultUri)
+		}
+		seen[v.VaultUri] = true
 		if len(v.Connections) == 0 || len(v.Teams) == 0 {
 			t.Fatalf("%s has no connection, or no Team", v.VaultUri)
 		}

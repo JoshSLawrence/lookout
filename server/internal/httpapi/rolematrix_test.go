@@ -263,6 +263,7 @@ var roleMatrix = []matrixRow{
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", expect: adminOnly},
+	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings", expect: adminOnly},
 	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", variant: "a new name", expect: adminOnly},
 	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", variant: "another connection", expect: adminOnly,
 		build: patchVault(func(o *matrixOrg) api.UpdateRegisteredVaultRequest {
@@ -298,6 +299,23 @@ var roleMatrix = []matrixRow{
 		},
 		expect: inOrg(forbidden, forbidden, notEntraOwner, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", expect: teamOwners},
+	// A transfer to another Team the Team owner owns: it needs both Teams'
+	// Team owner, or an Organization admin.
+	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview", expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer", expect: teamOwners},
+	// A Transfer request from another Team's owner to the Team (#408):
+	// its Team owners and Organization admins accept or decline it, and
+	// its Team members see it but can't; to anyone on neither Team it
+	// doesn't exist. Its sender, the other Team's owners and Organization
+	// admins cancel it: not the receiving Team.
+	{op: "GET /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview",
+		expect: inOrg(transferRequestNotFound, forbidden, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept",
+		expect: inOrg(transferRequestNotFound, forbidden, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline",
+		expect: inOrg(transferRequestNotFound, forbidden, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel",
+		expect: inOrg(transferRequestNotFound, forbidden, forbidden, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", expect: teamOwners},
 	// Exemptions, set and removed by the claiming Team's owners (D4).
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", expect: teamOwners},
@@ -329,6 +347,49 @@ var roleMatrix = []matrixRow{
 	// Only on a claimed app registration, by the same people (#400, D18).
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/clean-up-expired", expect: teamOwners},
 
+	// Bulk actions (bulk-actions.md §6, §8.2). Any member prepares one, each
+	// row checked as them, and reads, starts and stops their own; starting
+	// one with nothing they may do refuses. An Organization admin reads and
+	// stops anyone's, but starts only their own, which runs as them. To
+	// anyone else, another's doesn't exist.
+	{op: "GET /api/v1/orgs/{orgSlug}/bulk-actions", expect: anyMember},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions", expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}", variant: "own", build: ownBulkAction(""), expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}", variant: "someone else's", build: othersBulkAction(""),
+		expect: inOrg(notFound, notFound, notFound, allowed)},
+	{op: "GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", variant: "own", build: ownBulkAction("/items"), expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items", variant: "someone else's", build: othersBulkAction("/items"),
+		expect: inOrg(notFound, notFound, notFound, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own", build: startOwnBulkAction,
+		expect: inOrg(nothingToDo, nothingToDo, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "someone else's", build: othersBulkAction("/start"),
+		expect: inOrg(notFound, notFound, notFound, forbidden)},
+	// A bulk Claim claims for a Team the person may claim for, as one Claim
+	// does: its Team owners, by the mirror, and Organization admins.
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own Claim, for the Team", build: startOwnBulkClaim,
+		expect: teamOwners},
+	// A bulk Request requests for a Team the person may request for, as one
+	// Request does: its Team owners and Organization admins.
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own Request, for the Team", build: startOwnBulkRequest,
+		expect: teamOwners},
+	// A bulk Delete deletes a Team the person may delete, as one Delete Team
+	// does: its Team owners and Organization admins. Anyone else's row is
+	// skipped, so it has nothing to do.
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own Delete of a Team", build: startOwnBulkDelete,
+		expect: inOrg(nothingToDo, nothingToDo, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop", variant: "the Team owner's, running", build: stopTeamOwnersBulkAction,
+		expect: inOrg(notFound, notFound, allowed, allowed)},
+	// Members and Invitations in bulk select from their own list, which only
+	// those who may see it may (bulk-actions.md slice 8): a Team's members
+	// and Organization admins for a Team's; Organization admins for the
+	// directory and the Invitations.
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions", variant: "a Team's members", build: prepareBulkTeamMembers,
+		expect: inOrg(teamMemberRequired, allowed, allowed, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions", variant: "the member directory", build: prepareBulkMembers,
+		expect: inOrg(forbidden, forbidden, forbidden, allowed)},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions", variant: "the Invitations", build: prepareBulkInvitations,
+		expect: inOrg(forbidden, forbidden, forbidden, allowed)},
+
 	// Members see their own Teams' claim requests; admins every one.
 	{op: "GET /api/v1/orgs/{orgSlug}/claim-requests", expect: anyMember},
 	{op: "POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve", expect: adminOnly},
@@ -348,6 +409,8 @@ var roleMatrix = []matrixRow{
 	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests",
 		expect: inOrg(allowed, alreadyTeamMember, alreadyTeamMember, adminCanJoinDirectly)},
 	{op: "GET /api/v1/orgs/{orgSlug}/membership-requests", expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/requests", expect: anyMember},
+	{op: "GET /api/v1/orgs/{orgSlug}/requests/counts", expect: anyMember},
 	{op: "POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", variant: "a member's",
 		expect: inOrg(membershipRequestNotFound, membershipRequestNotFound, allowed, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve", variant: "own, where the persona may ask",
@@ -391,8 +454,9 @@ var roleMatrix = []matrixRow{
 }
 
 var (
-	claimRequestNotFound = outcome{status: http.StatusNotFound, code: "claim_request_not_found"}
-	subscriptionNotFound = outcome{status: http.StatusNotFound, code: "subscription_not_found"}
+	claimRequestNotFound    = outcome{status: http.StatusNotFound, code: "claim_request_not_found"}
+	transferRequestNotFound = outcome{status: http.StatusNotFound, code: "transfer_request_not_found"}
+	subscriptionNotFound    = outcome{status: http.StatusNotFound, code: "subscription_not_found"}
 
 	membershipRequestNotFound = outcome{status: http.StatusNotFound, code: "membership_request_not_found"}
 	alreadyTeamMember         = outcome{status: http.StatusConflict, code: "already_team_member"}
@@ -401,6 +465,7 @@ var (
 	notRequester              = outcome{status: http.StatusForbidden, code: "not_requester"}
 	activityNotFound          = outcome{status: http.StatusNotFound, code: "activity_not_found"}
 	vaultNotAvailable         = outcome{status: http.StatusForbidden, code: "vault_not_available"}
+	nothingToDo               = outcome{status: http.StatusConflict, code: "nothing_to_do"}
 	teamMemberRequired        = outcome{status: http.StatusForbidden, code: "team_member_required"}
 	notTeamMember             = outcome{status: http.StatusForbidden, code: "not_team_member"}
 	ownerAlwaysReceives       = outcome{status: http.StatusConflict, code: "team_owner_always_receives"}
@@ -528,6 +593,7 @@ var memberObjectTypes = []api.AuditObjectType{
 	api.AuditObjectTypeAppRegistration, api.AuditObjectTypeRotationBinding, api.AuditObjectTypeTeam,
 	api.AuditObjectTypeClientSecret, api.AuditObjectTypeClaimRequest, api.AuditObjectTypeMembershipRequest,
 	api.AuditObjectTypeTeamSettings, api.AuditObjectTypeExtraAddress, api.AuditObjectTypeSubscription,
+	api.AuditObjectTypeBulkAction,
 }
 
 // auditObjectsProblem says what's wrong with the objects of a page of audit
@@ -688,17 +754,12 @@ func TestRoleMatrixCoversEveryOperation(t *testing.T) {
 }
 
 // memberRouteLists are the route lists in authz.go that open routes to
-// plain members. It reads authz.go for every package-level map whose name
-// ends in Routes, and fails the test if one isn't here, so a new list
-// can't escape the guard.
+// plain members: httpapi.MemberRouteLists, which authorize reads. It reads
+// authz.go for every package-level map whose name ends in Routes, and fails
+// the test if one isn't there, so a new list can't escape the guard.
 func memberRouteLists(t *testing.T) map[string]map[string]bool {
 	t.Helper()
-	lists := map[string]map[string]bool{
-		"OrgMemberRoutes": httpapi.OrgMemberRoutes, "TeamRoutes": httpapi.TeamRoutes, "NoteRoutes": httpapi.NoteRoutes,
-		"ClaimRoutes": httpapi.ClaimRoutes, "BindingRoutes": httpapi.BindingRoutes, "SubscriptionRoutes": httpapi.SubscriptionRoutes,
-		"DigestRoutes": httpapi.DigestRoutes, "MembershipRequestRoutes": httpapi.MembershipRequestRoutes,
-		"ActivityRoutes": httpapi.ActivityRoutes, "TeamEmailRoutes": httpapi.TeamEmailRoutes,
-	}
+	lists := httpapi.MemberRouteLists
 	file, err := parser.ParseFile(token.NewFileSet(), "authz.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -714,7 +775,7 @@ func memberRouteLists(t *testing.T) map[string]map[string]bool {
 				if strings.HasSuffix(name.Name, "Routes") {
 					found[name.Name] = true
 					if lists[name.Name] == nil {
-						t.Errorf("authz.go declares %s, which memberRouteLists doesn't check: add it", name.Name)
+						t.Errorf("authz.go declares %s, which MemberRouteLists doesn't have: add it there, or authorize won't open its routes", name.Name)
 					}
 				}
 			}
@@ -722,7 +783,7 @@ func memberRouteLists(t *testing.T) map[string]map[string]bool {
 	}
 	for name := range lists {
 		if !found[name] {
-			t.Errorf("memberRouteLists checks %s, which authz.go no longer declares: remove it", name)
+			t.Errorf("MemberRouteLists has %s, which authz.go no longer declares: remove it", name)
 		}
 	}
 	return lists

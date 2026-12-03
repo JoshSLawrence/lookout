@@ -8,7 +8,6 @@ import type {
   DigestCadence,
   DigestSent,
   DigestWeekday,
-  OrganizationDigest,
   TeamDigest,
 } from "../api/client";
 import {
@@ -16,16 +15,15 @@ import {
   organizationDigestQuery,
   sendOrganizationDigest,
   sendTeamDigest,
-  setTeamDigest,
   teamDigestQuery,
 } from "../api/queries";
-import { sameSchedule, scheduleToSave, type Schedule } from "../digests";
-import { describeDigestSchedule } from "../labels";
+import { scheduleToSave, type Schedule } from "../digests";
 import {
   organizationDigestKeys,
-  organizationDigestOf,
   organizationDigestTimeError,
-  type OrganizationDigestSettings,
+  teamDigestKeys,
+  teamDigestPartName,
+  teamDigestTimeError,
 } from "../notificationSettings";
 import { timeZoneOptions } from "../timeZones";
 import {
@@ -41,7 +39,6 @@ import {
   Pill,
   Radio,
   Select,
-  Skeleton,
   Time,
   linkStyles,
   useToast,
@@ -167,9 +164,8 @@ function TimeZoneSelect({
 
 /**
  * Says when a digest next goes out, if it's on, in the time zone its
- * schedule is in: what's saved. While its form differs from that, it says
- * so beside it, "Not saved yet.", in the element unsavedId names, which
- * describes a Save of its own, where it has one.
+ * schedule is in: what's saved. While its settings differ from that, it
+ * says so beside it, "Not saved yet.", in the element unsavedId names.
  */
 export function NextDigest({
   at,
@@ -394,43 +390,22 @@ function sendsLeftText(left: number | null): string {
 }
 
 /**
- * A Team's Team digest settings: on the Team page's Notifications tab. Team
- * owners and Organization admins change them; everyone else sees them.
+ * A Team's Team digest: on the Team page's Notifications tab, how often it
+ * goes out, beside its title, and its settings, in the tab's settings form,
+ * which saves them with the tab's one Save, with Send now in its footer, as
+ * the Organization digest's card has it. Team owners and Organization
+ * admins change them; everyone else sees them, and anyone on the Team can
+ * send it to themselves.
  */
-export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: string }) {
-  const digest = useQuery(teamDigestQuery(orgSlug, teamId));
-  return (
-    <Card
-      region
-      title="Team digest"
-      description="A summary of this Team’s app registrations, emailed to every Team member who hasn’t turned it off."
-    >
-      {digest.isPending && <Loading />}
-      <ErrorAlert error={digest.error} />
-      {digest.data && (
-        <TeamDigestForm
-          key={formKey(digest.data)}
-          orgSlug={orgSlug}
-          teamId={teamId}
-          saved={digest.data}
-        />
-      )}
-    </Card>
-  );
-}
-
-/**
- * The Team digest in brief, for the Team page's rail: how often it goes out
- * and when it's next due. onEdit opens the Notifications tab.
- */
-export function TeamDigestCard({
+export function TeamDigestPanel({
   orgSlug,
   teamId,
-  onEdit,
+  form,
 }: {
   orgSlug: string;
   teamId: string;
-  onEdit: () => void;
+  /** The Notifications tab's settings form, which saves the digest's settings. */
+  form: SettingsFormState;
 }) {
   const queryClient = useQueryClient();
   const query = teamDigestQuery(orgSlug, teamId);
@@ -440,55 +415,60 @@ export function TeamDigestCard({
     <Card
       region
       title="Team digest"
+      // What's saved: a change waits for the tab's Save.
       pills={d && <CadencePill cadence={d.cadence} />}
+      description="A summary of this Team’s app registrations, emailed to every Team member who hasn’t turned it off."
       footer={
         d?.canSendToSelf ? (
-          <>
-            <SendDigestNow
-              digestName="Team digest"
-              // A Team member sends it only to themselves.
-              recipients={d.canManage ? d.recipients : null}
-              audience={<TeamDigestAudience digest={d} />}
-              count={recipientsOf}
-              sendsLeft={d.sendsToRecipientsLeft}
-              othersSend="Team owners and Organization admins"
-              send={(to) => sendTeamDigest(orgSlug, teamId, to)}
-              onSent={() => {
-                void queryClient.invalidateQueries({ queryKey: query.queryKey });
-              }}
-            />
-            {d.canManage && (
-              <Button size="xs" variant="ghost" aria-label="Edit the Team digest" onClick={onEdit}>
-                Edit
-              </Button>
-            )}
-          </>
+          <SendDigestNow
+            digestName="Team digest"
+            // A Team member sends it only to themselves.
+            recipients={d.canManage ? d.recipients : null}
+            audience={<TeamDigestAudience digest={d} />}
+            count={recipientsOf}
+            sendsLeft={d.sendsToRecipientsLeft}
+            othersSend="Team owners and Organization admins"
+            send={(to) => sendTeamDigest(orgSlug, teamId, to)}
+            onSent={() => {
+              void queryClient.invalidateQueries({ queryKey: query.queryKey });
+            }}
+          />
         ) : undefined
       }
     >
-      {digest.isError ? (
-        <p className="text-sm text-fg-2">Couldn’t load the Team digest.</p>
-      ) : d === undefined ? (
+      {digest.isPending && <Loading />}
+      <ErrorAlert error={digest.error} />
+      {d && (
         <>
-          <span className="sr-only">Loading…</span>
-          <Skeleton className="h-4 w-4/5" />
-          <Skeleton className="mt-2 h-3 w-2/5" />
-        </>
-      ) : (
-        <div className="text-sm">
-          <p className="text-fg-2">
-            {describeDigestSchedule(d)}
-            {d.cadence !== "off" &&
-              (d.extraAddresses === 0
-                ? " It goes to every Team member who hasn’t turned it off."
-                : ` It goes to every Team member who hasn’t turned it off, and ${extraAddressesOf(d.extraAddresses)}.`)}
+          <p className="text-sm text-fg-2">
+            Times are in the Organization’s time zone,{" "}
+            <strong className="font-semibold text-fg">{d.timeZone}</strong>.
+            {d.canManage ? "" : " Only Team owners and Organization admins can change it."}
           </p>
-          {d.nextDigestAt !== null && (
-            <p className="mt-1.5 text-xs text-fg-3">
-              Next: <Time at={d.nextDigestAt} timeZone={d.timeZone} />
+          {d.canManage ? (
+            <div className="mt-3">
+              <DigestFields
+                form={form}
+                keys={teamDigestKeys}
+                part={teamDigestPartName}
+                saved={d}
+                timeError={teamDigestTimeError(form.values)}
+              />
+            </div>
+          ) : (
+            <>
+              <div className="mt-3 flex flex-wrap items-end gap-3">
+                <ScheduleFields value={d} onChange={() => undefined} disabled />
+              </div>
+              <NextDigest at={d.nextDigestAt} timeZone={d.timeZone} />
+            </>
+          )}
+          {d.cadence !== "off" && d.extraAddresses > 0 && (
+            <p className="mt-3 text-sm text-fg-2">
+              It also goes to {extraAddressesOf(d.extraAddresses)}.
             </p>
           )}
-        </div>
+        </>
       )}
     </Card>
   );
@@ -528,72 +508,6 @@ function TeamDigestAudience({ digest: d }: { digest: TeamDigest }) {
       {receiving} of the {members} Team members{extras}. {off}
       {who} turned the Team digest off.
     </>
-  );
-}
-
-function TeamDigestForm({
-  orgSlug,
-  teamId,
-  saved,
-}: {
-  orgSlug: string;
-  teamId: string;
-  saved: TeamDigest;
-}) {
-  const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<Schedule>({
-    cadence: saved.cadence,
-    time: saved.time,
-    weekday: saved.weekday,
-  });
-  const unsavedId = useId();
-  const save = useMutation({
-    mutationFn: (s: Schedule) => setTeamDigest(orgSlug, teamId, s),
-    onSuccess: (d) => {
-      queryClient.setQueryData(teamDigestQuery(orgSlug, teamId).queryKey, d);
-    },
-  });
-  const toSave = scheduleToSave(draft, saved);
-  const unsaved = !sameSchedule(toSave, saved);
-  return (
-    <form
-      aria-label="Team digest"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate(toSave);
-      }}
-    >
-      <p className="text-sm text-fg-2">
-        Times are in the Organization’s time zone,{" "}
-        <strong className="font-semibold text-fg">{saved.timeZone}</strong>.
-        {saved.canManage ? "" : " Only Team owners and Organization admins can change it."}
-      </p>
-      <div className="mt-3 flex flex-wrap items-end gap-3">
-        <ScheduleFields
-          value={draft}
-          onChange={setDraft}
-          disabled={!saved.canManage || save.isPending}
-        />
-        {/* Secondary: the Team page's one primary is Add a member. */}
-        {saved.canManage && (
-          <Button
-            type="submit"
-            disabled={!unsaved}
-            aria-describedby={unsaved ? unsavedId : undefined}
-            loading={save.isPending}
-            loadingLabel="Saving…"
-          >
-            Save
-          </Button>
-        )}
-      </div>
-      <NextDigest
-        at={saved.nextDigestAt}
-        timeZone={saved.timeZone}
-        unsavedId={unsaved ? unsavedId : undefined}
-      />
-      <ErrorAlert error={save.error} />
-    </form>
   );
 }
 
@@ -652,7 +566,15 @@ export function OrganizationDigestCard({
     >
       {digest.isPending && <Loading />}
       <ErrorAlert error={digest.error} />
-      {d && <OrganizationDigestFields saved={d} form={form} />}
+      {d && (
+        <DigestFields
+          form={form}
+          keys={organizationDigestKeys}
+          part="Organization digest"
+          saved={d}
+          timeError={organizationDigestTimeError(form.values)}
+        />
+      )}
       {d?.extraAddresses ? (
         // Only Organization admins get the count, and see this.
         <p className="mt-3 text-sm text-fg-2">
@@ -664,16 +586,6 @@ export function OrganizationDigestCard({
       ) : null}
     </Card>
   );
-}
-
-/**
- * A Team digest's saved settings, as its form's key: the form starts again
- * from them when they change, but not when only a count does, such as
- * after a send. (The Organization digest's settings are the Notifications
- * page's form's, which lays its changes over what's saved instead.)
- */
-function formKey(d: TeamDigest): string {
-  return JSON.stringify({ ...d, sendsToRecipientsLeft: null });
 }
 
 /**
@@ -714,27 +626,42 @@ export function CadencePill({ cadence }: { cadence: DigestCadence }) {
 }
 
 /**
- * The Organization digest's settings, in the Notifications page's form. A
- * field its cadence hides goes back to what's saved, so a change is always
- * one that shows, and the time zone shows unless it's off.
+ * A digest's settings, in its view's settings form, by their keys there: a
+ * Team digest's on its Team's Notifications tab, the Organization digest's
+ * on the Notifications page, which has a time zone of its own. A field its
+ * cadence hides goes back to what's saved, so a change is always one that
+ * shows, and the time zone shows unless it's off.
  */
-function OrganizationDigestFields({
-  saved,
+function DigestFields({
   form,
+  keys: k,
+  part,
+  saved,
+  timeError,
 }: {
-  saved: OrganizationDigest;
   form: SettingsFormState;
+  keys: { cadence: string; time: string; weekday: string; timeZone?: string };
+  /** The form's part that saves it, whose failure shows under it. */
+  part: string;
+  saved: Schedule & { timeZone: string; nextDigestAt: string | null };
+  timeError: string | undefined;
 }) {
-  const k = organizationDigestKeys;
-  const shown = organizationDigestOf(form.values);
+  const shown = {
+    cadence: form.values[k.cadence] as DigestCadence,
+    time: form.values[k.time] as string,
+    weekday: form.values[k.weekday] as DigestWeekday,
+    timeZone: k.timeZone === undefined ? saved.timeZone : (form.values[k.timeZone] as string),
+  };
   const unsavedId = useId();
   const unsaved = Object.values(k).some((key) => form.isChanged(key));
-  const show = (next: OrganizationDigestSettings) => {
+  const show = (next: typeof shown) => {
     const toSave = scheduleToSave(next, saved);
     form.set(k.cadence, toSave.cadence);
     form.set(k.time, toSave.time);
     form.set(k.weekday, toSave.weekday);
-    form.set(k.timeZone, next.cadence === "off" ? saved.timeZone : next.timeZone);
+    if (k.timeZone !== undefined) {
+      form.set(k.timeZone, next.cadence === "off" ? saved.timeZone : next.timeZone);
+    }
   };
   return (
     <>
@@ -746,9 +673,9 @@ function OrganizationDigestFields({
           }}
           disabled={false}
           changed={(field) => form.isChanged(k[field])}
-          timeError={organizationDigestTimeError(form.values)}
+          timeError={timeError}
         />
-        {shown.cadence !== "off" && (
+        {k.timeZone !== undefined && shown.cadence !== "off" && (
           <TimeZoneSelect
             label="Time zone"
             value={shown.timeZone}
@@ -765,7 +692,7 @@ function OrganizationDigestFields({
         timeZone={saved.timeZone}
         unsavedId={unsaved ? unsavedId : undefined}
       />
-      <ErrorAlert error={form.errorOf("Organization digest")} />
+      <ErrorAlert error={form.errorOf(part)} />
     </>
   );
 }

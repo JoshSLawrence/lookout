@@ -1,6 +1,7 @@
 import { useState } from "react";
 
-import { Chip, Combobox, ErrorAlert, type ComboboxOption } from "../components/ui";
+import { Chip, Combobox, ErrorAlert, Highlight, type ComboboxOption } from "../components/ui";
+import { matches, tier } from "../search";
 import { useDebounced } from "../useDebounced";
 
 // The gallery's Comboboxes, over sample Teams, with no API: TeamSearch's
@@ -45,34 +46,18 @@ const sampleTeams: ComboboxOption[] = [
 const LIMIT = 8;
 
 /**
- * How well name matches q, as the API's match=fuzzy ranks it: 0 it's q, 1
- * starts with it, 2 has a word that starts with it, 3 contains it, 4 has
- * its letters in order; -1 doesn't match.
+ * The sample Teams that match q, by the one search's rules, as the API
+ * ranks them (search.ts): best first, then by name. Each is listed with
+ * what was typed marked. How many match, too. The gallery has no close
+ * matches, which are the server's.
  */
-function tier(name: string, q: string): number {
-  const n = name.toLowerCase();
-  if (q === "" || n === q) return 0;
-  if (n.startsWith(q)) return 1;
-  const words = (s: string) => ` ${s.replace(/[-_./]/g, " ")}`;
-  if (words(n).includes(words(q))) return 2;
-  if (n.includes(q)) return 3;
-  let at = 0;
-  for (const c of q.replace(/\s/g, "")) {
-    at = n.indexOf(c, at);
-    if (at === -1) return -1;
-    at += 1;
-  }
-  return 4;
-}
-
-/** The sample Teams that match q, best first, and how many match. */
 function search(q: string, teams: ComboboxOption[]) {
-  const matches = teams
-    .map((t) => ({ t, tier: tier(t.label, q.toLowerCase()) }))
-    .filter((m) => m.tier >= 0)
-    .sort((a, b) => a.tier - b.tier)
-    .map((m) => m.t);
-  return { options: matches.slice(0, LIMIT), total: matches.length };
+  const found = teams
+    .filter((t) => matches([t.label], q))
+    .map((t, i) => ({ t, i, tier: tier(t.label, q) }))
+    .sort((a, b) => a.tier - b.tier || a.i - b.i)
+    .map(({ t }) => ({ ...t, content: <Highlight text={t.label} query={q} /> }));
+  return { options: found.slice(0, LIMIT), total: found.length };
 }
 
 const showing = (shown: number, total: number) =>

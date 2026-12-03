@@ -118,7 +118,7 @@ func (s *Service) activity(ctx context.Context, m Membership, f audit.Filter, be
 	check func(q *dbq.Queries, f *audit.Filter) error,
 ) (audit.Page, error) {
 	var page audit.Page
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
 		if err := check(s.q.WithTx(tx), &f); err != nil {
 			return err
 		}

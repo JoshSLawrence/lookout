@@ -15,6 +15,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
@@ -593,6 +594,7 @@ func (s *matrixScene) freshRequestBudgets() {
 	age := int((tenancy.RequestWindow + time.Minute).Seconds())
 	s.h.exec(`UPDATE claim_requests SET created_at = created_at - make_interval(secs => $1)`, age)
 	s.h.exec(`UPDATE membership_requests SET created_at = created_at - make_interval(secs => $1)`, age)
+	s.h.exec(`UPDATE transfer_requests SET created_at = created_at - make_interval(secs => $1)`, age)
 }
 
 // freshClaimRequest is a pending claim request by b, a Team owner of
@@ -605,6 +607,30 @@ func (o *matrixOrg) freshClaimRequest(by *browser) api.ClaimRequest {
 		api.CreateClaimRequestRequest{TeamId: o.team.Id, Justification: "The Team runs it"})
 	wantStatus(h.t, res, http.StatusCreated)
 	return decode[api.ClaimRequest](h.t, res)
+}
+
+// freshTransferRequest is a pending Transfer request to team, sent by a
+// fresh member who owns a fresh Team of their own, for a fresh app
+// registration that Team claims: none of the personas is on that Team.
+func (o *matrixOrg) freshTransferRequest() api.TransferRequest {
+	h := o.s.h
+	h.t.Helper()
+	sender, from := o.freshTeamOwner()
+	app := o.freshApp()
+	wantStatus(h.t, h.call(o.admin, http.MethodPost, o.path("/app-registrations/"+app.Id.String()+"/claim"),
+		api.ClaimAppRegistrationRequest{TeamId: from.Id}), http.StatusOK)
+	b := o.s.browserFor(sender)
+	res := h.get(b.Client, o.path("/app-registrations/"+app.Id.String()+"/transfer-preview?teamId="+o.team.Id.String()))
+	wantStatus(h.t, res, http.StatusOK)
+	p := decode[api.TransferPreview](h.t, res)
+	res = h.call(b, http.MethodPost, o.path("/app-registrations/"+app.Id.String()+"/transfer"),
+		api.TransferAppRegistrationRequest{TeamId: o.team.Id, Fingerprint: p.Fingerprint})
+	wantStatus(h.t, res, http.StatusOK)
+	r := decode[api.TransferResult](h.t, res).TransferRequest
+	if r == nil {
+		h.t.Fatal("the transfer wasn't a Transfer request")
+	}
+	return *r
 }
 
 // freshTeamOwnerOfTeam is a new member who is a Team owner of team. Each
@@ -1014,6 +1040,9 @@ var requestBuilders = map[string]requestBuilder{
 	"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}": func(tg target) opRequest {
 		return tg.at(http.MethodGet, vaultPathOf(tg.o.freshVault()), nil)
 	},
+	"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/bindings": func(tg target) opRequest {
+		return tg.at(http.MethodGet, vaultPathOf(tg.o.freshVault())+"/bindings", nil)
+	},
 	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}": patchVault(func(o *matrixOrg) api.UpdateRegisteredVaultRequest {
 		return api.UpdateRegisteredVaultRequest{Name: new(o.unique("Renamed vault"))}
 	}),
@@ -1053,6 +1082,17 @@ var requestBuilders = map[string]requestBuilder{
 	},
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release": func(tg target) opRequest {
 		return tg.at(http.MethodPost, appPathOf(tg.o.freshClaimedApp())+"/release", nil)
+	},
+	"GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer-preview": func(tg target) opRequest {
+		return tg.at(http.MethodGet, appPathOf(tg.o.freshClaimedApp())+"/transfer-preview?teamId="+tg.o.freshTeam().Id.String(), nil)
+	},
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/transfer": func(tg target) opRequest {
+		app, to := tg.o.freshClaimedApp(), tg.o.freshTeam()
+		h := tg.o.s.h
+		res := h.get(tg.o.admin.Client, tg.o.path("/app-registrations/"+app.Id.String()+"/transfer-preview?teamId="+to.Id.String()))
+		wantStatus(h.t, res, http.StatusOK)
+		p := decode[api.TransferPreview](h.t, res)
+		return tg.at(http.MethodPost, appPathOf(app)+"/transfer", api.TransferAppRegistrationRequest{TeamId: to.Id, Fingerprint: p.Fingerprint})
 	},
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption": func(tg target) opRequest {
 		return tg.at(http.MethodPut, appPathOf(tg.o.freshClaimedApp())+"/exemption", api.SetExemptionRequest{Reason: "Rotated by the vendor's portal", ExpiryWarnings: true})
@@ -1117,6 +1157,19 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodPut, bindingPathOf(app, b)+"/note", api.SetNoteRequest{Body: "Read by the payroll job", Version: 0})
 	},
 
+	"GET /api/v1/orgs/{orgSlug}/bulk-actions": orgStatic(http.MethodGet, "/bulk-actions", nil),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions": func(tg target) opRequest {
+		app, _ := tg.o.freshExpiredApp()
+		return tg.at(http.MethodPost, "/bulk-actions", api.PrepareBulkActionRequest{
+			Action: api.BulkActionName(bulk.CleanUpExpired), Selection: api.BulkSelection{Ids: &[]uuid.UUID{app.Id}},
+		})
+	},
+
+	"GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}":        ownBulkAction(""),
+	"GET /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/items":  ownBulkAction("/items"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start": startOwnBulkAction,
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop":  stopTeamOwnersBulkAction,
+
 	"GET /api/v1/orgs/{orgSlug}/claim-requests": orgStatic(http.MethodGet, "/claim-requests", nil),
 	"POST /api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/claim-requests/"+tg.o.freshClaimRequest(tg.o.freshTeamOwnerOfTeam()).Id.String()+"/approve", api.DecideClaimRequestRequest{})
@@ -1134,12 +1187,35 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodPost, "/claim-requests/"+tg.o.freshClaimRequest(by).Id.String()+"/cancel", nil)
 	},
 
+	// A Transfer request to the Team, from a fresh Team owner of their own
+	// Team, whose app registration it is.
+	"GET /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/preview": func(tg target) opRequest {
+		return tg.at(http.MethodGet, "/transfer-requests/"+tg.o.freshTransferRequest().Id.String()+"/preview", nil)
+	},
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/accept": func(tg target) opRequest {
+		r := tg.o.freshTransferRequest()
+		h := tg.o.s.h
+		res := h.get(tg.o.admin.Client, tg.o.path("/transfer-requests/"+r.Id.String()+"/preview"))
+		wantStatus(h.t, res, http.StatusOK)
+		p := decode[api.TransferPreview](h.t, res)
+		return tg.at(http.MethodPost, "/transfer-requests/"+r.Id.String()+"/accept", api.AcceptTransferRequestRequest{Fingerprint: p.Fingerprint})
+	},
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/decline": func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/transfer-requests/"+tg.o.freshTransferRequest().Id.String()+"/decline",
+			api.DeclineTransferRequestRequest{Reason: new("We don't run it")})
+	},
+	"POST /api/v1/orgs/{orgSlug}/transfer-requests/{transferRequestId}/cancel": func(tg target) opRequest {
+		return tg.at(http.MethodPost, "/transfer-requests/"+tg.o.freshTransferRequest().Id.String()+"/cancel", nil)
+	},
+
 	// To join a fresh Team, so nobody is already on it or asking.
 	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/membership-requests": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/teams/"+tg.o.freshTeam().Id.String()+"/membership-requests",
 			api.CreateMembershipRequestRequest{Message: new("I run its on-call rota")})
 	},
 	"GET /api/v1/orgs/{orgSlug}/membership-requests": orgStatic(http.MethodGet, "/membership-requests", nil),
+	"GET /api/v1/orgs/{orgSlug}/requests":            orgStatic(http.MethodGet, "/requests?tab=decided", nil),
+	"GET /api/v1/orgs/{orgSlug}/requests/counts":     orgStatic(http.MethodGet, "/requests/counts", nil),
 	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/membership-requests/"+tg.o.membersRequest().Id.String()+"/approve", api.DecideMembershipRequestRequest{})
 	},
@@ -1200,6 +1276,110 @@ var requestBuilders = map[string]requestBuilder{
 		return opRequest{method: http.MethodDelete, path: "/api/v1/platform/operators/" + tg.o.s.freshOperator().String()}
 	},
 	"GET /api/v1/platform/audit": static(http.MethodGet, "/api/v1/platform/audit"),
+}
+
+// prepareBulkAs prepares, as b, Clean up expired on a fresh claimed app
+// registration with an Expired client secret, which only the Team's owners
+// and Organization admins may clean up.
+func (o *matrixOrg) prepareBulkAs(b *browser) api.BulkAction {
+	h := o.s.h
+	h.t.Helper()
+	app, _ := o.freshExpiredApp()
+	res := h.call(b, http.MethodPost, o.path("/bulk-actions"), api.PrepareBulkActionRequest{
+		Action: api.BulkActionName(bulk.CleanUpExpired), Selection: api.BulkSelection{Ids: &[]uuid.UUID{app.Id}},
+	})
+	wantStatus(h.t, res, http.StatusCreated)
+	return decode[api.BulkAction](h.t, res)
+}
+
+// ownBulkAction is a request under a fresh bulk action of the persona's
+// own, or of the Organization's plain member if the persona isn't a member.
+func ownBulkAction(rest string) requestBuilder {
+	return func(tg target) opRequest {
+		b, ok := tg.o.members[tg.as]
+		if !ok {
+			b = tg.o.s.browserFor(tg.o.memberID)
+		}
+		return tg.at(http.MethodGet, "/bulk-actions/"+tg.o.prepareBulkAs(b).Id.String()+rest, nil)
+	}
+}
+
+// othersBulkAction is a request under a fresh bulk action the
+// Organization's plain member prepared: GET, or POST for /start.
+func othersBulkAction(rest string) requestBuilder {
+	return func(tg target) opRequest {
+		a := tg.o.prepareBulkAs(tg.o.s.browserFor(tg.o.memberID))
+		if rest == "/start" {
+			return tg.at(http.MethodPost, "/bulk-actions/"+a.Id.String()+rest, api.StartBulkActionRequest{})
+		}
+		return tg.at(http.MethodGet, "/bulk-actions/"+a.Id.String()+rest, nil)
+	}
+}
+
+// startOwnBulkAction starts a fresh bulk action of the persona's own, of
+// one row, so it needs no phrase. The persona's earlier ones are ended
+// first, so the most an Account may have running refuses no request.
+func startOwnBulkAction(tg target) opRequest {
+	b, ok := tg.o.members[tg.as]
+	if !ok {
+		b = tg.o.s.browserFor(tg.o.memberID)
+	}
+	tg.o.s.h.exec(`UPDATE bulk_actions SET status = 'finished', ended_at = now() WHERE account_id = $1 AND status = 'running'`, b.accountID)
+	return tg.at(http.MethodPost, "/bulk-actions/"+tg.o.prepareBulkAs(b).Id.String()+"/start", api.StartBulkActionRequest{})
+}
+
+// startOwnBulkClaim starts, for the Team, a fresh bulk Claim of the
+// persona's own, of one fresh app registration the Team owner is an Entra
+// owner of, so it needs no phrase. Starting it needs a Team the persona may
+// claim for. The persona's earlier ones are ended first, as for
+// startOwnBulkAction.
+func startOwnBulkClaim(tg target) opRequest {
+	b, ok := tg.o.members[tg.as]
+	if !ok {
+		b = tg.o.s.browserFor(tg.o.memberID)
+	}
+	h := tg.o.s.h
+	h.exec(`UPDATE bulk_actions SET status = 'finished', ended_at = now() WHERE account_id = $1 AND status = 'running'`, b.accountID)
+	res := h.call(b, http.MethodPost, tg.o.path("/bulk-actions"), api.PrepareBulkActionRequest{
+		Action: api.BulkActionName(bulk.Claim), Selection: api.BulkSelection{Ids: &[]uuid.UUID{tg.o.freshApp().Id}},
+	})
+	wantStatus(h.t, res, http.StatusCreated)
+	a := decode[api.BulkAction](h.t, res)
+	return tg.at(http.MethodPost, "/bulk-actions/"+a.Id.String()+"/start", api.StartBulkActionRequest{TeamId: &tg.o.team.Id})
+}
+
+// startOwnBulkRequest starts, for the Team, a fresh bulk Request of the
+// persona's own, of one fresh app registration, so it needs no phrase.
+// Starting it needs a Team the persona may request for, and a
+// justification. The persona's earlier ones are ended first, as for
+// startOwnBulkAction.
+func startOwnBulkRequest(tg target) opRequest {
+	b, ok := tg.o.members[tg.as]
+	if !ok {
+		b = tg.o.s.browserFor(tg.o.memberID)
+	}
+	h := tg.o.s.h
+	h.exec(`UPDATE bulk_actions SET status = 'finished', ended_at = now() WHERE account_id = $1 AND status = 'running'`, b.accountID)
+	res := h.call(b, http.MethodPost, tg.o.path("/bulk-actions"), api.PrepareBulkActionRequest{
+		Action: api.BulkActionName(bulk.Request), Selection: api.BulkSelection{Ids: &[]uuid.UUID{tg.o.freshApp().Id}},
+	})
+	wantStatus(h.t, res, http.StatusCreated)
+	a := decode[api.BulkAction](h.t, res)
+	return tg.at(http.MethodPost, "/bulk-actions/"+a.Id.String()+"/start", api.StartBulkActionRequest{
+		TeamId: &tg.o.team.Id, Justification: new("The Team runs it."),
+	})
+}
+
+// stopTeamOwnersBulkAction stops a fresh bulk action the Team owner
+// prepared, running: as it would be once started, without the job.
+func stopTeamOwnersBulkAction(tg target) opRequest {
+	by := tg.o.teamOwner
+	if by == nil {
+		by = tg.o.admin
+	}
+	a := tg.o.prepareBulkAs(by)
+	tg.o.s.h.exec(`UPDATE bulk_actions SET status = 'running', started_at = now() WHERE id = $1`, a.Id)
+	return tg.at(http.MethodPost, "/bulk-actions/"+a.Id.String()+"/stop", nil)
 }
 
 // ownSubscription is a fresh Subscription of the persona's own, or of the

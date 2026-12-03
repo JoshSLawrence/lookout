@@ -1,6 +1,6 @@
 # The account menu, the Account page, and the profile photo
 
-**Status: D1 to D5 approved as recommended, and slices 1 and 2 (#337) built.** The profile photo (#341: slices 3 to 5, D6 to D10) waits on the check in slice 3. Spike for #337 and #341.
+**Status: D1 to D5 approved as recommended, and slices 1 and 2 (#337) built.** The profile photo (#341: slices 3 to 5, D6 to D10) is dropped: the owner closed #341 on 1 Dec 2026. Spike for #337 and #341.
 
 **Mockup:** [`account-and-settings/mock.html`](account-and-settings/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the account block and its menu, the Organization switcher, the Account page, the avatar with and without a photo, the photo's path, and an Entra tenant's Sign-in card.
 

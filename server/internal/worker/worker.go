@@ -25,10 +25,7 @@
 //   - every bindings.ScheduleCleanupsInterval, a job that queues a cleanup
 //     of each Rotation binding with superseded client secrets that have
 //     expired, and the cleanup jobs themselves, which forced cleanup also
-//     queues, and the jobs that clean up the Expired client secrets a Team
-//     owner or an Organization admin asked for (bindings.CleanUpExpiredWorker),
-//     which the API queues and the same job queues again for any they
-//     missed; with a syncer, the same job queues a re-read of each Entra
+//     queues; with a syncer, the same job queues a re-read of each Entra
 //     tenant's app registrations that have a Rotation binding, which reads
 //     their client secrets live, drops those gone from Entra from the
 //     mirror and reconciles the bindings, so a Broken binding is found
@@ -57,7 +54,13 @@
 //     works again and a vault that gets no token also queue, on a queue of
 //     their own, vaulthealth.Queue, since a vault may not answer;
 //   - every digest.Interval, sending the Team digests and Organization
-//     digests that are due (package digest).
+//     digests that are due (package digest);
+//   - with a rotator, the jobs that do bulk actions' rows (bulk.RunWorker),
+//     which the API queues as one starts, on a queue of their own,
+//     bulk.Queue, so a bulk action of thousands of rows never holds up a
+//     rotation or a sync; and every bulk.SweepInterval, a job that deletes
+//     bulk actions prepared and never started, and those that ended 30 days
+//     ago, and queues a job for any running one that has none.
 package worker
 
 import (
@@ -75,12 +78,15 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
@@ -134,6 +140,20 @@ type Option func(*options)
 
 type options struct {
 	softStopTimeout time.Duration
+	claims          *claims.Service
+	teams           *tenancy.Service
+	emails          *notify.Recorder
+}
+
+// WithClaims lets bulk actions claim and request app registrations, and
+// decide and cancel claim requests, with c, decide and cancel Membership
+// requests, delete Teams, remove members and revoke and resend Invitations
+// with teams, and send the emails their rows held, once each ends, with
+// emails (bulk-actions.md §8.7). Without it, a bulk Claim's, Request's,
+// Approve's, Deny's, Cancel's, Delete's, Remove's, Revoke's or Resend's
+// rows fail, saying the worker can't.
+func WithClaims(c *claims.Service, teams *tenancy.Service, emails *notify.Recorder) Option {
+	return func(o *options) { o.claims, o.teams, o.emails = c, teams, emails }
 }
 
 // WithSoftStopTimeout gives running jobs d, rather than SoftStopTimeout, to
@@ -283,9 +303,17 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		if err := river.AddWorkerSafely(workers, &bindings.CleanupWorker{Rotator: rotator}); err != nil {
 			return nil, fmt.Errorf("register cleanup worker: %w", err)
 		}
-		if err := river.AddWorkerSafely(workers, &bindings.CleanUpExpiredWorker{Rotator: rotator}); err != nil {
-			return nil, fmt.Errorf("register the cleanup worker for expired client secrets: %w", err)
+		if err := river.AddWorkerSafely(workers, &bulk.RunWorker{Runner: bulk.NewRunner(pool, rotator, o.claims, o.teams, o.emails, log)}); err != nil {
+			return nil, fmt.Errorf("register the bulk action worker: %w", err)
 		}
+		if err := river.AddWorkerSafely(workers, &bulk.SweepWorker{Queries: dbq.New(pool), Log: log}); err != nil {
+			return nil, fmt.Errorf("register the bulk action sweep: %w", err)
+		}
+		periodic = append(periodic, river.NewPeriodicJob(
+			river.PeriodicInterval(bulk.SweepInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return bulk.SweepArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
 		if err := river.AddWorkerSafely(workers, &bindings.ScheduleCleanupsWorker{Queries: dbq.New(pool), Log: log, Reread: syncer != nil}); err != nil {
 			return nil, fmt.Errorf("register cleanup scheduler: %w", err)
 		}
@@ -374,6 +402,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 			// A vault that doesn't answer holds its worker, and mustn't hold up
 			// other jobs.
 			vaulthealth.Queue: {MaxWorkers: vaulthealth.Workers},
+			// A bulk action of thousands of rows mustn't hold up a rotation or
+			// a sync, so bulk actions have workers of their own.
+			bulk.Queue: {MaxWorkers: bulk.Workers},
 		},
 		Workers:              workers,
 		PeriodicJobs:         periodic,

@@ -69,7 +69,8 @@ func (n NoInvitationMail) SendInvitation(ctx context.Context, _ pgx.Tx, e Invita
 	return nil
 }
 
-// mail records an Invitation email in tx, to be sent once it commits.
+// mail records an Invitation email in tx, to be sent once it commits, or,
+// whether one Resend's or a bulk Resend's row's.
 func (s *Service) mail(ctx context.Context, tx pgx.Tx, m Membership, inv dbq.Invitation, invitedBy string) error {
 	err := s.mailer.SendInvitation(ctx, tx, InvitationEmail{
 		InvitationID:     inv.ID,
@@ -83,19 +84,6 @@ func (s *Service) mail(ctx context.Context, tx pgx.Tx, m Membership, inv dbq.Inv
 		return fmt.Errorf("record the Invitation email: %w", err)
 	}
 	return nil
-}
-
-// Invitations lists the Organization's Invitations, newest first. Only
-// Organization admins can.
-func (s *Service) Invitations(ctx context.Context, m Membership) ([]dbq.ListInvitationsRow, error) {
-	if !m.IsAdmin() {
-		return nil, ErrForbidden
-	}
-	rows, err := s.q.ListInvitations(ctx, m.OrgID)
-	if err != nil {
-		return nil, fmt.Errorf("list Invitations: %w", err)
-	}
-	return rows, nil
 }
 
 // Invite sends an Invitation to an email address. Only Organization admins
@@ -163,39 +151,59 @@ func (s *Service) ResendInvitation(ctx context.Context, m Membership, inviterNam
 	if !m.IsAdmin() {
 		return dbq.GetInvitationRow{}, ErrForbidden
 	}
-	var inv dbq.Invitation
 	err := s.inTxWith(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
-		if err := lockAsAdmin(ctx, q, m); err != nil {
-			return err
-		}
-		var err error
-		inv, err = q.ResendInvitation(ctx, dbq.ResendInvitationParams{
-			OrganizationID:  m.OrgID,
-			ID:              id,
-			LifetimeSeconds: int32(InvitationLifetime / time.Second),
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return s.whyNotPending(ctx, q, m.OrgID, id)
-		}
-		if err != nil {
-			return fmt.Errorf("resend Invitation: %w", err)
-		}
-		if err := audit.Record(ctx, q, audit.Entry{
-			Organization: &m.OrgID,
-			Actor:        m.actor(),
-			Action:       audit.InvitationResent,
-			TargetType:   audit.TargetInvitation,
-			TargetID:     inv.ID.String(),
-			Details:      map[string]any{"email": inv.Email, "expiresAt": inv.ExpiresAt},
-		}); err != nil {
-			return err
-		}
-		return s.mail(ctx, tx, m, inv, inviterName)
+		return s.resendInvitationIn(ctx, tx, q, m, inviterName, id, nil)
 	})
 	if err != nil {
 		return dbq.GetInvitationRow{}, err
 	}
-	return s.invitation(ctx, m.OrgID, inv.ID)
+	return s.invitation(ctx, m.OrgID, id)
+}
+
+// resendInvitationIn resends an Invitation in q's transaction, as one
+// Resend does: for a bulk action's row, bulkActionID, whose status it checks
+// after the Organization's lock and before anything changes
+// (ErrBulkActionStopped), and on whose row it records that it resent it, in
+// the same transaction. Its audit entry then names the bulk action. Its
+// email is sent once it commits, as one Resend's is, not held until the
+// bulk action ends: so one revoked or accepted after its row is never sent
+// a fresh Invitation at the end.
+func (s *Service) resendInvitationIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, m Membership, inviterName string, id uuid.UUID,
+	bulkActionID *uuid.UUID,
+) error {
+	if err := lockInvitationsAsAdmin(ctx, q, m, bulkActionID); err != nil {
+		return err
+	}
+	inv, err := q.ResendInvitation(ctx, dbq.ResendInvitationParams{
+		OrganizationID:  m.OrgID,
+		ID:              id,
+		LifetimeSeconds: int32(InvitationLifetime / time.Second),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return whyNotPending(ctx, q, m.OrgID, id)
+	}
+	if err != nil {
+		return fmt.Errorf("resend Invitation: %w", err)
+	}
+	details := map[string]any{"email": inv.Email, "expiresAt": inv.ExpiresAt}
+	if err := audit.Record(ctx, q, audit.Entry{
+		Organization: &m.OrgID,
+		Actor:        m.actor(),
+		Action:       audit.InvitationResent,
+		TargetType:   audit.TargetInvitation,
+		TargetID:     inv.ID.String(),
+		Details:      details,
+		BulkAction:   bulkActionID,
+	}); err != nil {
+		return err
+	}
+	if err := s.mail(ctx, tx, m, inv, inviterName); err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		return markBulkItemActed(ctx, q, *bulkActionID, inv.ID)
+	}
+	return nil
 }
 
 // RevokeInvitation stops a pending or expired Invitation from being
@@ -205,24 +213,7 @@ func (s *Service) RevokeInvitation(ctx context.Context, m Membership, id uuid.UU
 		return dbq.GetInvitationRow{}, ErrForbidden
 	}
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
-		if err := lockAsAdmin(ctx, q, m); err != nil {
-			return err
-		}
-		inv, err := q.RevokeInvitation(ctx, dbq.RevokeInvitationParams{OrganizationID: m.OrgID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return s.whyNotPending(ctx, q, m.OrgID, id)
-		}
-		if err != nil {
-			return fmt.Errorf("revoke Invitation: %w", err)
-		}
-		return audit.Record(ctx, q, audit.Entry{
-			Organization: &m.OrgID,
-			Actor:        m.actor(),
-			Action:       audit.InvitationRevoked,
-			TargetType:   audit.TargetInvitation,
-			TargetID:     inv.ID.String(),
-			Details:      map[string]any{"email": inv.Email},
-		})
+		return revokeInvitationIn(ctx, q, m, id, nil)
 	})
 	if err != nil {
 		return dbq.GetInvitationRow{}, err
@@ -230,17 +221,73 @@ func (s *Service) RevokeInvitation(ctx context.Context, m Membership, id uuid.UU
 	return s.invitation(ctx, m.OrgID, id)
 }
 
+// revokeInvitationIn revokes an Invitation in q's transaction, as one
+// Revoke does: for a bulk action's row, bulkActionID, as
+// resendInvitationIn has it.
+func revokeInvitationIn(ctx context.Context, q *dbq.Queries, m Membership, id uuid.UUID, bulkActionID *uuid.UUID) error {
+	if err := lockInvitationsAsAdmin(ctx, q, m, bulkActionID); err != nil {
+		return err
+	}
+	inv, err := q.RevokeInvitation(ctx, dbq.RevokeInvitationParams{OrganizationID: m.OrgID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return whyNotPending(ctx, q, m.OrgID, id)
+	}
+	if err != nil {
+		return fmt.Errorf("revoke Invitation: %w", err)
+	}
+	details := map[string]any{"email": inv.Email}
+	if err := audit.Record(ctx, q, audit.Entry{
+		Organization: &m.OrgID,
+		Actor:        m.actor(),
+		Action:       audit.InvitationRevoked,
+		TargetType:   audit.TargetInvitation,
+		TargetID:     inv.ID.String(),
+		Details:      details,
+		BulkAction:   bulkActionID,
+	}); err != nil {
+		return err
+	}
+	if bulkActionID != nil {
+		return markBulkItemActed(ctx, q, *bulkActionID, inv.ID)
+	}
+	return nil
+}
+
+// lockInvitationsAsAdmin is lockAsAdmin for a change to an Invitation: for a
+// bulk action's row, bulkActionID, it runs the test hook first, and checks,
+// under the Organization's lock, that the bulk action still runs before it
+// checks the role.
+func lockInvitationsAsAdmin(ctx context.Context, q *dbq.Queries, m Membership, bulkActionID *uuid.UUID) error {
+	if bulkActionID == nil {
+		return lockAsAdmin(ctx, q, m)
+	}
+	BeforeBulkAct(ctx)
+	role, err := lockAsMember(ctx, q, m)
+	if err != nil {
+		return err
+	}
+	if err := CheckBulkActionRunning(ctx, q, *bulkActionID); err != nil {
+		return err
+	}
+	if role != RoleAdmin {
+		return ErrForbidden
+	}
+	return nil
+}
+
 // whyNotPending explains why an Invitation the Organization admin named
-// isn't pending: it isn't the Organization's, or it was already answered.
-func (s *Service) whyNotPending(ctx context.Context, q *dbq.Queries, orgID, id uuid.UUID) error {
-	_, err := q.GetInvitation(ctx, dbq.GetInvitationParams{OrganizationID: orgID, ID: id})
+// isn't pending: it isn't the Organization's (ErrNotFound), or it was
+// already answered or revoked (an *InvitationAnsweredError, which is
+// ErrInvitationAnswered).
+func whyNotPending(ctx context.Context, q *dbq.Queries, orgID, id uuid.UUID) error {
+	inv, err := q.GetInvitation(ctx, dbq.GetInvitationParams{OrganizationID: orgID, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("read Invitation: %w", err)
 	}
-	return ErrInvitationAnswered
+	return &InvitationAnsweredError{Status: inv.Status}
 }
 
 func (s *Service) invitation(ctx context.Context, orgID, id uuid.UUID) (dbq.GetInvitationRow, error) {

@@ -270,53 +270,6 @@ func (q *Queries) ListAccountMemberships(ctx context.Context, accountID uuid.UUI
 	return items, nil
 }
 
-const listMembers = `-- name: ListMembers :many
-SELECT accounts.id, accounts.display_name, accounts.email, accounts.username, accounts.last_sign_in_at,
-    organization_members.role, organization_members.joined_at
-FROM organization_members
-JOIN accounts ON accounts.id = organization_members.account_id
-WHERE organization_members.organization_id = $1
-ORDER BY accounts.display_name, accounts.id
-`
-
-type ListMembersRow struct {
-	ID           uuid.UUID
-	DisplayName  string
-	Email        *string
-	Username     *string
-	LastSignInAt time.Time
-	Role         string
-	JoinedAt     time.Time
-}
-
-func (q *Queries) ListMembers(ctx context.Context, organizationID uuid.UUID) ([]ListMembersRow, error) {
-	rows, err := q.db.Query(ctx, listMembers, organizationID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListMembersRow
-	for rows.Next() {
-		var i ListMembersRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.DisplayName,
-			&i.Email,
-			&i.Username,
-			&i.LastSignInAt,
-			&i.Role,
-			&i.JoinedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listOrganizations = `-- name: ListOrganizations :many
 SELECT id, slug, name, created_at FROM organizations
 ORDER BY name, slug
@@ -385,60 +338,6 @@ func (q *Queries) RemoveMember(ctx context.Context, arg RemoveMemberParams) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const searchMembers = `-- name: SearchMembers :many
-SELECT accounts.id, accounts.display_name, accounts.email, accounts.username
-FROM organization_members
-JOIN accounts ON accounts.id = organization_members.account_id
-WHERE organization_members.organization_id = $1
-    AND (strpos(lower(accounts.display_name), lower($2::text)) > 0
-        OR strpos(lower(coalesce(accounts.email, '')), lower($2::text)) > 0
-        OR strpos(lower(coalesce(accounts.username, '')), lower($2::text)) > 0)
-ORDER BY strpos(lower(accounts.display_name), lower($2::text)) <> 1, accounts.display_name, accounts.id
-LIMIT $3::int
-`
-
-type SearchMembersParams struct {
-	OrganizationID uuid.UUID
-	Query          string
-	MaxResults     int32
-}
-
-type SearchMembersRow struct {
-	ID          uuid.UUID
-	DisplayName string
-	Email       *string
-	Username    *string
-}
-
-// The Organization's members whose display name, email or username contains
-// the query, ignoring case: those whose display name starts with it first.
-// strpos, not LIKE, so % and _ in the query match themselves. Only who they
-// are, for the member search picker (ADR-0012).
-func (q *Queries) SearchMembers(ctx context.Context, arg SearchMembersParams) ([]SearchMembersRow, error) {
-	rows, err := q.db.Query(ctx, searchMembers, arg.OrganizationID, arg.Query, arg.MaxResults)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SearchMembersRow
-	for rows.Next() {
-		var i SearchMembersRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.DisplayName,
-			&i.Email,
-			&i.Username,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const setDefaultOrganization = `-- name: SetDefaultOrganization :exec
