@@ -229,8 +229,11 @@ func TestAuditLogPerformance(t *testing.T) {
 			t.Run(scope.name+"/"+tc.name, func(t *testing.T) {
 				checkPagePerformance(t, pool, org, scope.f)
 				// A Team's entries as the other Team, a transfer's giving Team,
-				// come from their own index too.
-				if scope.f.Team != nil {
+				// come from their own index too, where no other object's index,
+				// such as a Key Vault connection's, narrows the page more.
+				narrower := scope.f.KeyVaultConnection != nil || scope.f.AppRegistration != nil || scope.f.EntraTenant != nil ||
+					scope.f.Actor != nil || scope.f.System
+				if scope.f.Team != nil && !narrower {
 					query, args := audit.ListSQL(org, scope.f, 0, audit.DefaultPageSize+1)
 					if plan := explain(t, pool, query, args); !strings.Contains(plan, "audit_entries_other_team_idx") {
 						t.Errorf("the page query doesn't read the other Team's index:\n%s", plan)
