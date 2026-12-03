@@ -263,6 +263,65 @@ func TestDecodingNeedsPresentConnectionsInAnyCase(t *testing.T) {
 	})
 }
 
+// A client secret in a Subscription's rule, two objects down in a saved
+// Subscription and one down in a preview, must name both its IDs, whatever
+// the case of the names: left out or null, they'd otherwise read as the nil
+// UUID. One sent more than once on the way to it is refused, as encoding/json
+// would merge them.
+func TestDecodingNeedsPresentClientSecretsInAnyCase(t *testing.T) {
+	t.Parallel()
+	const id = "6f2a4a4e-3c1b-4b8e-9d55-2f0e6c7a1b90"
+	both := `{"appRegistrationId": "` + id + `", "keyId": "` + id + `"}`
+	const (
+		leavesOutBoth = "clientSecret: the body leaves out appRegistrationId, keyId: send each of appRegistrationId, keyId"
+		leavesOutKey  = "clientSecret: the body leaves out keyId: send each of appRegistrationId, keyId"
+		twice         = "more than once, counting names in any case: send it once"
+	)
+	check := func(t *testing.T, body string, into any, refused string) {
+		t.Helper()
+		got := ""
+		if err := runtime.JSONUnmarshalRead(strings.NewReader(body), into); err != nil {
+			got = err.Error()
+		}
+		if got != refused {
+			t.Errorf("%s: got %q, want %q", body, got, refused)
+		}
+	}
+	// Each rule is a preview's body, and the rule of a saved Subscription,
+	// whose refusal names the client secret as rule.clientSecret.
+	for _, tc := range []struct{ name, rule, refused string }{
+		{"both", `{"clientSecret": ` + both + `}`, ""},
+		{"both, in another case", `{"CLIENTSECRET": {"AppRegistrationID": "` + id + `", "KeyID": "` + id + `"}}`, ""},
+		{"no client secret", `{}`, ""},
+		{"a null client secret", `{"clientSecret": null}`, ""},
+		{"empty", `{"clientSecret": {}}`, leavesOutBoth},
+		{"empty, in another case", `{"ClientSecret": {}}`, leavesOutBoth},
+		{"no key ID", `{"clientSecret": {"appRegistrationId": "` + id + `"}}`, leavesOutKey},
+		{"a null key ID", `{"clientSecret": {"appRegistrationId": "` + id + `", "keyId": null}}`, leavesOutKey},
+		{"its key ID twice", `{"clientSecret": {"appRegistrationId": "` + id + `", "keyId": "` + id + `", "KeyId": null}}`, "clientSecret: the body sends keyId " + twice},
+		{"the client secret twice", `{"clientSecret": ` + both + `, "ClientSecret": {}}`, "the body sends clientSecret " + twice},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check(t, tc.rule, new(api.SubscriptionRule), tc.refused)
+			saved := ""
+			if tc.refused != "" {
+				saved = "rule." + tc.refused
+				if strings.HasPrefix(tc.refused, "the body") {
+					saved = "rule: " + tc.refused
+				}
+			}
+			check(t, `{"eventKinds": ["expired"], "rule": `+tc.rule+`}`, new(api.SubscriptionRequest), saved)
+		})
+	}
+	for _, tc := range []struct{ name, body, refused string }{
+		{"the rule in another case", `{"eventKinds": ["expired"], "RULE": {"clientSecret": {}}}`, "rule." + leavesOutBoth},
+		{"a null rule", `{"eventKinds": ["expired"], "rule": null}`, ""},
+		{"the rule twice", `{"eventKinds": ["expired"], "rule": {"clientSecret": ` + both + `}, "Rule": {"clientSecret": {}}}`, "the body sends rule " + twice},
+	} {
+		check(t, tc.body, new(api.SubscriptionRequest), tc.refused)
+	}
+}
+
 // TestConnectionNamesInAnyCase sends each body that names a connection with
 // its names in another case, as encoding/json matches them: one that leaves
 // out the connection's kind or ID is refused, naming what's missing, as it is

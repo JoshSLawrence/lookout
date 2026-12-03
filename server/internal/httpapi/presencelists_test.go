@@ -13,29 +13,22 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 )
 
-// connectionRefSchema is the schema of a connection that a request body
-// names, which presenceRequiredIfSent must cover wherever a body has one.
-const connectionRefSchema = "#/components/schemas/VaultConnectionRef"
-
 // TestPresenceListsMatchTheSpec walks openapi.yaml's request bodies, so that
 // decode.go's presenceRequiredOrNull and presenceRequiredIfSent, which
 // mirror it by hand, can't drift from it: presenceRequiredOrNull must list
 // exactly the required fields that may be null, other than booleans, which
-// requirePresent checks anyway; presenceRequiredIfSent, exactly the fields
-// that are a VaultConnectionRef, each with the fields that schema requires.
-// requirePresent checks only a body's own fields, so a field like these
-// further down fails too.
+// requirePresent checks anyway, and only a body's own, as requirePresent
+// checks no others; presenceRequiredIfSent, exactly the objects inside a
+// body that require a UUID, which would otherwise read as the nil UUID when
+// left out, by their paths, each with the fields other than booleans that it
+// requires. requirePresent follows no array or map, so such an object in one
+// fails too.
 func TestPresenceListsMatchTheSpec(t *testing.T) {
 	t.Parallel()
 	spec, err := apitest.Spec()
 	if err != nil {
 		t.Fatal(err)
 	}
-	connectionRef := spec.Components.Schemas[strings.TrimPrefix(connectionRefSchema, "#/components/schemas/")]
-	if connectionRef == nil {
-		t.Fatalf("openapi.yaml has no %s: update this test and decode.go's presenceRequiredIfSent", connectionRefSchema)
-	}
-
 	orNull := map[string][]string{}
 	ifSent := map[string]map[string][]string{}
 	for path, item := range spec.Paths.Map() {
@@ -47,14 +40,18 @@ func TestPresenceListsMatchTheSpec(t *testing.T) {
 			name := strings.TrimPrefix(body.Ref, "#/components/schemas/")
 			walkPresence(body, "", func(at, field string, prop *openapi3.SchemaRef, required bool) {
 				nullable := required && prop.Value.PermitsNull() && !prop.Value.Type.Includes("boolean")
-				connection := isSchema(prop, connectionRefSchema)
-				if !nullable && !connection {
+				must, uuids := requiredFields(prop)
+				if !nullable && !uuids {
 					return
 				}
-				where := method + " " + path + ": " + strings.TrimPrefix(at+"."+field, ".")
+				at = strings.TrimPrefix(at+"."+field, ".")
+				where := method + " " + path + ": " + at
 				switch {
-				case at != "":
-					t.Errorf("%s needs a check of its presence, but requirePresent checks only a body's own fields: teach decode.go about it", where)
+				case nullable && at != field:
+					t.Errorf("%s may be null but is required, and requirePresent checks that only of a body's own fields: teach decode.go about it", where)
+					return
+				case uuids && strings.ContainsAny(at, "[*"):
+					t.Errorf("%s requires a UUID, but requirePresent follows no array or map to check it's sent: teach decode.go about it", where)
 					return
 				case body.Ref == "":
 					t.Errorf("%s needs a check of its presence, but its body has no schema in components to list it by: give it one", where)
@@ -63,11 +60,11 @@ func TestPresenceListsMatchTheSpec(t *testing.T) {
 				if nullable && !slices.Contains(orNull[name], field) {
 					orNull[name] = append(orNull[name], field)
 				}
-				if connection {
+				if uuids {
 					if ifSent[name] == nil {
 						ifSent[name] = map[string][]string{}
 					}
-					ifSent[name][field] = connectionRef.Value.Required
+					ifSent[name][at] = must
 				}
 			})
 		}
@@ -81,8 +78,11 @@ func TestPresenceListsMatchTheSpec(t *testing.T) {
 		gotOrNull[typ.Name()] = fields
 	}
 	gotIfSent := map[string]map[string][]string{}
-	for typ, fields := range httpapi.PresenceRequiredIfSent {
-		gotIfSent[typ.Name()] = fields
+	for typ, objects := range httpapi.PresenceRequiredIfSent {
+		gotIfSent[typ.Name()] = map[string][]string{}
+		for at, fields := range objects {
+			gotIfSent[typ.Name()][at] = sorted(fields)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(orNull)) {
 		if got, want := sorted(gotOrNull[name]), sorted(orNull[name]); !slices.Equal(got, want) {
@@ -95,7 +95,7 @@ func TestPresenceListsMatchTheSpec(t *testing.T) {
 		}
 	}
 	if !reflect.DeepEqual(gotIfSent, ifSent) {
-		t.Errorf("decode.go's presenceRequiredIfSent is %v, want %v, each request body's VaultConnectionRef fields with the fields it requires: update the list", gotIfSent, ifSent)
+		t.Errorf("decode.go's presenceRequiredIfSent is %v, want %v, the objects in each request body that require a UUID, with the fields other than booleans they require: update the list", gotIfSent, ifSent)
 	}
 }
 
@@ -120,11 +120,22 @@ func walkPresence(ref *openapi3.SchemaRef, at string, visit func(at, field strin
 	}
 }
 
-// isSchema is whether ref is the component schema named by ref, directly or
-// as the one part of an allOf, as a nullable reference to it is.
-func isSchema(ref *openapi3.SchemaRef, name string) bool {
-	if ref.Ref == name {
-		return true
+// requiredFields are the fields other than booleans that ref, an object,
+// requires, its allOf's included, sorted, and whether one of them is a UUID.
+// They're none if ref isn't an object.
+func requiredFields(ref *openapi3.SchemaRef) (fields []string, uuids bool) {
+	schema := ref.Value
+	for _, part := range schema.AllOf {
+		more, u := requiredFields(part)
+		fields, uuids = append(fields, more...), uuids || u
 	}
-	return len(ref.Value.AllOf) == 1 && ref.Value.AllOf[0].Ref == name
+	for _, field := range schema.Required {
+		prop := schema.Properties[field]
+		if prop == nil || prop.Value.Type.Includes("boolean") {
+			continue
+		}
+		fields = append(fields, field)
+		uuids = uuids || prop.Value.Format == "uuid"
+	}
+	return sorted(fields), uuids
 }

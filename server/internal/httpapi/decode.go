@@ -73,8 +73,12 @@ func (strictJSON) UnmarshalRead(r io.Reader, v any) error {
 	return requirePresent(raw, v)
 }
 
-// connectionRef are the required fields of a VaultConnectionRef.
-var connectionRef = []string{"kind", "id"}
+// connectionRef are the required fields of a VaultConnectionRef, and
+// clientSecretRef those of a SubscriptionClientSecret.
+var (
+	connectionRef   = []string{"kind", "id"}
+	clientSecretRef = []string{"appRegistrationId", "keyId"}
+)
 
 // presenceRequiredOrNull are the request bodies with a required field that
 // may be null, by the field. The generated types hold a pointer for it, which
@@ -86,14 +90,17 @@ var presenceRequiredOrNull = map[reflect.Type][]string{
 }
 
 // presenceRequiredIfSent are the request bodies with an object that, once
-// sent, must name each of its fields: by the object's field, and the fields it
-// must name. Left out, a connection's ID would otherwise read as the nil UUID.
-// TestPresenceListsMatchTheSpec checks it covers each VaultConnectionRef in
-// openapi.yaml.
+// sent, must name each of its required fields: by the path to the object, its
+// fields joined by dots, and the fields it must name. Left out, a
+// connection's ID or a client secret's key ID would otherwise read as the nil
+// UUID. TestPresenceListsMatchTheSpec checks it has each object in
+// openapi.yaml's request bodies that requires a UUID.
 var presenceRequiredIfSent = map[reflect.Type]map[string][]string{
 	reflect.TypeFor[api.RegisterKeyVaultRequest]():       {"connection": connectionRef},
 	reflect.TypeFor[api.UpdateRegisteredVaultRequest]():  {"connection": connectionRef},
 	reflect.TypeFor[api.UpdateKeyVaultSettingsRequest](): {"unregisteredVaultConnection": connectionRef},
+	reflect.TypeFor[api.SubscriptionRule]():              {"clientSecret": clientSecretRef},
+	reflect.TypeFor[api.SubscriptionRequest]():           {"rule.clientSecret": clientSecretRef},
 }
 
 // requirePresent fails if raw, the body decoded into v, leaves out a field
@@ -113,21 +120,17 @@ func requirePresent(raw json.RawMessage, v any) error {
 		if err != nil {
 			return err
 		}
-		for field, must := range nested {
-			sent, ok, err := sentOnce(body, field, "")
+		for path, must := range nested {
+			in, ok, err := sentAt(body, path)
 			if err != nil {
 				return err
 			}
-			if !ok || isNull(sent) {
+			if !ok {
 				continue
-			}
-			in, err := members(sent)
-			if err != nil {
-				return err
 			}
 			var missing []string
 			for _, f := range must {
-				v, ok, err := sentOnce(in, f, field)
+				v, ok, err := sentOnce(in, f, path)
 				if err != nil {
 					return err
 				}
@@ -136,7 +139,7 @@ func requirePresent(raw json.RawMessage, v any) error {
 				}
 			}
 			if len(missing) > 0 {
-				return leavesOut(field, missing, must, "")
+				return leavesOut(path, missing, must, "")
 			}
 		}
 		for _, f := range nullable {
@@ -186,6 +189,25 @@ func members(raw json.RawMessage) ([]member, error) {
 		out = append(out, member{name, value})
 	}
 	return out, nil
+}
+
+// sentAt is the fields of the object at path in body, its fields joined by
+// dots, and whether the body sends it: not if it, or an object it's in, is
+// left out or null. It fails as sentOnce does for a field on the way that's
+// sent more than once.
+func sentAt(body []member, path string) ([]member, bool, error) {
+	object, at := body, ""
+	for name := range strings.SplitSeq(path, ".") {
+		sent, ok, err := sentOnce(object, name, at)
+		if err != nil || !ok || isNull(sent) {
+			return nil, false, err
+		}
+		if object, err = members(sent); err != nil {
+			return nil, false, err
+		}
+		at = strings.TrimPrefix(at+"."+name, ".")
+	}
+	return object, true, nil
 }
 
 // sentOnce is what object, at path in a body, has for the field name, and

@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -258,6 +259,62 @@ func TestSubscriptionRules(t *testing.T) {
 		if res.StatusCode != http.StatusNotFound {
 			t.Errorf("%s: status %d, want 404\n%s", name, res.StatusCode, res.Body)
 		}
+	}
+}
+
+// TestSubscriptionClientSecretNeedsBothIDs: a client secret in a rule that
+// leaves out its app registration's ID or its key ID, or sends it as null, is
+// refused, naming what's missing, rather than read as the nil UUID: on saving,
+// changing and previewing a Subscription. Nothing is saved.
+func TestSubscriptionClientSecretNeedsBothIDs(t *testing.T) {
+	parallel(t)
+	o := newClaimsOrgWith(t, harnessOptions{invalidRequests: true})
+	h := o.h
+	mine := h.subscribe(o.blake, mySubscriptions, api.SubscriptionRequest{
+		EventKinds: kinds(notify.KindExpired), Rule: api.SubscriptionRule{Managed: new(true)},
+	})
+	list := func() api.SubscriptionList {
+		t.Helper()
+		res := h.call(o.blake, http.MethodGet, mySubscriptions, nil)
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.SubscriptionList](t, res)
+	}
+	before := list()
+	app, key := o.payroll.Id, keyOf(t, o.payroll, "payroll-prod")
+	for what, tc := range map[string]struct {
+		secret  map[string]any
+		missing string
+	}{
+		"an empty client secret":     {map[string]any{}, "appRegistrationId, keyId"},
+		"no key ID":                  {map[string]any{"appRegistrationId": app}, "keyId"},
+		"no app registration ID":     {map[string]any{"keyId": key}, "appRegistrationId"},
+		"a null key ID":              {map[string]any{"appRegistrationId": app, "keyId": nil}, "keyId"},
+		"a null app registration ID": {map[string]any{"appRegistrationId": nil, "keyId": key}, "appRegistrationId"},
+	} {
+		says := "clientSecret: the body leaves out " + tc.missing + ": send each of appRegistrationId, keyId"
+		rule := map[string]any{"clientSecret": tc.secret}
+		request := map[string]any{"eventKinds": kinds(notify.KindExpired), "rule": rule}
+		for _, call := range []struct {
+			how, method, target string
+			body                any
+			says                string
+		}{
+			{"saving", http.MethodPost, mySubscriptions, request, "rule." + says},
+			{"changing", http.MethodPut, mySubscriptions + "/" + mine.Id.String(), request, "rule." + says},
+			{"previewing", http.MethodPost, "/api/v1/orgs/contoso/subscription-preview", rule, says},
+		} {
+			res := h.call(o.blake, call.method, call.target, call.body)
+			if res.StatusCode != http.StatusBadRequest {
+				t.Errorf("%s with %s: status %d, want 400\n%s", call.how, what, res.StatusCode, res.Body)
+				continue
+			}
+			if e := decode[api.Error](t, res); e.Code != "bad_request" || !strings.Contains(e.Message, call.says) {
+				t.Errorf("%s with %s: %s %q, want bad_request saying %q", call.how, what, e.Code, e.Message, call.says)
+			}
+		}
+	}
+	if after := list(); !reflect.DeepEqual(after, before) {
+		t.Errorf("a refusal changed the Subscriptions from %+v to %+v", before, after)
 	}
 }
 
