@@ -1,10 +1,9 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Lock, Plus } from "lucide-react";
+import { Lock } from "lucide-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
-  ApiError,
   type ExtraAddressAllowedDomains,
   type MyTeamEmail,
   type MyTeamEmailList,
@@ -20,13 +19,7 @@ import {
   removeTeamExtraAddress,
   teamEmailQuery,
 } from "../api/queries";
-import {
-  allowedHelp,
-  blockedNote,
-  domainProblem,
-  noDomainsNote,
-  noneAllowed,
-} from "../extraAddresses";
+import { blockedNote } from "../extraAddresses";
 import {
   describeDigestSchedule,
   teamEmailGroupKinds,
@@ -42,6 +35,8 @@ import {
   teamEmailPartName,
   teamReceivesOf,
 } from "../notificationSettings";
+import { AddExtraAddress, AddedNotice } from "./AddExtraAddress";
+import { useRemoveExtraAddress, type ExtraAddressList } from "./useRemoveExtraAddress";
 import { stopOutcome, type StopOutcome, type StopSearch } from "../teamEmailStop";
 import {
   Button,
@@ -49,13 +44,10 @@ import {
   Card,
   Cell,
   Checkbox,
-  ConfirmDialog,
   DefinitionList,
   Dialog,
   DialogClose,
   ErrorAlert,
-  Field,
-  Input,
   Name,
   Pill,
   SAVE_TIMEOUT_MS,
@@ -800,7 +792,7 @@ function ExtraAddresses({
             Organization admins see these.
           </p>
         </div>
-        <AddExtraAddress
+        <AddTeamExtraAddress
           orgSlug={orgSlug}
           teamId={teamId}
           teamName={teamName}
@@ -887,22 +879,23 @@ function ExtraAddressStatus({ address }: { address: TeamExtraAddress }) {
 }
 
 /**
- * Reloads the Team once an address is added or removed, for what that also
- * changes, such as the Team digest's count of recipients.
+ * Where a Team's extra addresses are listed: reloading the Team once one is
+ * added or removed, for what that also changes, such as the Team digest's
+ * count of recipients.
  */
-function refreshAfterExtraAddress(queryClient: QueryClient, orgSlug: string, teamId: string) {
-  void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
-}
-
-/**
- * The list with added in it, where the server puts it: by address, ignoring
- * case. The reload after puts it exactly where the server does.
- */
-function withAdded(list: TeamExtraAddress[], added: TeamExtraAddress): TeamExtraAddress[] {
-  const key = (x: TeamExtraAddress) => x.address.toLowerCase();
-  const rest = list.filter((x) => x.id !== added.id);
-  const at = rest.findIndex((x) => key(x).localeCompare(key(added)) > 0);
-  return at === -1 ? [...rest, added] : [...rest.slice(0, at), added, ...rest.slice(at)];
+function teamExtraAddresses(
+  queryClient: QueryClient,
+  orgSlug: string,
+  teamId: string,
+): ExtraAddressList<TeamEmail, TeamExtraAddress> {
+  return {
+    queryKey: teamEmailQuery(orgSlug, teamId).queryKey,
+    update: (old, change) =>
+      old.extraAddresses ? { ...old, extraAddresses: change(old.extraAddresses) } : old,
+    afterwards: () => {
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
+    },
+  };
 }
 
 function ExtraAddressRow({
@@ -922,32 +915,14 @@ function ExtraAddressRow({
   onRemoving: (addressId: string, removing: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const toast = useToast();
-  const emailKey = teamEmailQuery(orgSlug, teamId).queryKey;
   /** What the page shows this address gets: what's saved, with any change over it. */
   const receives = extraAddressReceivesOf(form.values, address.id);
-  const remove = useMutation({
-    mutationFn: () => removeTeamExtraAddress(orgSlug, teamId, address.id),
-    onSuccess: async () => {
-      // A load still in flight may have read it before it was removed.
-      await queryClient.cancelQueries({ queryKey: emailKey });
-      toast.show({
-        title: `Removed ${address.address}.`,
-        description: `It gets nothing more from the ${teamName} Team.`,
-        tone: "success",
-      });
-      // Gone at once.
-      queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
-        old?.extraAddresses
-          ? { ...old, extraAddresses: old.extraAddresses.filter((x) => x.id !== address.id) }
-          : old,
-      );
-    },
-    onSettled: () => {
-      // Gone from the list if it was removed; back in the form if not.
-      onRemoving(address.id, false);
-      refreshAfterExtraAddress(queryClient, orgSlug, teamId);
-    },
+  const remove = useRemoveExtraAddress({
+    address,
+    list: teamExtraAddresses(queryClient, orgSlug, teamId),
+    send: () => removeTeamExtraAddress(orgSlug, teamId, address.id),
+    gone: `It gets nothing more from the ${teamName} Team.`,
+    onRemoving,
   });
   const blocked = address.blocked !== undefined;
   const label = address.address;
@@ -976,7 +951,7 @@ function ExtraAddressRow({
               labelHidden
               checked={receives[g]}
               changed={form.isChanged(extraAddressKey(address.id, g))}
-              disabled={blocked || remove.isPending}
+              disabled={blocked || remove.pending}
               onCheckedChange={(on) => {
                 form.set(extraAddressKey(address.id, g), on);
               }}
@@ -984,21 +959,9 @@ function ExtraAddressRow({
           </div>
         ))}
         <div className="flex @min-[600px]:justify-end">
-          <ConfirmDialog
-            label="Remove"
-            size="xs"
-            triggerVariant="ghost"
-            triggerLabel={`Remove ${label}`}
-            confirmLabel={`Remove ${label}`}
-            description={`It stops getting the ${teamName} Team’s email at once. Lookout doesn’t email it to say so.`}
-            disabled={remove.isPending}
-            onConfirm={() => {
-              // Out of the form at once, with any unsaved change to it, so
-              // a Save while it's removed neither counts nor sends it.
-              onRemoving(address.id, true);
-              remove.mutate();
-            }}
-          />
+          {remove.button(
+            `It stops getting the ${teamName} Team’s email at once. Lookout doesn’t email it to say so.`,
+          )}
         </div>
       </div>
       {failed && (
@@ -1014,11 +977,9 @@ function ExtraAddressRow({
 const newAddressReceives: TeamEmailReceives = { digest: true, routine: false, attention: false };
 
 /**
- * Add an address: a dialog for one email address and the groups it gets,
- * the Team digest only to start. The server checks everything again; the
- * dialog only catches what it can before sending.
+ * Add an address, with the groups it gets: the Team digest only to start.
  */
-function AddExtraAddress({
+function AddTeamExtraAddress({
   orgSlug,
   teamId,
   teamName,
@@ -1033,137 +994,36 @@ function AddExtraAddress({
   full: boolean;
 }) {
   const queryClient = useQueryClient();
-  const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const [address, setAddress] = useState("");
   const [receives, setReceives] = useState<TeamEmailReceives>(newAddressReceives);
-  const [problem, setProblem] = useState<string | undefined>();
-  const add = useMutation({
-    mutationFn: () => addTeamExtraAddress(orgSlug, teamId, address.trim(), receives),
-    onSuccess: async (added) => {
-      const emailKey = teamEmailQuery(orgSlug, teamId).queryKey;
-      // A load still in flight may have read the list before it was added.
-      await queryClient.cancelQueries({ queryKey: emailKey });
-      toast.show({
-        title: `Added ${added.extraAddress.address}.`,
-        description: added.noticeSent
-          ? "Lookout is emailing it now, to say it was added and what it will get."
-          : "Lookout told it about this Team’s email in the last day, so it isn’t emailed again.",
-        tone: "success",
-      });
-      setOpen(false);
-      // Shown at once, before the reload, with any unsaved change to the
-      // others kept, as the form's changes are laid over what's saved.
-      queryClient.setQueryData<TeamEmail>(emailKey, (old) =>
-        old?.extraAddresses
-          ? { ...old, extraAddresses: withAdded(old.extraAddresses, added.extraAddress) }
-          : old,
-      );
-    },
-    onSettled: () => {
-      refreshAfterExtraAddress(queryClient, orgSlug, teamId);
-    },
-  });
-  // Errors about the address itself go under the field; others in an alert.
-  const fieldCodes = [
-    "invalid_address",
-    "already_listed",
-    "is_organization_member",
-    "domain_not_allowed",
-  ];
-  const fieldError =
-    problem ??
-    (add.error instanceof ApiError && fieldCodes.includes(add.error.code)
-      ? add.error.message
-      : undefined);
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        if (o) {
-          setAddress("");
-          setReceives(newAddressReceives);
-        }
-        setProblem(undefined);
-        add.reset();
-        setOpen(o);
-      }}
-      trigger={
-        <Button
-          size="sm"
-          icon={Plus}
-          disabled={full || noneAllowed(allowed)}
-          title={noneAllowed(allowed) ? noDomainsNote : undefined}
-        >
-          Add an address
-        </Button>
-      }
+    <AddExtraAddress
+      list={teamExtraAddresses(queryClient, orgSlug, teamId)}
+      send={(address) => addTeamExtraAddress(orgSlug, teamId, address, receives)}
+      allowed={allowed}
+      full={full}
       title={`Add an address to the ${teamName} Team’s email`}
       description="For a distribution list or shared mailbox with no Lookout Account. People who sign in should join the Team instead, so they can choose for themselves."
-      form={{
-        label: "Add an extra address",
-        onSubmit: () => {
-          const a = address.trim();
-          if (!/^[^\s@<>,]+@[^\s@<>,]+$/.test(a)) {
-            setProblem("Enter one email address, such as it-team@contoso.example.");
-            return;
-          }
-          const outside = domainProblem(allowed, a);
-          if (outside) {
-            setProblem(outside);
-            return;
-          }
-          setProblem(undefined);
-          add.mutate();
-        },
+      mailbox="it-team"
+      toldAbout="this Team’s email"
+      onOpen={() => {
+        setReceives(newAddressReceives);
       }}
-      footer={
-        <>
-          <DialogClose>
-            <Button>Cancel</Button>
-          </DialogClose>
-          <Button type="submit" variant="primary" loading={add.isPending} loadingLabel="Adding…">
-            Add address
-          </Button>
-        </>
-      }
     >
-      <div className="flex flex-col gap-4">
-        <Field label="Email address" help={allowedHelp(allowed)} error={fieldError}>
-          <Input
-            // Not type=email: the browser would refuse some addresses before
-            // the dialog could say why, in its own words.
-            inputMode="email"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={`it-team@${allowed.domains.at(0) ?? "contoso.example"}`}
-            value={address}
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-2 text-xs font-medium text-fg-2">It gets</legend>
+        {groups.map((g) => (
+          <Checkbox
+            key={g}
+            label={teamEmailGroupLabel[g]}
+            help={teamEmailGroupKinds[g]}
+            checked={receives[g]}
             onChange={(e) => {
-              setAddress(e.target.value);
-              setProblem(undefined);
+              setReceives({ ...receives, [g]: e.target.checked });
             }}
           />
-        </Field>
-        <fieldset className="flex flex-col gap-3">
-          <legend className="mb-2 text-xs font-medium text-fg-2">It gets</legend>
-          {groups.map((g) => (
-            <Checkbox
-              key={g}
-              label={teamEmailGroupLabel[g]}
-              help={teamEmailGroupKinds[g]}
-              checked={receives[g]}
-              onChange={(e) => {
-                setReceives({ ...receives, [g]: e.target.checked });
-              }}
-            />
-          ))}
-        </fieldset>
-        <Callout tone="info">
-          Lookout emails this address once now, to say it was added, what it will get and who can
-          remove it.
-        </Callout>
-        {fieldError === undefined && <ErrorAlert error={add.error} />}
-      </div>
-    </Dialog>
+        ))}
+      </fieldset>
+      <AddedNotice />
+    </AddExtraAddress>
   );
 }
