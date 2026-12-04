@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import type {
   MyOrganizationAdminEmail,
@@ -23,11 +23,8 @@ import {
 } from "../organizationAdminEmail";
 import type { StopSearch } from "../teamEmailStop";
 import {
-  Button,
   Callout,
   Card,
-  Dialog,
-  DialogClose,
   ErrorAlert,
   SAVE_TIMEOUT_MS,
   Skeleton,
@@ -38,6 +35,7 @@ import {
   withinTime,
   type SettingsFormState,
 } from "./ui";
+import { useStopLinkOutcome, useStopLinkTurnOff } from "./useStopLink";
 
 /** What each group is called in a sentence: "Turn off Needs attention emails as an Organization admin?" */
 const groupInSentence: Record<OrganizationAdminEmailGroup, string> = {
@@ -98,24 +96,13 @@ export function AsAnOrganizationAdmin({
 }) {
   const mine = useQuery(myOrganizationAdminEmailQuery(orgSlug));
   const saved = mine.data?.receives;
-  // The link is read once, when what the admin gets has loaded, and what
-  // it asked stays after it leaves the URL.
-  const linkKey = stopLink ? JSON.stringify([stopLink.as, stopLink.stop]) : undefined;
-  const [readLink, setReadLink] = useState<string>();
-  const [outcome, setOutcome] = useState<AdminStopOutcome>();
-  // The group the link named stays marked once the dialog closes, so the
-  // switch it changed, or didn't, is easy to find.
-  const [highlighted, setHighlighted] = useState<OrganizationAdminEmailGroup>();
-  if (stopLink && linkKey !== readLink && saved) {
-    const read = adminStopOutcome(stopLink, saved);
-    setReadLink(linkKey);
-    setOutcome(read);
-    setHighlighted("group" in read ? read.group : undefined);
-  }
-  const linkRead = useEffectEvent(() => onStopLinkRead?.());
-  useEffect(() => {
-    if (readLink !== undefined) linkRead();
-  }, [readLink]);
+  // The link is read once, when what the admin gets has loaded.
+  const { outcome, asked, dismiss } = useStopLinkOutcome(
+    stopLink && JSON.stringify([stopLink.as, stopLink.stop]),
+    stopLink && saved && (() => adminStopOutcome(stopLink, saved)),
+    onStopLinkRead,
+  );
+  const highlighted = asked && "group" in asked ? asked.group : undefined;
   return (
     <Card
       region
@@ -164,9 +151,7 @@ export function AsAnOrganizationAdmin({
               group={g}
               highlighted={g === highlighted}
               confirmStop={outcome?.kind === "confirm" && outcome.group === g}
-              onStopClosed={() => {
-                setOutcome(undefined);
-              }}
+              onStopClosed={dismiss}
             />
           ))}
         </ul>
@@ -191,17 +176,11 @@ export function AdminStopLinkForMember({
   orgName: string;
   onStopLinkRead?: () => void;
 }) {
-  const linkKey = stopLink ? JSON.stringify([stopLink.as, stopLink.stop]) : undefined;
-  const [readLink, setReadLink] = useState<string>();
-  const [outcome, setOutcome] = useState<AdminStopOutcome>();
-  if (stopLink && linkKey !== readLink) {
-    setReadLink(linkKey);
-    setOutcome(adminStopOutcome(stopLink, null));
-  }
-  const linkRead = useEffectEvent(() => onStopLinkRead?.());
-  useEffect(() => {
-    if (readLink !== undefined) linkRead();
-  }, [readLink]);
+  const { outcome } = useStopLinkOutcome(
+    stopLink && JSON.stringify([stopLink.as, stopLink.stop]),
+    stopLink && (() => adminStopOutcome(stopLink, null)),
+    onStopLinkRead,
+  );
   if (!outcome || outcome.kind === "confirm") return null;
   return <AdminStopLinkNote outcome={outcome} orgName={orgName} standalone />;
 }
@@ -302,24 +281,11 @@ function GroupRow({
   const receives = myAdminReceivesOf(form.values);
   const label = adminEmailGroupLabel[group];
   const switchOf = () => row.current?.querySelector<HTMLElement>('[role="switch"]');
-  /**
-   * Saves the stop link's group off at once, as the dialog was the
-   * question: an action, not a change of the form's, whose other changes
-   * on the page stay unsaved, for the bar. A save of the form under way
-   * ends first, so the two don't race, and this one is built from what it
-   * saved. The dialog stays open while it's sent, and says why if it
-   * fails. The person came from an email, so a toast says what stopped.
-   */
-  const turnOff = useMutation({
-    mutationFn: async () => {
-      // Each wait has a save's time limit, so a hang becomes a failure the
-      // dialog says, and it can be closed.
-      const saving = form.afterSave();
-      if (saving)
-        await withinTime(
-          saving.catch(() => false),
-          SAVE_TIMEOUT_MS,
-        );
+  // The stop link's Turn off. The person came from an email, so a toast
+  // says what stopped.
+  const stop = useStopLinkTurnOff({
+    form,
+    save: async () => {
       // What's saved now, after any save of the form, not the form's changes.
       const queryKey = myOrganizationAdminEmailQuery(orgSlug).queryKey;
       const now = queryClient.getQueryData<MyOrganizationAdminEmail>(queryKey);
@@ -333,7 +299,7 @@ function GroupRow({
       queryClient.setQueryData(queryKey, answer);
       return answer;
     },
-    onSuccess: () => {
+    onTurnedOff: () => {
       // The counts and the choices on the Email page, as after the form's save.
       void queryClient.invalidateQueries({
         queryKey: organizationAdminEmailQuery(orgSlug).queryKey,
@@ -345,30 +311,9 @@ function GroupRow({
       onStopClosed();
       toast.show({ title: `${label} as an Organization admin turned off.`, tone: "success" });
     },
+    onClose: onStopClosed,
+    switchOf,
   });
-  /** What had focus as the stop dialog opened, such as a dialog under it. */
-  const openedFrom = useRef<Element | null>(null);
-  /**
-   * Focus goes to the switch the dialog was about, as it closes, unless
-   * another dialog is open under it, such as "Leave without saving?": the
-   * switch is then behind that one, so focus goes back where it was in it.
-   */
-  const focusSwitch = (event: Event) => {
-    const target = switchOf();
-    const from = openedFrom.current;
-    openedFrom.current = null;
-    if (target?.closest("[aria-hidden=true], [inert]")) {
-      if (from instanceof HTMLElement && from.isConnected) {
-        event.preventDefault();
-        from.focus({ preventScroll: true });
-      }
-      return;
-    }
-    if (target) {
-      event.preventDefault();
-      target.focus({ preventScroll: true });
-    }
-  };
   return (
     <li
       ref={row}
@@ -379,43 +324,12 @@ function GroupRow({
         highlighted && "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]",
       )}
     >
-      {confirmStop && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            // Not while Turn off is sent: the dialog shows how that ends.
-            if (!open && !turnOff.isPending) onStopClosed();
-          }}
-          onOpenAutoFocus={() => {
-            openedFrom.current = document.activeElement;
-          }}
-          onCloseAutoFocus={focusSwitch}
-          title={`Turn off ${groupInSentence[group]} as an Organization admin?`}
-          description={stopDescription(group, orgName)}
-          footer={
-            <>
-              <DialogClose>
-                <Button disabled={turnOff.isPending}>Keep getting them</Button>
-              </DialogClose>
-              <Button
-                variant="primary"
-                loading={turnOff.isPending}
-                loadingLabel="Turning off…"
-                // Focus stays on it while it's sent, and after a failure.
-                keepFocus
-                onClick={() => {
-                  if (!turnOff.isPending) turnOff.mutate();
-                }}
-              >
-                Turn off
-              </Button>
-            </>
-          }
-        >
-          {/* Nothing until a try fails, so the dialog has no empty body. */}
-          {turnOff.error ? <ErrorAlert error={turnOff.error} /> : undefined}
-        </Dialog>
-      )}
+      {confirmStop &&
+        stop.dialog(
+          group,
+          `Turn off ${groupInSentence[group]} as an Organization admin?`,
+          stopDescription(group, orgName),
+        )}
       <div className="min-w-0">
         <span className="block text-[13.5px] font-semibold text-fg">{label}</span>
         <small className="block text-[12.5px] text-fg-2">{adminEmailGroupKinds[group]}</small>
