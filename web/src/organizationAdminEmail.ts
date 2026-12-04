@@ -14,7 +14,7 @@ import {
   setOrganizationAdminExtraAddress,
 } from "./api/queries";
 import type { SettingValues, SettingsPart } from "./components/ui";
-import { adminEmailGroups } from "./labels";
+import { adminEmailGroupByStoredName, adminEmailGroups } from "./labels";
 import type { StopSearch } from "./teamEmailStop";
 
 // The Notifications page's As an Organization admin card: the signed-in
@@ -67,13 +67,6 @@ export function myAdminEmailPart(
   };
 }
 
-/** Each group as an Organization admin's stop link names it, as the server stores it. */
-const stopGroups: Record<string, OrganizationAdminEmailGroup> = {
-  routine: "routine",
-  attention: "attention",
-  claim_requests: "claimRequests",
-};
-
 /** What the page does with an Organization admin's stop link. */
 export type AdminStopOutcome =
   /** Ask to confirm turning group off. */
@@ -96,7 +89,9 @@ export function adminStopOutcome(
   const stop = search.stop;
   // Only the link's own names: not a name every object has, such as toString.
   const group =
-    stop !== undefined && Object.hasOwn(stopGroups, stop) ? stopGroups[stop] : undefined;
+    stop !== undefined && Object.hasOwn(adminEmailGroupByStoredName, stop)
+      ? adminEmailGroupByStoredName[stop]
+      : undefined;
   if (group === undefined) return { kind: "invalid" };
   if (receives === null) return { kind: "not-admin" };
   if (!receives[group]) return { kind: "already-off", group };

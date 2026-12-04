@@ -31,7 +31,11 @@ import {
   teamEmailParts,
   teamEmailSettings,
 } from "../../notificationSettings";
-import { myAdminEmailPart, myAdminEmailSettings } from "../../organizationAdminEmail";
+import {
+  myAdminEmailPart,
+  myAdminEmailPartName,
+  myAdminEmailSettings,
+} from "../../organizationAdminEmail";
 import type { StopSearch } from "../../teamEmailStop";
 import {
   defaultEventKinds,
@@ -172,11 +176,11 @@ function NotificationSettings({
   const mine = useQuery(myTeamEmailQuery(orgSlug));
   // Only an Organization admin has choices of Organization admin email.
   const mineAsAdmin = useQuery({ ...myOrganizationAdminEmailQuery(orgSlug), enabled: admin });
-  // The Teams whose choices the save under way has saved, and whether the
-  // admin's own did, for the reload after: one for the form's life, added
-  // to and read only by the save.
-  const [savedTeams] = useState(() => new Set<string>());
-  const [savedAsAdmin] = useState(() => new Set<"saved">());
+  // What the save under way has saved, for the reload after: each Team
+  // whose choices saved, by its id, and the admin's own choices, by their
+  // part's name. One for the form's life, added to and read only by the
+  // save.
+  const [saved] = useState(() => new Set<string>());
   const form = useSettingsForm<SettingValues>({
     saved: {
       ...organizationDigestSettings(digest.data),
@@ -186,12 +190,12 @@ function NotificationSettings({
     parts: [
       organizationDigestPart(orgSlug),
       ...teamEmailParts(queryClient, orgSlug, mine.data, (teamId) => {
-        savedTeams.add(teamId);
+        saved.add(teamId);
       }),
       ...(admin
         ? [
             myAdminEmailPart(orgSlug, () => {
-              savedAsAdmin.add("saved");
+              saved.add(myAdminEmailPartName);
             }),
           ]
         : []),
@@ -202,10 +206,9 @@ function NotificationSettings({
     // Team digest's recipients; and if the admin's own choices saved, the
     // Email page's counts and choices of Organization admin email.
     onSettled: () => {
-      const teams = [...savedTeams];
-      savedTeams.clear();
-      const asAdmin = savedAsAdmin.has("saved");
-      savedAsAdmin.clear();
+      const asAdmin = saved.delete(myAdminEmailPartName);
+      const teams = [...saved];
+      saved.clear();
       return Promise.all([
         queryClient.invalidateQueries({
           queryKey: myTeamEmailQuery(orgSlug).queryKey,

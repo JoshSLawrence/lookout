@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -554,17 +554,10 @@ describe("The Email page's Organization admin email tab", () => {
     expect(within(dialog).getByRole("checkbox", { name: /Claim requests/ })).not.toBeChecked();
   });
 
-  // Each of the API's refusals of an address, with the server's own words
-  // (organizationAdminExtraFailure and extraAddressFailure, in
-  // server/internal/httpapi): those about the address under its field, the
-  // rest in the dialog.
+  // One refusal about the address, under its field, and one that isn't, in
+  // the dialog. Which codes go where is AddExtraAddress's, shared with the
+  // Team's and the Organization digest's extra addresses.
   it.each([
-    [
-      "invalid_address",
-      400,
-      "That isn't one email address of at most 254 characters, such as it-team@contoso.example.",
-      true,
-    ],
     [
       "already_listed",
       409,
@@ -572,33 +565,9 @@ describe("The Email page's Organization admin email tab", () => {
       true,
     ],
     [
-      "domain_not_allowed",
-      400,
-      "fabrikam.example isn't an allowed domain for Contoso. Ask an Organization admin to add it under Administration › Email.",
-      true,
-    ],
-    [
-      "is_organization_member",
-      409,
-      "lookout-admins@contoso.example is an Organization member. Make them an Organization admin instead, so they choose what they get for themselves.",
-      true,
-    ],
-    [
-      "rate_limited",
-      429,
-      "You've added 20 extra addresses in the last hour. Try again in 12 minutes.",
-      false,
-    ],
-    [
       "limit_reached",
       409,
       "Organization admin email can have 20 extra addresses. Remove one first, or use a distribution list.",
-      false,
-    ],
-    [
-      "no_allowed_domains",
-      409,
-      "Contoso has no allowed domains yet. Ask an Organization admin to set them under Administration › Email.",
       false,
     ],
   ] as const)("says why the API refused an address: %s", async (code, status, message, onField) => {
@@ -643,18 +612,16 @@ describe("The Email page's Organization admin email tab", () => {
       address: `list-${String(i)}@contoso.example`,
     }));
 
-  it("can add a 20th", async () => {
+  it("can add a 20th, but not a 21st", async () => {
     useAdmin(email(many(19)));
     const card = await openTab();
     expect(await within(card).findByRole("button", { name: "Add an address" })).toBeEnabled();
     expect(card).toHaveTextContent("19 of 20.");
-  });
-
-  it("can't add a 21st", async () => {
+    cleanup();
     useAdmin(email(many(20)));
-    const card = await openTab();
-    expect(await within(card).findByRole("button", { name: "Add an address" })).toBeDisabled();
-    expect(card).toHaveTextContent("20 of 20.");
+    const full = await openTab();
+    expect(await within(full).findByRole("button", { name: "Add an address" })).toBeDisabled();
+    expect(full).toHaveTextContent("20 of 20.");
   });
 
   it("can't add any while no domain is allowed, and says why", async () => {

@@ -590,12 +590,10 @@ func samples() []sample {
 		{"extra_address_added_rotation_binding", KindExtraAddressAdded, extraAddressRotationBinding},
 		// Footers (docs/design/email.md §3.8). A Team owner's Needs
 		// attention email, which says they're a Team owner, with its stop
-		// link as every Team member's sample has.
+		// link as every Team member's sample has. Every Organization
+		// admin's sample, such as check_failing_connection, has their
+		// footer, with its stop link for the email's group.
 		{"rotation_failed_team_owner", KindRotationFailed, rotationFailed},
-		// An Organization admin's footer, with its stop link for the
-		// email's group of Organization admin email, as every Organization
-		// admin's sample has.
-		{"check_failing_stop_link", KindCheckFailing, connFailing},
 		// Each kind of extra address, which gets only "Open Lookout": a
 		// Team's, with and without the Organization's Notification
 		// contact, on the Team digest, which leaves out its settings link;
@@ -609,10 +607,9 @@ func samples() []sample {
 		{"organization_digest_extra_address_contact", KindOrganizationDigest, extraAddressDigest()},
 		{"extra_address_added_contact", KindExtraAddressAdded, extraAddressAdded},
 		// Organization admin email's extra address: a failing connection,
-		// without and with the Notification contact, and the first notice,
-		// with the contact.
+		// without the Notification contact (the other _contact samples show
+		// its clause), and the first notice, with the contact.
 		{"check_failing_admin_address", KindCheckFailing, connFailing},
-		{"check_failing_admin_address_contact", KindCheckFailing, connFailing},
 		{"extra_address_added_organization_admins", KindExtraAddressAdded, extraAddressOrganizationAdmins},
 		// A claim request to one, which names the requester by role and
 		// leaves the justification to the Requests page.
@@ -640,7 +637,6 @@ var sampleWithContact = map[string]bool{
 	"orphan_reported_extra_address":             true,
 	"organization_digest_extra_address_contact": true,
 	"extra_address_added_contact":               true,
-	"check_failing_admin_address_contact":       true,
 	"extra_address_added_organization_admins":   true,
 }
 
@@ -795,7 +791,6 @@ var sampleReasons = map[string]Reason{
 	"organization_digest_extra_address_contact": {Kind: ReasonOrganizationDigestAddress},
 	// Organization admin email's extra address.
 	"check_failing_admin_address":             {Kind: ReasonOrganizationAdminAddress},
-	"check_failing_admin_address_contact":     {Kind: ReasonOrganizationAdminAddress},
 	"extra_address_added_organization_admins": {Kind: ReasonOrganizationAdminAddress},
 	"claim_request_submitted_admin_address":   {Kind: ReasonOrganizationAdminAddress},
 }

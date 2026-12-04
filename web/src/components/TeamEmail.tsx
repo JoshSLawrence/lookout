@@ -1,7 +1,7 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
-import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import {
   type ExtraAddressAllowedDomains,
@@ -37,16 +37,14 @@ import {
 } from "../notificationSettings";
 import { AddExtraAddress, AddedNotice } from "./AddExtraAddress";
 import { useRemoveExtraAddress, type ExtraAddressList } from "./useRemoveExtraAddress";
+import { useStopLinkOutcome, useStopLinkTurnOff } from "./useStopLink";
 import { stopOutcome, type StopOutcome, type StopSearch } from "../teamEmailStop";
 import {
-  Button,
   Callout,
   Card,
   Cell,
   Checkbox,
   DefinitionList,
-  Dialog,
-  DialogClose,
   ErrorAlert,
   Name,
   Pill,
@@ -100,24 +98,13 @@ export function YourTeamsEmail({
   const teams = mine.data?.teams;
   const timeZone = mine.data?.timeZone ?? "UTC";
   const owned = teams?.filter((t) => t.role === "owner") ?? [];
-  // The link is read once, when the Account's Teams have loaded, and what
-  // it asked stays after it leaves the URL.
-  const linkKey = stopLink ? JSON.stringify([stopLink.team, stopLink.stop]) : undefined;
-  const [readLink, setReadLink] = useState<string>();
-  const [outcome, setOutcome] = useState<StopOutcome>();
-  // The Team the link named stays marked once the dialog closes, so the
-  // switch it changed, or didn't, is easy to find.
-  const [highlighted, setHighlighted] = useState<string>();
-  if (stopLink && linkKey !== readLink && teams) {
-    const read = stopOutcome(stopLink, teams);
-    setReadLink(linkKey);
-    setOutcome(read);
-    setHighlighted(read && "team" in read ? read.team.team.id : undefined);
-  }
-  const linkRead = useEffectEvent(() => onStopLinkRead?.());
-  useEffect(() => {
-    if (readLink !== undefined) linkRead();
-  }, [readLink]);
+  // The link is read once, when the Account's Teams have loaded.
+  const { outcome, asked, dismiss } = useStopLinkOutcome(
+    stopLink && JSON.stringify([stopLink.team, stopLink.stop]),
+    stopLink && teams && (() => stopOutcome(stopLink, teams)),
+    onStopLinkRead,
+  );
+  const highlighted = asked && "team" in asked ? asked.team.team.id : undefined;
   return (
     <Card
       region
@@ -195,9 +182,7 @@ export function YourTeamsEmail({
                     ? outcome.group
                     : undefined
                 }
-                onStopClosed={() => {
-                  setOutcome(undefined);
-                }}
+                onStopClosed={dismiss}
               />
             ))}
           </ul>
@@ -333,24 +318,11 @@ function TeamEmailRow({
   const name = team.team.name;
   // Why its last Save didn't save it, under it, as the bar says too.
   const failed = form.errorOf(teamEmailPartName(name));
-  /**
-   * Saves a stop link's group off at once, as the dialog was the question:
-   * an action, not a change of the form's, whose other changes on the page
-   * stay unsaved, for the bar. A save of the form under way ends first, so
-   * the two don't race, and this one is built from what it saved. The
-   * dialog stays open while it's sent, and says why if it fails. The
-   * person came from an email, so a toast says what stopped.
-   */
-  const turnOff = useMutation({
-    mutationFn: async (group: TeamEmailGroup) => {
-      // Each wait has a save's time limit, so a hang becomes a failure the
-      // dialog says, and it can be closed.
-      const saving = form.afterSave();
-      if (saving)
-        await withinTime(
-          saving.catch(() => false),
-          SAVE_TIMEOUT_MS,
-        );
+  // A stop link's Turn off. The person came from an email, so a toast says
+  // what stopped.
+  const stop = useStopLinkTurnOff({
+    form,
+    save: async (group: TeamEmailGroup) => {
       const list = queryClient.getQueryData<MyTeamEmailList>(myTeamEmailQuery(orgSlug).queryKey);
       const now = list ? list.teams.find((t) => t.team.id === teamId) : team;
       // The Team has left the list meanwhile, as the Account has left it:
@@ -361,7 +333,7 @@ function TeamEmailRow({
         SAVE_TIMEOUT_MS,
       );
     },
-    onSuccess: (saved, group) => {
+    onTurnedOff: (saved, group) => {
       if (!saved) return;
       // Its counts of who gets the Team's email, as after the form's save.
       void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams", teamId] });
@@ -371,30 +343,9 @@ function TeamEmailRow({
         tone: "success",
       });
     },
+    onClose: () => onStopClosed?.(),
+    switchOf,
   });
-  /** What had focus as the stop dialog opened, such as a dialog under it. */
-  const openedFrom = useRef<Element | null>(null);
-  /**
-   * Focus goes to the switch the dialog was about, as it closes, unless
-   * another dialog is open under it, such as "Leave without saving?": the
-   * switch is then behind that one, so focus goes back where it was in it.
-   */
-  const focusSwitch = (event: Event) => {
-    const target = switchOf(confirmStop);
-    const from = openedFrom.current;
-    openedFrom.current = null;
-    if (target?.closest("[aria-hidden=true], [inert]")) {
-      if (from instanceof HTMLElement && from.isConnected) {
-        event.preventDefault();
-        from.focus({ preventScroll: true });
-      }
-      return;
-    }
-    if (target) {
-      event.preventDefault();
-      target.focus({ preventScroll: true });
-    }
-  };
   return (
     <li
       ref={row}
@@ -405,43 +356,12 @@ function TeamEmailRow({
         highlighted && "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]",
       )}
     >
-      {confirmStop && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            // Not while Turn off is sent: the dialog shows how that ends.
-            if (!open && !turnOff.isPending) onStopClosed?.();
-          }}
-          onOpenAutoFocus={() => {
-            openedFrom.current = document.activeElement;
-          }}
-          onCloseAutoFocus={focusSwitch}
-          title={`Turn off ${groupInSentence[confirmStop]} from the ${name} Team?`}
-          description={stopDescription({ ...team, receives }, confirmStop)}
-          footer={
-            <>
-              <DialogClose>
-                <Button disabled={turnOff.isPending}>Keep getting them</Button>
-              </DialogClose>
-              <Button
-                variant="primary"
-                loading={turnOff.isPending}
-                loadingLabel="Turning off…"
-                // Focus stays on it while it's sent, and after a failure.
-                keepFocus
-                onClick={() => {
-                  if (!turnOff.isPending) turnOff.mutate(confirmStop);
-                }}
-              >
-                Turn off
-              </Button>
-            </>
-          }
-        >
-          {/* Nothing until a try fails, so the dialog has no empty body. */}
-          {turnOff.error ? <ErrorAlert error={turnOff.error} /> : undefined}
-        </Dialog>
-      )}
+      {confirmStop &&
+        stop.dialog(
+          confirmStop,
+          `Turn off ${groupInSentence[confirmStop]} from the ${name} Team?`,
+          stopDescription({ ...team, receives }, confirmStop),
+        )}
       <div className={rowGrid}>
         {/* The Team's name, two lines at most, as its page has it whole
             (direction.md, Names); under it, its role's Pill, which never

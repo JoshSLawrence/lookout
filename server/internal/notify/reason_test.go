@@ -411,19 +411,25 @@ func extraAddressReasons(k Kind) []ReasonKind {
 // field that names who did something, such as SentBy or DecidedBy, at any
 // depth.
 func peopleNamedIn(v reflect.Value) []string {
+	return stringsIn(v, func(field string) bool { return strings.HasSuffix(field, "By") })
+}
+
+// stringsIn are the strings a sample's data holds, but empty ones, in any
+// field whose name matches, at any depth.
+func stringsIn(v reflect.Value, match func(field string) bool) []string {
 	var out []string
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		if !v.IsNil() {
-			out = append(out, peopleNamedIn(v.Elem())...)
+			out = append(out, stringsIn(v.Elem(), match)...)
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
 			f := v.Type().Field(i)
-			if f.Type.Kind() == reflect.String && strings.HasSuffix(f.Name, "By") && v.Field(i).String() != "" {
+			if f.Type.Kind() == reflect.String && match(f.Name) && v.Field(i).String() != "" {
 				out = append(out, v.Field(i).String())
 			}
-			out = append(out, peopleNamedIn(v.Field(i))...)
+			out = append(out, stringsIn(v.Field(i), match)...)
 		}
 	}
 	return out
@@ -433,16 +439,23 @@ func peopleNamedIn(v reflect.Value) []string {
 // extra address, a Team's, a Rotation binding's, the Organization digest's
 // or Organization admin email's, the first notices included, sent to one, with and without a
 // Notification contact, names no person, as the sample people and whoever
-// its data says did something, and links nowhere that needs a sign-in it
-// may not have: no "Manage your notifications", no settings, no stop link.
-// It carries a List-Unsubscribe header exactly when there's a contact.
+// its data says did something, quotes no justification, and links nowhere
+// that needs a sign-in it may not have: no "Manage your notifications", no
+// settings, no stop link. It carries a List-Unsubscribe header exactly
+// when there's a contact.
 func TestExtraAddressesGetNoPersonOrManageLink(t *testing.T) {
 	people := []string{"Alex Morgan", "Blake Chen", "Avery Operator", "Dana"}
+	// As a reader sees it: the HTML's entities and line breaks, and the
+	// text's wrapping, undone.
+	flat := func(part string) string {
+		return strings.Join(strings.Fields(html.UnescapeString(strings.ReplaceAll(part, "<br>", " "))), " ")
+	}
 	checked := map[ReasonKind]int{}
 	for _, s := range samples() {
 		for _, r := range extraAddressReasons(s.kind) {
 			for _, contact := range []string{"", sampleContact} {
 				names := append(slices.Clone(people), peopleNamedIn(reflect.ValueOf(s.data))...)
+				justifications := stringsIn(reflect.ValueOf(s.data), func(field string) bool { return field == "Justification" })
 				raw, err := json.Marshal(s.data)
 				if err != nil {
 					t.Fatal(err)
@@ -459,9 +472,17 @@ func TestExtraAddressesGetNoPersonOrManageLink(t *testing.T) {
 				}
 				checked[r]++
 				for _, part := range []string{msg.Subject, msg.Text, msg.HTML} {
+					read := flat(part)
 					for _, name := range names {
-						if strings.Contains(part, name) || strings.Contains(part, html.EscapeString(name)) {
+						if strings.Contains(read, name) {
 							t.Errorf("%s to a %s, contact %q, names %s", s.name, r, contact, name)
+						}
+					}
+					for _, j := range justifications {
+						// Its opening words, which a quote of it would have.
+						opening := strings.Fields(j)
+						if quote := strings.Join(opening[:min(len(opening), 8)], " "); strings.Contains(read, quote) {
+							t.Errorf("%s to a %s, contact %q, quotes its justification: %q", s.name, r, contact, quote)
 						}
 					}
 					for _, link := range []string{"Manage your notifications", "notifications?team=", "Change this digest", "/account#"} {
