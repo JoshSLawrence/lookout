@@ -13,7 +13,12 @@ import {
   organizationAdminEmailQuery,
   setMyOrganizationAdminEmail,
 } from "../api/queries";
-import { adminEmailGroupKinds, adminEmailGroupLabel, adminEmailGroups } from "../labels";
+import {
+  adminEmailGroupInSentence,
+  adminEmailGroupKinds,
+  adminEmailGroupLabel,
+  adminEmailGroups,
+} from "../labels";
 import {
   adminStopOutcome,
   myAdminEmailKey,
@@ -36,13 +41,6 @@ import {
   type SettingsFormState,
 } from "./ui";
 import { useStopLinkOutcome, useStopLinkTurnOff } from "./useStopLink";
-
-/** What each group is called in a sentence: "Turn off Needs attention emails as an Organization admin?" */
-const groupInSentence: Record<OrganizationAdminEmailGroup, string> = {
-  routine: "Routine updates",
-  attention: "Needs attention emails",
-  claimRequests: "Claim requests",
-};
 
 /** When a group's emails go, ending "…every Organization admin of Contoso when". */
 const groupWhen: Record<OrganizationAdminEmailGroup, string> = {
@@ -242,7 +240,7 @@ export function AdminStopLinkNote({
         <Callout
           tone="info"
           role="status"
-          title={`You’ve already turned off ${groupInSentence[outcome.group]} as an Organization admin`}
+          title={`You’ve already turned off ${adminEmailGroupInSentence[outcome.group]} as an Organization admin`}
         >
           <p>Nothing changed. Its switch is below, if you want them back.</p>
         </Callout>
@@ -327,7 +325,7 @@ function GroupRow({
       {confirmStop &&
         stop.dialog(
           group,
-          `Turn off ${groupInSentence[group]} as an Organization admin?`,
+          `Turn off ${adminEmailGroupInSentence[group]} as an Organization admin?`,
           stopDescription(group, orgName),
         )}
       <div className="min-w-0">

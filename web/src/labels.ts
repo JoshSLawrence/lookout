@@ -66,6 +66,20 @@ export const adminEmailGroupLabel: Record<OrganizationAdminEmailGroup, string> =
   claimRequests: "Claim requests",
 };
 
+/** How each group of Organization admin email reads in a sentence: "Turn off Needs attention emails as an Organization admin?" */
+export const adminEmailGroupInSentence: Record<OrganizationAdminEmailGroup, string> = {
+  routine: "Routine updates",
+  attention: "Needs attention emails",
+  claimRequests: "Claim requests",
+};
+
+/** Each group of Organization admin email by the name the server stores, as in a stop link or the audit log. */
+export const adminEmailGroupByStoredName: Record<string, OrganizationAdminEmailGroup> = {
+  routine: "routine",
+  attention: "attention",
+  claim_requests: "claimRequests",
+};
+
 /** What each group of Organization admin email holds, in a sentence. */
 export const adminEmailGroupKinds: Record<OrganizationAdminEmailGroup, string> = {
   routine: "Lookout rotated a connection’s client secret.",
@@ -109,13 +123,6 @@ const teamEmailGroupInSentence: Record<string, string> = {
 const adminEmailGroupName: Record<string, string> = {
   routine: "Routine updates",
   attention: "Needs attention",
-  claim_requests: "Claim requests",
-};
-
-/** How each group of Organization admin email reads in a sentence. */
-const adminEmailGroupInSentence: Record<string, string> = {
-  routine: "Routine updates",
-  attention: "Needs attention emails",
   claim_requests: "Claim requests",
 };
 
@@ -1029,7 +1036,11 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return s`Removed ${text(d, "address")} from ${adminEmailWords(text(d, "address"))}`;
     case "organization.admin_email_opt_out_changed": {
       const group = text(d, "group");
-      return `Turned ${d.receiving === true ? "on" : "off"} ${adminEmailGroupInSentence[group] ?? group} as an Organization admin`;
+      const known = Object.hasOwn(adminEmailGroupByStoredName, group)
+        ? adminEmailGroupByStoredName[group]
+        : undefined;
+      const words = known ? adminEmailGroupInSentence[known] : group;
+      return `Turned ${d.receiving === true ? "on" : "off"} ${words} as an Organization admin`;
     }
     case "note.edited":
       if (text(d, "bindingId")) {
