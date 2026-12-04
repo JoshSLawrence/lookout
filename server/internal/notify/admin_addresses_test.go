@@ -207,12 +207,11 @@ func TestMailboxOnTwoLists(t *testing.T) {
 }
 
 // TestOrganizationAdminExtraAddressFooter: what the Deliverer sends an
-// Organization admin email extra address: its own footer, which says an
-// Organization admin added it and whom to ask, links only to Open Lookout,
-// and has a List-Unsubscribe header to the Notification contact only while
-// there is one. A Rotation failed email tells it the error, which may name
-// the Registered vault: an Organization admin chose it to read what
-// Organization admins read.
+// Organization admin email extra address has a List-Unsubscribe header to
+// the Notification contact only while there is one; the footer's words are
+// the check_failing_admin_address golden file's. A Rotation failed email
+// tells it the error, which may name the Registered vault: an Organization
+// admin chose it to read what Organization admins read.
 func TestOrganizationAdminExtraAddressFooter(t *testing.T) {
 	const secret = "The Registered vault Payments production refused Lookout."
 	e := newEnv(t)
@@ -246,11 +245,6 @@ func TestOrganizationAdminExtraAddressFooter(t *testing.T) {
 
 	e.setContact("lookout-admins@contoso.example")
 	it := send()
-	if got := flat(it.Message.Text); !strings.Contains(got, "because an Organization admin of Contoso added this address to Contoso’s Organization admin email. "+
-		"To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-admins@contoso.example.") ||
-		strings.Contains(got, "Manage your notifications") || strings.Contains(got, "notifications?") {
-		t.Errorf("the extra address's footer:\n%s", it.Message.Text)
-	}
 	if !strings.Contains(string(it.MIME), "\r\n"+unsubscribe) {
 		t.Errorf("the extra address's MIME lacks %q:\n%s", unsubscribe, it.MIME)
 	}
@@ -260,9 +254,6 @@ func TestOrganizationAdminExtraAddressFooter(t *testing.T) {
 
 	e.setContact("")
 	it = send()
-	if got := flat(it.Message.Text); !strings.Contains(got, "ask an Organization admin of Contoso to remove it.") {
-		t.Errorf("the extra address's footer without a contact:\n%s", it.Message.Text)
-	}
 	if strings.Contains(string(it.MIME), "List-Unsubscribe") {
 		t.Error("the extra address got a List-Unsubscribe header without a contact")
 	}

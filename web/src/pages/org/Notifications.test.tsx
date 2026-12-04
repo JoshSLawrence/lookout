@@ -2014,15 +2014,9 @@ describe("As an Organization admin", () => {
       expect(sent).toEqual([]);
     });
 
+    // Which links Lookout can't read is adminStopOutcome's (teamEmailStop.test.ts).
     it.each([
-      ["a group Lookout doesn't have", stopLink("everything"), "Lookout can’t read that link"],
       ["a Team's group", stopLink("digest"), "Lookout can’t read that link"],
-      ["a name every object has", stopLink("toString"), "Lookout can’t read that link"],
-      [
-        "no group",
-        "/o/contoso/notifications?as=organization-admin",
-        "Lookout can’t read that link",
-      ],
       [
         "a group already off",
         stopLink("routine"),

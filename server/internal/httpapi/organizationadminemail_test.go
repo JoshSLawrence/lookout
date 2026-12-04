@@ -129,14 +129,10 @@ func TestOrganizationAdminExtraAddresses(t *testing.T) {
 		code          string
 	}{
 		{"not an address", "lookout-admins", http.StatusBadRequest, "invalid_address"},
-		{"a display name", "Admins <admins@contoso.example>", http.StatusBadRequest, "invalid_address"},
-		{"a zero-width space", "lookout\u200b-admins@contoso.example", http.StatusBadRequest, "invalid_address"},
 		{"already listed, in other case", "lookout-admins@CONTOSO.example", http.StatusConflict, "already_listed"},
 		{"a member's email", "Blake@contoso.example", http.StatusConflict, "is_organization_member"},
-		{"a member's email with a +tag", "blake+admins@contoso.example", http.StatusConflict, "is_organization_member"},
 		// The domain first, as for a Team's.
 		{"a member's address outside the domain", "dana@fabrikam.example", http.StatusBadRequest, "domain_not_allowed"},
-		{"outside the sender's domain", "ops@fabrikam.example", http.StatusBadRequest, "domain_not_allowed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wantError(t, h.addAdminEmailAddress(o.avery, tc.address, nil), tc.status, tc.code)

@@ -298,7 +298,7 @@ Outside the card, 12/18 `fg-3`, two lines:
 | The Organization digest's extra address | "…added this address to the Organization digest. To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-admins@contoso.example." | Open Lookout |
 | Organization admin email's extra address | "…added this address to Contoso’s Organization admin email. To stop these emails, ask an Organization admin of Contoso to remove it, or write to lookout-admins@contoso.example." | Open Lookout |
 
-The samples show each: `heads_up` (a Team member), `rotation_failed_team_owner`, `check_failing_stop_link` (an Organization admin, as every Organization admin's sample is), `team_digest_extra_address` and `…_contact`, `rotated_forced` and `rotated_extra_address_contact`, `orphan_reported_extra_address`, `organization_digest_extra_address` and `…_contact`, `check_failing_admin_address` and `…_contact`, `claim_request_submitted_admin_address`, and the first notices `extra_address_added`, `extra_address_added_contact` and `extra_address_added_organization_admins`.
+The samples show each: `heads_up` (a Team member), `rotation_failed_team_owner`, `check_failing_connection` (an Organization admin, as every Organization admin's sample is), `team_digest_extra_address` and `…_contact`, `rotated_forced` and `rotated_extra_address_contact`, `orphan_reported_extra_address`, `organization_digest_extra_address` and `…_contact`, `check_failing_admin_address`, `claim_request_submitted_admin_address`, and the first notices `extra_address_added`, `extra_address_added_contact` and `extra_address_added_organization_admins`.
 
 ### 3.9 Plain-text part
 

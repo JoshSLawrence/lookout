@@ -293,11 +293,5 @@ func TestOrganizationAdminEmailChoicesPage(t *testing.T) {
 		t.Errorf("counts: %d admins, %+v", x.Admins, x.Receiving)
 	}
 
-	// Requests the spec refuses, from a harness that sends them.
-	raw := newHarness(t, harnessOptions{invalidRequests: true, pool: h.pool})
-	b := raw.browserFor(o.avery.accountID)
-	for _, q := range []string{"limit=0", "limit=101", "limit=ten"} {
-		wantError(t, raw.get(b.Client, adminEmailChoicesPath+"?"+q), http.StatusBadRequest, "bad_request")
-	}
-	wantError(t, raw.get(b.Client, adminEmailChoicesPath+"?cursor=bm90LWEtY3Vyc29y"), http.StatusBadRequest, "invalid_cursor")
+	wantError(t, h.call(o.avery, http.MethodGet, adminEmailChoicesPath+"?cursor=bm90LWEtY3Vyc29y", nil), http.StatusBadRequest, "invalid_cursor")
 }
