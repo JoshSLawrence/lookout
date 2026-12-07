@@ -9,7 +9,7 @@
 # `docker compose --file compose.go-test.yaml down` does.
 services:
   go-test-postgres:
-    image: postgres:17.12-trixie@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
+    image: postgres:17.12-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     # What the tests rely on keeps its default: some check that their commits
     # still wait for the log to be written (dbtest.CheckServerSettings).
     #
