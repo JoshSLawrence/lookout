@@ -41,7 +41,7 @@ import (
 // to it less than an hour ago, Graph gets a token with the previous one
 // (Connection.Fallback), which it uses for azure.FallbackTokenFor at most.
 type Graph struct {
-	// HTTPClient makes every request. Nil means a client with a
+	// HTTPClient makes every request. Nil means azure.HTTPClient with a
 	// 30-second timeout.
 	HTTPClient *http.Client
 	// LoginBaseURL is the Entra authority. Empty means
@@ -115,7 +115,7 @@ const (
 func (g *Graph) client() *http.Client {
 	c := g.HTTPClient
 	if c == nil {
-		c = &http.Client{Timeout: graphTimeout}
+		c = azure.HTTPClient(graphTimeout)
 	}
 	// A redirect would take the email, and, within the host, the token with it.
 	return azure.RefuseRedirects(c)
