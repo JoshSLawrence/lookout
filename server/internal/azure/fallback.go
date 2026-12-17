@@ -111,12 +111,12 @@ func (r TokenRequest) ask(ctx context.Context, secret logging.Secret) (*oauth2.T
 	return tok, tokenError(err)
 }
 
-// SecretClient is a copy of c, or of the default client, for requests that send
-// or receive a secret: it follows no redirect, and closes each request's
-// connection once it's answered. Otherwise net/http writes what came past the end
-// of the answer to the standard logger as it reads the idle connection, and
-// that may be what was sent. Such requests are rare, so connecting anew for each
-// costs little.
+// SecretClient is a copy of c, or of a client with HTTPClient's transport and no
+// timeout, for requests that send or receive a secret: it follows no redirect,
+// and closes each request's connection once it's answered. Otherwise net/http
+// writes what came past the end of the answer to the standard logger as it
+// reads the idle connection, and that may be what was sent. Such requests are
+// rare, so connecting anew for each costs little.
 func SecretClient(c *http.Client) *http.Client {
 	out := RefuseRedirects(c)
 	out.Transport = closing{out.Transport}
@@ -129,17 +129,17 @@ type closing struct{ base http.RoundTripper }
 func (t closing) RoundTrip(req *http.Request) (*http.Response, error) {
 	base := t.base
 	if base == nil {
-		base = http.DefaultTransport
+		base = transport
 	}
 	req = req.Clone(req.Context())
 	req.Close = true
 	return base.RoundTrip(req)
 }
 
-// RefuseRedirects is a copy of c, or of the default client, that follows no
+// RefuseRedirects is a copy of c, or of a zero client, that follows no
 // redirect (tokenerr.RefuseRedirect).
 func RefuseRedirects(c *http.Client) *http.Client {
-	out := http.Client{}
+	var out http.Client
 	if c != nil {
 		out = *c
 	}
