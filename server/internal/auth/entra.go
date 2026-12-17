@@ -82,7 +82,7 @@ func NewEntra(cfg config.Config) *Entra {
 		clientID:     cfg.SignInClientID,
 		clientSecret: cfg.SignInClientSecret.Reveal(),
 		redirectURI:  cfg.SignInRedirectURI(),
-		httpClient:   &http.Client{Timeout: entraHTTPTimeout},
+		httpClient:   azure.HTTPClient(entraHTTPTimeout),
 	}
 }
 

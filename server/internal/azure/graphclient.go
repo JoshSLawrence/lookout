@@ -45,8 +45,7 @@ type GraphOptions struct {
 	// GraphURL is the Microsoft Graph endpoint, with its version. Default
 	// https://graph.microsoft.com/v1.0.
 	GraphURL string
-	// HTTPClient makes every request. Default: one with a 60-second
-	// timeout.
+	// HTTPClient makes every request. Default: HTTPClient(time.Minute).
 	HTTPClient *http.Client
 	// Metrics, if set, counts throttling, and tokens got with a connection's
 	// previous client secret, which Log, if set, records too.
@@ -88,7 +87,7 @@ func NewGraphClient(opts GraphOptions) *GraphClient {
 	opts.AuthorityURL = strings.TrimSuffix(opts.AuthorityURL, "/")
 	opts.GraphURL = strings.TrimSuffix(opts.GraphURL, "/")
 	if opts.HTTPClient == nil {
-		opts.HTTPClient = &http.Client{Timeout: time.Minute}
+		opts.HTTPClient = HTTPClient(time.Minute)
 	}
 	// Graph never redirects these calls, and Go sends the token on to another
 	// port, scheme or subdomain of the host that does.

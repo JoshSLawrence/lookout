@@ -2,7 +2,7 @@
 # `mise tasks` lists the tasks. Scripts longer than a line live in mise-tasks/.
 
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 node = "26.13.1"
 pnpm = "12.21.0"
 uv = "0.13.8"

@@ -60,7 +60,9 @@ flowchart LR
 
 Both `api` and `worker` call out to `login.microsoftonline.com`,
 `graph.microsoft.com` and each Key Vault (`https://<name>.vault.azure.net`)
-over HTTPS. Nothing calls in to Lookout except browsers.
+over HTTPS. Nothing calls in to Lookout except browsers. Lookout keeps these
+connections open, checks each one every 15 seconds, and replaces one that
+stops answering within about 30 seconds.
 
 Each server process serves `GET /healthz` (the process is up), `GET /readyz`
 (it can query Postgres, and isn't stopping: see

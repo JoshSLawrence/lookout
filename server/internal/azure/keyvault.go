@@ -375,8 +375,8 @@ type KeyVaultOptions struct {
 	// https://login.microsoftonline.com.
 	AuthorityURL string
 	// HTTPClient makes every request to a vault. It must not follow
-	// redirects. Default: one with a 30-second timeout that never follows
-	// them.
+	// redirects. Default: HTTPClient(30 * time.Second), made to never
+	// follow them.
 	HTTPClient *http.Client
 	// TokenHTTPClient makes token requests. Default: HTTPClient.
 	TokenHTTPClient *http.Client
@@ -416,7 +416,7 @@ func NewKeyVaultClient(opts KeyVaultOptions) *KeyVaultClient {
 	}
 	opts.AuthorityURL = strings.TrimSuffix(opts.AuthorityURL, "/")
 	if opts.HTTPClient == nil {
-		opts.HTTPClient = &http.Client{Timeout: 30 * time.Second}
+		opts.HTTPClient = HTTPClient(30 * time.Second)
 	}
 	// Never follow redirects, whatever client the caller gave.
 	c := *opts.HTTPClient
