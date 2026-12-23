@@ -102,14 +102,18 @@ test("an Invitation's role is chosen, can be changed, and is what the invitee ge
   await change("Make Organization admin", "Organization admin");
   await expect(cellUnder(row, "Role")).toHaveText("Organization admin");
 
-  // On a phone the role is under the address, and nothing scrolls sideways.
+  // On a tablet the table scrolls sideways, and the row's actions stay in view.
   const wide = page.viewportSize() ?? { width: 1280, height: 720 };
+  const more = row.getByRole("button", { name: /^More actions for / });
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(page.getByRole("columnheader", { name: "Role" })).toBeVisible();
+  await expect(more).toBeInViewport({ ratio: 1 });
+
+  // On a phone the role is under the address, and nothing scrolls sideways.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("columnheader", { name: "Role" })).toHaveCount(0);
   await expect(row.getByText("Organization admin", { exact: true })).toBeVisible();
-  await expect(row.getByRole("button", { name: /^More actions for / })).toBeInViewport({
-    ratio: 1,
-  });
+  await expect(more).toBeInViewport({ ratio: 1 });
   await page.setViewportSize(wide);
 
   // Dana sees the role before she accepts, and gets it.

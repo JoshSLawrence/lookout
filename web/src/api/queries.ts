@@ -889,8 +889,8 @@ const invitationRows: PagedRows<InvitationList, Invitation> = {
 
 /**
  * Puts an Invitation, as the API answered it, in place in every cached page
- * of the Invitations tab that has it (patchPagedLists): after Resend, a role change or
- * Revoke, which are the person's own changes.
+ * of the Invitations tab that has it (patchPagedLists): after Resend, a role
+ * change or Revoke, which are the person's own changes.
  */
 export function patchListedInvitation(
   queryClient: QueryClient,

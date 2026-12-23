@@ -154,6 +154,26 @@ func TestInvitationToBeAnOrganizationAdmin(t *testing.T) {
 	}
 }
 
+// An Account that became a member some other way before accepting keeps the
+// role it has: an Invitation to be an Organization admin doesn't change it.
+func TestAdminInvitationAcceptedByAMember(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	org := h.createOrg(avery, "Contoso", "contoso")
+	inv := h.invite(avery, "contoso", invitee.UPN)
+	wantStatus(t, h.setInvitationRole(avery, "contoso", inv.Id, api.RoleAdmin), http.StatusOK)
+	dana := h.signedIn("invitee")
+	h.exec(`INSERT INTO organization_members (organization_id, account_id, role) VALUES ($1, $2, 'member')`, org.Id, dana.accountID)
+
+	res := h.accept(dana, inv.Id)
+	wantStatus(t, res, http.StatusOK)
+	if m := decode[api.MyOrganization](t, res); m.Role != api.RoleMember {
+		t.Errorf("accepted as %s, want still a member", m.Role)
+	}
+	wantStatus(t, h.get(dana.Client, "/api/v1/orgs/contoso/members"), http.StatusForbidden)
+}
+
 // Changing the role a pending Invitation gives changes only that, emails no
 // one, and is audited. Accepting then gives the new role, after which the
 // Invitation's role can't be changed.

@@ -810,8 +810,15 @@ const statusTones: Record<Invitation["status"], PillTone> = {
 
 function invitationColumns(compact: boolean): Column[] {
   return compact
-    ? ["Email", { label: "Actions", kind: "actions" }]
-    : ["Email", "Role", "Status", "Invited by", "Expires", { label: "Actions", kind: "actions" }];
+    ? ["Email", { label: "Actions", kind: "actions", className: stickyActionsHead }]
+    : [
+        "Email",
+        "Role",
+        "Status",
+        "Invited by",
+        "Expires",
+        { label: "Actions", kind: "actions", className: stickyActionsHead },
+      ];
 }
 
 /**
@@ -1089,7 +1096,7 @@ function InvitationRow({
           </Cell>
         </>
       )}
-      <Cell actions>
+      <Cell actions className={stickyActions}>
         {open && (
           <InvitationActions
             invitation={inv}
@@ -1128,7 +1135,10 @@ function InvitationActions({
   onRole: (role: Role) => void;
   onRevoke: () => void;
 }) {
-  const to: Role = inv.role === "admin" ? "member" : "admin";
+  const other: Role = inv.role === "admin" ? "member" : "admin";
+  // The role the menu gives, fixed as it opens, so a reload under it can't
+  // change what's sent.
+  const [to, setTo] = useState(other);
   const [revoking, setRevoking] = useState(false);
   const revoked = useRef(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -1148,6 +1158,9 @@ function InvitationActions({
       <DropdownMenu
         align="end"
         label={menuLabel}
+        onOpenChange={(open) => {
+          if (open) setTo(other);
+        }}
         trigger={
           <Button
             ref={menuButton}
