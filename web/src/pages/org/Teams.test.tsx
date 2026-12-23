@@ -5,7 +5,7 @@ import { HttpResponse, http } from "msw/http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AccountSummary, Member, OwnershipTransfer, Team, TeamMember } from "../../api/client";
-import { memberQuery } from "../../api/queries";
+import { appRegistrationSummaryQuery, memberQuery } from "../../api/queries";
 import { contoso, fabrikam, handlers, summary, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -51,7 +51,7 @@ function account(a: { id: string; displayName: string }): AccountSummary {
 /** What member search finds: everyone, as these tests search. */
 const everyone = { accounts: [account(avery), account(blake), account(dana)] };
 
-/** What the Team page loads besides the Team and its members: At a glance and its tab counts. */
+/** What the Team page loads besides the Team and its members: what needs someone and its tab counts. */
 function teamPageExtras() {
   return [
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
@@ -1285,29 +1285,22 @@ describe("Teams", () => {
     server.use(counts);
   }
 
-  /** What an element shows on screen, leaving out what only screen readers get. */
-  function visibleText(el: Element | null): string {
-    if (!el) return "";
-    const copy = el.cloneNode(true) as HTMLElement;
-    for (const hidden of copy.querySelectorAll(".sr-only")) hidden.remove();
-    return copy.textContent;
+  /** The Team page's header, once the Team loads. */
+  async function teamHeader() {
+    const title = await screen.findByRole("heading", { level: 1, name: "Payments" });
+    const header = title.closest("header");
+    if (!header) throw new Error("The Team's name isn't in a header");
+    return header;
   }
 
-  /** The Team page's At a glance strip, as term and value pairs as they show, once its counts load. */
-  async function atAGlance() {
-    const card = await screen.findByRole("region", { name: "Payments at a glance" });
-    await waitFor(() => {
-      expect(within(card).queryByText("Loading…")).toBeNull();
-    });
-    return {
-      card,
-      rows: within(card)
-        .getAllByRole("term")
-        .map((dt) => [dt.textContent, visibleText(dt.nextElementSibling)]),
-    };
+  /** Expects nothing between the header and the tabs. */
+  function expectTabsAfter(header: HTMLElement) {
+    expect(header.nextElementSibling).toContainElement(
+      screen.getByRole("tablist", { name: "Team" }),
+    );
   }
 
-  it("shows the Team in numbers, from one count of its own", async () => {
+  it("says in its header what needs someone, from one count of its own, and leaves the other counts out", async () => {
     const asked: URLSearchParams[] = [];
     serveTeamPage(
       handlers.appRegistrationSummary(
@@ -1336,130 +1329,90 @@ describe("Teams", () => {
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
 
-    const { card, rows } = await atAGlance();
-    // Its members, its app registrations and when it was created are the
-    // tabs' counts and the header's.
-    expect(rows).toEqual([
-      ["Partially managed", "6"],
-      ["Expired, unmanaged", "14 · 19%"],
-      ["Expiring in 30 days, unmanaged", "3 · 12%"],
-      ["Unmanaged client secrets", "20 · 80%"],
-      ["Exempt client secrets", "3"],
-      ["Rotating in 30 days", "4"],
-      ["Superseded, still working", "2"],
-    ]);
-    expect(asked.map(String)).toEqual([`teamId=${payments.id}&expiringWithinDays=30`]);
-    // Between the header and the tabs, as it's said of the page whichever
-    // tab is open, and not in a rail.
-    expect(
-      card.compareDocumentPosition(screen.getByRole("tablist", { name: "Team" })) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(card.closest("aside")).toBeNull();
-
-    // Coverage, so uncoloured, linking to the list of them.
-    const partial = within(card).getByRole("link", {
-      name: "6 app registrations Partially managed, of 27 claimed",
-    });
-    const exempt = within(card).getByRole("link", { name: "3 exempt client secrets" });
-    expect(exempt).toHaveAttribute(
-      "href",
-      `/o/contoso/app-registrations?teamId=${payments.id}&hasExemptClientSecrets=true`,
-    );
-    expect(partial).toHaveAttribute(
-      "href",
-      `/o/contoso/app-registrations?teamId=${payments.id}&management=%5B%22partially_managed%22%5D`,
-    );
-    expect(partial.querySelector("svg")).toBeNull();
-
+    const header = await teamHeader();
     // 14 of 73 is 19%: Many, in red with the octagon, and the words say so too.
-    const expired = within(card).getByRole("link", {
-      name: /^14 expired unmanaged client secrets/,
+    const expired = await within(header).findByRole("link", {
+      name: "14 expired unmanaged client secrets, 19% of 73, many, on 9 app registrations",
     });
-    expect(expired).toHaveAccessibleName(
-      "14 expired unmanaged client secrets, 19% of 73, many, on 9 app registrations",
-    );
+    expect(expired).toHaveTextContent("14 · 19%");
+    expect(expired.parentElement).toHaveTextContent(/Expired, unmanaged$/);
     expect(expired).toHaveAttribute(
       "href",
       `/o/contoso/app-registrations?teamId=${payments.id}&hasExpiredUnmanagedClientSecrets=true`,
     );
     expect(expired.querySelector(".text-danger-soft-fg, .bg-danger-soft")).not.toBeNull();
     // 3 of the 25 active is 12%: Many too, though 3 of all 73 isn't.
-    const expiring = within(card).getByRole("link", {
-      name: /^3 unmanaged client secrets expiring within 30 days/,
+    const expiring = within(header).getByRole("link", {
+      name: "3 unmanaged client secrets expiring within 30 days, 12% of 25 active, many, on 2 app registrations",
     });
-    expect(expiring).toHaveAccessibleName(
-      "3 unmanaged client secrets expiring within 30 days, 12% of 25 active, many, on 2 app registrations",
-    );
+    expect(expiring).toHaveTextContent("3 · 12%");
+    expect(expiring.parentElement).toHaveTextContent(/Expiring in 30 days, unmanaged$/);
     expect(expiring.querySelector(".text-danger-soft-fg, .bg-danger-soft")).not.toBeNull();
     expect(expiring).toHaveAttribute(
       "href",
       `/o/contoso/app-registrations?teamId=${payments.id}&unmanagedExpiringWithinDays=30&sort=nextExpiry`,
     );
+    expect(asked.map(String)).toEqual([`teamId=${payments.id}&expiringWithinDays=30`]);
+
+    // The five that need nobody now aren't on the page.
+    const main = screen.getByRole("main");
+    for (const gone of [
+      /Partially managed/,
+      /Unmanaged client secrets/,
+      /Exempt client secrets/,
+      /Rotating in/,
+      /Superseded/,
+    ]) {
+      expect(within(main).queryByText(gone)).toBeNull();
+    }
+    expectTabsAfter(header);
   });
 
-  it("links what Lookout rotates itself to its lists, uncoloured", async () => {
+  it("says only the count that's above zero", async () => {
     serveTeamPage(
       handlers.appRegistrationSummary(
         summary({
-          clientSecrets: { superseded: 1 },
-          appRegistrations: { withSuperseded: 1, withRotating: 3 },
-          rotationBindings: { total: 5, rotating: 4 },
+          clientSecrets: { total: 44, expiredUnmanaged: 1, active: 43 },
+          appRegistrations: { total: 18, withExpiredUnmanaged: 1 },
         }),
       ),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const { card } = await atAGlance();
-    const rotating = within(card).getByRole("link", {
-      name: "4 Rotation bindings rotating within 30 days, on 3 app registrations",
-    });
-    expect(rotating).toHaveAttribute(
-      "href",
-      `/o/contoso/app-registrations?teamId=${payments.id}&rotatingWithinDays=30`,
-    );
-    const superseded = within(card).getByRole("link", {
-      name: "1 superseded client secret still working, on 1 app registration",
-    });
-    expect(superseded).toHaveAttribute(
-      "href",
-      `/o/contoso/app-registrations?teamId=${payments.id}&hasSupersededClientSecrets=true`,
-    );
-    for (const link of [rotating, superseded]) expect(link.querySelector("svg")).toBeNull();
+    const header = await teamHeader();
+    expect(await within(header).findByText("Expired, unmanaged")).toBeInTheDocument();
+    expect(within(header).queryByText("Expiring in 30 days, unmanaged")).toBeNull();
   });
 
-  it("shows a Team with nothing expired as a plain 0", async () => {
-    serveTeamPage(
+  it.each([
+    [
+      "with nothing expired or expiring",
       handlers.appRegistrationSummary(
-        summary({ clientSecrets: { total: 44 }, appRegistrations: { total: 18 } }),
+        summary({
+          clientSecrets: { total: 44, active: 44, unmanagedActive: 9 },
+          appRegistrations: { total: 18, partiallyManaged: 4 },
+        }),
       ),
-    );
-    renderApp(`/o/contoso/teams/${payments.id}`);
-    const { card, rows } = await atAGlance();
-    expect(rows).toEqual([
-      ["Partially managed", "0"],
-      ["Expired, unmanaged", "0"],
-      ["Expiring in 30 days, unmanaged", "0"],
-      ["Unmanaged client secrets", "0"],
-      ["Exempt client secrets", "0"],
-      ["Rotating in 30 days", "0"],
-      ["Superseded, still working", "0"],
-    ]);
-    expect(within(card).queryByRole("link")).toBeNull();
-  });
-
-  it("shows a dash for each count it couldn't get", async () => {
-    serveTeamPage(
+    ],
+    [
+      "when its count fails",
       http.get("*/api/v1/orgs/:orgSlug/app-registration-summary", () =>
         HttpResponse.json(
           { code: "bad_request", message: "That Team isn't valid." },
           { status: 400 },
         ),
       ),
-    );
-    renderApp(`/o/contoso/teams/${payments.id}`);
-    const { card, rows } = await atAGlance();
-    expect(rows.map(([, value]) => value)).toEqual(["–", "–", "–", "–", "–", "–", "–"]);
-    expect(within(card).getAllByText("Couldn’t count them")).toHaveLength(7);
+    ],
+  ])("has no such line %s", async (_, counts) => {
+    serveTeamPage(counts);
+    const { queryClient } = renderApp(`/o/contoso/teams/${payments.id}`);
+    const header = await teamHeader();
+    const { queryKey } = appRegistrationSummaryQuery("contoso", { teamId: payments.id });
+    await waitFor(() => {
+      expect(queryClient.getQueryState(queryKey)?.status).toMatch(/success|error/);
+    });
+    expect(within(header).queryByText(/unmanaged/)).toBeNull();
+    expect(within(header).queryByText(/Loading|Couldn’t count/)).toBeNull();
+    expectTabsAfter(header);
   });
 
   it("keeps a member's page, and an open dialog, when a reload fails, and gives way once they've gone", async () => {

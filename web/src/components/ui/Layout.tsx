@@ -23,6 +23,13 @@ import { cx, pageWidth } from "./styles";
  * screen reader hears it first, as part of the heading. The title's pills
  * then follow the title's last line, about 10px after it, as a word would,
  * and go on a line of their own only when that line has no room for them.
+ *
+ * `attention` is a line under the description for what needs someone now,
+ * as severity Pills with their labels: a Team's expired client secrets. It
+ * has the header's whole width, not only the title's, so two counts share a
+ * line beside a long action group: that's one row there, which ends above
+ * it. It takes no room while it renders nothing. It isn't for a header with
+ * `leading`, which it would start beside.
  */
 export function PageHeader({
   title,
@@ -30,6 +37,7 @@ export function PageHeader({
   above,
   pills,
   description,
+  attention,
   actions,
   leading,
   className,
@@ -39,6 +47,7 @@ export function PageHeader({
   above?: ReactNode;
   pills?: ReactNode;
   description?: ReactNode;
+  attention?: ReactNode;
   actions?: ReactNode;
   leading?: ReactNode;
   className?: string;
@@ -87,11 +96,22 @@ export function PageHeader({
         </div>
       )}
       {description !== undefined && <p className="mt-1.5 max-w-[70ch] text-fg-2">{description}</p>}
+      {attention !== undefined && (
+        <p className="mt-2 flex w-[100cqw] flex-wrap items-center gap-x-[18px] gap-y-1.5 text-sm text-fg-2 empty:hidden">
+          {attention}
+        </p>
+      )}
     </>
   );
   const pageError = use(PageErrorContext);
   const header = (
-    <header className={cx("mb-5 flex flex-wrap items-start gap-x-6 gap-y-3", className)}>
+    <header
+      className={cx(
+        "mb-5 flex flex-wrap items-start gap-x-6 gap-y-3",
+        attention !== undefined && "@container",
+        className,
+      )}
+    >
       {leading === undefined ? (
         <div className="min-w-0 flex-[1_1_320px]">{heading}</div>
       ) : (

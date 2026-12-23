@@ -125,7 +125,7 @@ function filterOptions() {
   ];
 }
 
-/** What the Team page loads besides the Team: its members, At a glance and tab counts. */
+/** What the Team page loads besides the Team: its members, what needs someone and tab counts. */
 function teamPage(team: Team) {
   return [
     handlers.team(team),

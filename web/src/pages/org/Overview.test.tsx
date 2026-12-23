@@ -704,7 +704,7 @@ describe("the Overview", () => {
     expect(within(table).getByRole("columnheader", { name: "To decide" })).toBeInTheDocument();
     const billingRow = row(table, "Billing");
     const paymentsRow = row(table, "Payments");
-    // Payments' numbers, as its At a glance counts them, then the two asking to join.
+    // Payments' numbers, then the two asking to join.
     await waitFor(() => {
       expect(visibleText(paymentsRow)).toBe("PaymentsTeam owner1214 · 19%2 · 3%9 · 15%2");
     });

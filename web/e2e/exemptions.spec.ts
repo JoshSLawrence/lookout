@@ -78,7 +78,7 @@ test("exempt a client secret, and then a whole app registration, and release it"
   );
   expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
 
-  // The list, its Management filter, the Overview and the Team count it.
+  // The list, its filters and the Overview count it.
   await orgTab(page, "App registrations").click();
   await expect(row).toContainText("Exempt");
   await expect(row).toContainText("No Rotation bindings · 1 exempt");
@@ -90,12 +90,9 @@ test("exempt a client secret, and then a whole app registration, and release it"
   await expect(
     page.getByRole("link", { name: /^Unmanaged client secrets\b/ }),
   ).toHaveAccessibleName(/, 1 is exempt$/);
-  await orgTab(page, "Teams").click();
-  await page.getByRole("link", { name: team }).click();
-  await page
-    .getByRole("region", { name: `${team} at a glance` })
-    .getByRole("link", { name: "1 exempt client secret" })
-    .click();
+  await orgTab(page, "App registrations").click();
+  await page.getByRole("button", { name: "More filters" }).click();
+  await page.getByRole("combobox", { name: "Exempt client secrets" }).selectOption("Has some");
   await expect(status).toHaveText(/^1 app registration · /);
 
   // Removing it asks first, and it's Partially managed again.

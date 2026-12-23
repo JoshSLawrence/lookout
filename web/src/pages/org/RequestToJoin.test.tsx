@@ -84,7 +84,7 @@ async function notifications() {
   return region;
 }
 
-/** What the Team page loads besides the Team: At a glance and tab counts. */
+/** What the Team page loads besides the Team: what needs someone and tab counts. */
 function teamPageExtras() {
   return [
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),

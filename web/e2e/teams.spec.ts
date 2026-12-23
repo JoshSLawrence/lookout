@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { axeInEachTheme, axeViolations } from "./axe";
 import {
@@ -64,21 +64,20 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
     ).toBeLessThanOrEqual(0);
   }
   await expect(table.getByText(/Leave/)).toHaveCount(0);
-  // The page has no rail (direction.md §3, Detail page layout): At a
-  // glance is a strip between the header and the tabs at every width, and
-  // the tabs have the page's width.
+  // The page has no rail (direction.md §3, Detail page layout): the tabs
+  // come directly after the header, 20px under it, at every width, and have
+  // the page's width.
   await expect(page.getByRole("complementary")).toHaveCount(0);
-  const glance = page.getByRole("region", { name: `${team} at a glance` });
+  const header = page.getByRole("main").locator("header").first();
   const tabs = page.getByRole("tablist", { name: "Team" });
   for (const width of [1280, 1024, 390]) {
     const at = `at ${String(width)}px`;
     await page.setViewportSize({ width, height: 900 });
-    const [g, t, main] = await Promise.all(
-      [glance, tabs, page.getByRole("main")].map(async (l) => l.boundingBox()),
+    const [h, t, main] = await Promise.all(
+      [header, tabs, page.getByRole("main")].map(async (l) => l.boundingBox()),
     );
-    if (!g || !t || !main) throw new Error(`At a glance or the tabs aren't showing ${at}`);
-    expect(g.y + g.height, `At a glance above the tabs ${at}`).toBeLessThanOrEqual(t.y);
-    expect(Math.round(g.width), `At a glance as wide as the tabs ${at}`).toBe(Math.round(t.width));
+    if (!h || !t || !main) throw new Error(`The header or the tabs aren't showing ${at}`);
+    expect(Math.round(t.y - h.y - h.height), `the tabs under the header ${at}`).toBe(20);
     const padding = await page.getByRole("main").evaluate((m) => {
       const style = getComputedStyle(m);
       return parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
@@ -89,6 +88,39 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
   await page.setViewportSize({ width: 1280, height: 720 });
+
+  // Once something needs someone, the header says so under the description:
+  // two counts on one line at 1280px, and one a line, above the actions, on
+  // a phone (direction.md §3, Detail page layout).
+  const summaries = "**/app-registration-summary?*";
+  await page.route(summaries, async (route) => {
+    const response = await route.fetch();
+    const json = (await response.json()) as { clientSecrets: object };
+    Object.assign(json.clientSecrets, {
+      total: 73,
+      active: 25,
+      expiredUnmanaged: 1,
+      expiringUnmanaged: 4,
+    });
+    await route.fulfill({ response, json });
+  });
+  await page.reload();
+  const expired = header.getByRole("link", { name: /^1 expired unmanaged client secret, / });
+  const expiring = header.getByRole("link", { name: /^4 unmanaged client secrets expiring / });
+  const add = header.getByRole("button", { name: "Add a member" });
+  await expect(expired).toBeVisible();
+  const top = async (l: Locator) => Math.round((await l.boundingBox())?.y ?? NaN);
+  expect(await top(expiring), "both counts on one line at 1280px").toBe(await top(expired));
+  await page.setViewportSize({ width: 390, height: 900 });
+  expect(await top(expiring), "one count a line at 390px").toBeGreaterThan(await top(expired));
+  expect(await top(add), "the actions under the counts at 390px").toBeGreaterThan(
+    await top(expiring),
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  expect(await pageAxeViolations(page)).toEqual([]);
+  await page.unroute(summaries);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.reload();
 
   // On her own member page, she previews handing her Teams to Dana.
   await orgTab(page, "Members").click();

@@ -1,6 +1,6 @@
 // How bad a count is, by its share of the total it's part of: the colour
 // rule of the Overview's Needs attention cards, and of the expired and
-// expiring client secrets in Your Teams and the Team page's At a glance
+// expiring client secrets in Your Teams and the Team page's header
 // (docs/design/direction.md, Stat cards).
 
 /**

@@ -18,7 +18,6 @@ import {
   appRegistrationCountQuery,
   appRegistrationSummaryQuery,
   deleteTeam,
-  expiringWithinDays,
   meQuery,
   orgQuery,
   patchListedTeam,
@@ -43,11 +42,6 @@ import { TeamNotifications } from "../../components/TeamNotifications";
 import {
   ExpiredCount,
   ExpiringCount,
-  ExemptCount,
-  PartiallyManagedCount,
-  RotatingCount,
-  SupersededCount,
-  UnmanagedCount,
   expiredLabel,
   expiringLabel,
 } from "../../components/TeamCounts";
@@ -339,6 +333,7 @@ export function TeamPage() {
             {ownersLine(t.owners.map((o) => o.displayName))}created <Time at={t.createdAt} />
           </span>
         }
+        attention={<NeedsSomeone orgSlug={orgSlug} teamId={t.id} />}
         actions={
           // The order direction.md §3 sets: the primary, the red ghost, a
           // divider, the utilities, and the action that removes the Team
@@ -413,7 +408,6 @@ export function TeamPage() {
         </div>
       )}
 
-      <AtAGlance orgSlug={orgSlug} team={t} />
       <Tabs
         label="Team"
         // A linked tab this person can't see opens Members instead.
@@ -569,73 +563,32 @@ function TeamOwners({ team }: { team: Team }) {
 }
 
 /**
- * The Team in numbers, a strip between the page's header and its tabs, as
- * it's said of the page whichever tab is open (direction.md §3, Detail page
- * layout): one count of its claimed app registrations, as Your Teams on the
- * Overview shows it. Expired client secrets are toned by their share of all
- * the Team's client secrets, and expiring ones by their share of its active
- * ones. What Lookout rotates itself is plain counts, after a rule: it needs
- * nobody. Its members, its app registrations and when it was created are
- * the tabs' counts and the header's.
- *
- * It measures its own width, not the window's: one row from 900px, the
- * five and then the two under them, in the same columns, from 560px, and
- * narrower, a list, a label on the left and its value on the right.
+ * What needs someone now, a line of the page's header, on every tab
+ * (direction.md §3, Detail page layout): the Team's expired client secrets,
+ * and its unmanaged ones expiring soon, each only while there are some.
+ * There's nothing while the count loads or if it fails: most Teams have
+ * nothing to show, and the App registrations tab reports its own error.
  */
-function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
-  const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { teamId: team.id }));
-  const s = summary.data;
-  const failed = summary.isError;
-  const counts = { orgSlug, teamId: team.id, summary: s, failed };
-  const needsSomeone: [string, ReactNode][] = [
-    ["Partially managed", <PartiallyManagedCount key="p" {...counts} />],
-    [expiredLabel, <ExpiredCount key="x" {...counts} />],
-    [expiringLabel, <ExpiringCount key="e" {...counts} />],
-    ["Unmanaged client secrets", <UnmanagedCount key="u" summary={s} failed={failed} />],
-    ["Exempt client secrets", <ExemptCount key="ex" {...counts} />],
-  ];
-  const rotatesItself: [string, ReactNode][] = [
-    [`Rotating in ${String(expiringWithinDays)} days`, <RotatingCount key="r" {...counts} />],
-    ["Superseded, still working", <SupersededCount key="s" {...counts} />],
-  ];
-  const list = (rows: [string, ReactNode][], className: string) => (
-    <dl
-      className={cx(
-        "flex flex-col gap-2 @min-[560px]:grid @min-[560px]:grid-cols-subgrid",
-        className,
-      )}
-    >
-      {rows.map(([term, detail]) => (
-        <div
-          key={term}
-          className="flex min-w-0 items-center justify-between gap-3 @min-[560px]:grid @min-[560px]:grid-rows-[2rem_auto] @min-[560px]:content-start @min-[560px]:justify-stretch @min-[560px]:gap-1.5"
-        >
-          <dt className="text-sm text-fg-2 @min-[560px]:line-clamp-2 @min-[560px]:self-end @min-[560px]:text-xs @min-[560px]:font-medium @min-[560px]:text-fg-3">
-            {term}
-          </dt>
-          <dd className="flex min-h-[22px] items-center font-semibold text-fg tabular-nums">
-            {/* One flex item, so the spaces inside a count, as in "9 · 15%", stay. */}
-            <span>{detail}</span>
-          </dd>
-        </div>
-      ))}
-    </dl>
+function NeedsSomeone({ orgSlug, teamId }: { orgSlug: string; teamId: string }) {
+  const { data: summary, isError: failed } = useQuery(
+    appRegistrationSummaryQuery(orgSlug, { teamId }),
   );
+  if (!summary) return null;
+  const { expiredUnmanaged, expiringUnmanaged } = summary.clientSecrets;
+  const counts = { orgSlug, teamId, summary, failed };
   return (
-    <div className="@container mb-5">
-      <div
-        role="region"
-        aria-label={`${team.name} at a glance`}
-        className="flex flex-col rounded-lg border border-border bg-surface px-4 py-3 text-fg shadow-sm @min-[560px]:grid @min-[560px]:grid-cols-[repeat(5,minmax(0,1fr))] @min-[560px]:gap-x-4 @min-[900px]:grid-cols-[repeat(5,minmax(0,1fr))_1px_repeat(2,minmax(0,1fr))]"
-      >
-        {list(needsSomeone, "@min-[560px]:col-span-5")}
-        <div
-          aria-hidden
-          className="my-3 h-px bg-border @min-[560px]:col-span-5 @min-[900px]:col-span-1 @min-[900px]:my-0 @min-[900px]:h-auto"
-        />
-        {list(rotatesItself, "@min-[560px]:col-span-2")}
-      </div>
-    </div>
+    <>
+      {expiredUnmanaged > 0 && (
+        <span className="inline-flex items-center gap-1.5">
+          <ExpiredCount {...counts} /> {expiredLabel}
+        </span>
+      )}
+      {expiringUnmanaged > 0 && (
+        <span className="inline-flex items-center gap-1.5">
+          <ExpiringCount {...counts} /> {expiringLabel}
+        </span>
+      )}
+    </>
   );
 }
 
