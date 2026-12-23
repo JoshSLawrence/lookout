@@ -1,0 +1,789 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The Team page's top: mock</title>
+    <style>
+      /* Token values from web/src/index.css (Tidewater), light and dark. */
+      :root {
+        --bg: #f3f5f4;
+        --surface: #ffffff;
+        --surface-2: #eef1f0;
+        --surface-3: #e3e8e6;
+        --border: #dde3e0;
+        --border-strong: #c3ccc8;
+        --fg: #14201d;
+        --fg-2: #4a5753;
+        --fg-3: #62706b;
+        --accent: #0e5f7d;
+        --accent-fg: #ffffff;
+        --accent-hover: #0a4a63;
+        --accent-soft: #dceef6;
+        --accent-soft-fg: #0b4f69;
+        --link: #0c5673;
+        --ring: #1d8fb8;
+        --danger: #a61b26;
+        --danger-fg: #ffffff;
+        --danger-soft: #fde5e2;
+        --danger-soft-fg: #7d121b;
+        --warning-soft: #fbeebb;
+        --warning-soft-fg: #8a5700;
+        --success-soft: #dff3e6;
+        --success-soft-fg: #136a45;
+        --info-soft: #ebe9fb;
+        --info-soft-fg: #4a3fa8;
+        --neutral-soft: #eaeeec;
+        --neutral-soft-fg: #3f4b47;
+        --shadow-sm: 0 1px 2px rgba(20, 32, 29, 0.06);
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --bg: #0c1211;
+        --surface: #141c1a;
+        --surface-2: #1b2523;
+        --surface-3: #24302d;
+        --border: #26322f;
+        --border-strong: #384743;
+        --fg: #e9efed;
+        --fg-2: #a7b4b0;
+        --fg-3: #84928d;
+        --accent: #19779b;
+        --accent-fg: #ffffff;
+        --accent-hover: #1b7da5;
+        --accent-soft: #0f2c3a;
+        --accent-soft-fg: #8fd3f0;
+        --link: #8fd3f0;
+        --ring: #5bbbe3;
+        --danger: #f47a72;
+        --danger-fg: #1f0605;
+        --danger-soft: #3d1512;
+        --danger-soft-fg: #f99aa0;
+        --warning-soft: #3a2c05;
+        --warning-soft-fg: #f7d154;
+        --success-soft: #17301a;
+        --success-soft-fg: #9ade8f;
+        --info-soft: #231f4d;
+        --info-soft-fg: #bcb4fa;
+        --neutral-soft: #24302d;
+        --neutral-soft-fg: #cfd8d5;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--surface-3);
+        color: var(--fg);
+        font:
+          14px/1.45 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      a {
+        color: inherit;
+      }
+
+      /* The mock's own chrome: not Lookout's. */
+      .mock-bar {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 10px 24px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border-strong);
+      }
+      .mock-bar h1 {
+        margin: 0;
+        font-size: 15px;
+        flex: 1;
+      }
+      .mock-bar button {
+        font: inherit;
+        padding: 5px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-2);
+        color: var(--fg);
+        cursor: pointer;
+      }
+      .mock-section {
+        padding: 28px 24px 8px;
+      }
+      .mock-section > h2 {
+        margin: 0 0 4px;
+        font-size: 18px;
+      }
+      .mock-section > p {
+        margin: 0 0 16px;
+        max-width: 90ch;
+        color: var(--fg-2);
+      }
+      .rec {
+        display: inline-block;
+        margin-left: 8px;
+        padding: 1px 8px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        vertical-align: 2px;
+        background: var(--accent);
+        color: var(--accent-fg);
+      }
+      .frames {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 24px;
+        align-items: flex-start;
+        margin-bottom: 24px;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        margin-bottom: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--fg-2);
+      }
+
+      /* Lookout's shell. */
+      .app {
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        width: 1280px;
+        background: var(--bg);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .app.phone {
+        grid-template-columns: minmax(0, 1fr);
+        width: 390px;
+      }
+      .side {
+        background: var(--surface);
+        border-right: 1px solid var(--border);
+        padding: 12px;
+        font-size: 13.5px;
+      }
+      .side .org {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px 14px;
+        font-weight: 600;
+      }
+      .side .mark {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: var(--accent);
+      }
+      .side .item {
+        padding: 6px 8px;
+        border-radius: 6px;
+        color: var(--fg-2);
+        font-weight: 500;
+      }
+      .side .item.on {
+        background: var(--accent-soft);
+        color: var(--accent-soft-fg);
+      }
+      .side .group {
+        margin: 14px 8px 4px;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--fg-3);
+      }
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 48px;
+        padding: 0 32px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      .phone .topbar {
+        padding: 0 16px;
+      }
+      .topbar b {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .burger {
+        width: 16px;
+        height: 12px;
+        border-top: 2px solid var(--fg-2);
+        border-bottom: 2px solid var(--fg-2);
+        margin-right: 6px;
+      }
+      .page {
+        padding: 24px 32px 0;
+        height: calc(var(--h, 460px) - 48px);
+        overflow: hidden;
+      }
+      .phone .page {
+        padding: 16px 16px 0;
+      }
+
+      /* Page header. */
+      .hdr {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 16px;
+        align-items: flex-start;
+        justify-content: space-between;
+        margin-bottom: 20px;
+      }
+      .hdr .left {
+        min-width: 0;
+        flex: 1 1 320px;
+      }
+      .hdr h3 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 600;
+        line-height: 1.25;
+      }
+      .hdr h3 .pill {
+        vertical-align: 3px;
+        margin-left: 6px;
+      }
+      .hdr .desc {
+        margin: 4px 0 0;
+        font-size: 13.5px;
+        color: var(--fg-2);
+      }
+      .actions {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+        white-space: nowrap;
+      }
+      .phone .actions {
+        width: 100%;
+      }
+      .phone .actions .primary {
+        width: 100%;
+        justify-content: center;
+      }
+      .phone .actions .danger {
+        margin-left: auto;
+      }
+      .divider {
+        width: 1px;
+        height: 20px;
+        background: var(--border);
+        margin: 0 4px;
+      }
+      .phone .divider {
+        display: none;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--fg);
+        font-size: 13.5px;
+        font-weight: 500;
+      }
+      .btn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-fg);
+      }
+      .btn.ghost {
+        border-color: transparent;
+        background: none;
+        color: var(--fg-2);
+      }
+      .btn.danger {
+        border-color: transparent;
+        background: none;
+        color: var(--danger);
+      }
+
+      /* Pills. */
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .pill.accent {
+        background: var(--accent-soft);
+        color: var(--accent-soft-fg);
+      }
+      .pill.neutral {
+        background: var(--neutral-soft);
+        color: var(--neutral-soft-fg);
+      }
+      .pill.warning {
+        background: var(--warning-soft);
+        color: var(--warning-soft-fg);
+      }
+      .pill.danger {
+        background: var(--danger-soft);
+        color: var(--danger-soft-fg);
+      }
+      .pill.success {
+        background: var(--success-soft);
+        color: var(--success-soft-fg);
+      }
+      .pill.success-outline {
+        color: var(--success-soft-fg);
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success-soft-fg) 50%, transparent);
+      }
+      a.pill,
+      .pill a {
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+      .pill svg {
+        width: 12px;
+        height: 12px;
+        flex: none;
+      }
+
+      /* Today's strip. */
+      .strip {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr)) 1px repeat(2, minmax(0, 1fr));
+        gap: 0 16px;
+        padding: 12px 16px;
+        margin-bottom: 20px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        box-shadow: var(--shadow-sm);
+      }
+      .strip .rule {
+        background: var(--border);
+      }
+      .strip .cell {
+        display: grid;
+        grid-template-rows: 2rem auto;
+        gap: 6px;
+      }
+      .strip dt,
+      .strip .t {
+        align-self: end;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--fg-3);
+      }
+      .strip .v {
+        min-height: 22px;
+        display: flex;
+        align-items: center;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .strip.list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .strip.list .cell {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .strip.list .t {
+        font-size: 13px;
+        color: var(--fg-2);
+        font-weight: 400;
+      }
+      .strip.list .rule {
+        height: 1px;
+        margin: 4px 0;
+      }
+      .datalink {
+        text-decoration: underline;
+        text-decoration-color: var(--fg-3);
+        text-underline-offset: 3px;
+      }
+      .share {
+        font-weight: 400;
+        color: var(--fg-2);
+      }
+
+      /* The quiet line (Options B and C). */
+      .needs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 18px;
+        align-items: center;
+        margin: 8px 0 0;
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      .needs span.one {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .needs.in-tab {
+        margin: 0 0 12px;
+      }
+      .needs b {
+        font-weight: 600;
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Tabs. */
+      .tabs {
+        display: flex;
+        gap: 4px;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 16px;
+        overflow: hidden;
+      }
+      .tab {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 10px 11px;
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--fg-2);
+        white-space: nowrap;
+      }
+      .tab.on {
+        color: var(--fg);
+      }
+      .tab.on::after {
+        content: "";
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        bottom: -1px;
+        height: 2px;
+        background: var(--accent);
+      }
+      .tab .n {
+        padding: 0 6px;
+        border-radius: 999px;
+        background: var(--neutral-soft);
+        color: var(--neutral-soft-fg);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Search and table. */
+      .search {
+        height: 34px;
+        width: 280px;
+        max-width: 100%;
+        padding: 0 12px;
+        display: flex;
+        align-items: center;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--fg-3);
+        font-size: 13.5px;
+        margin-bottom: 10px;
+      }
+      .status {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 8px;
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      .status a {
+        color: var(--link);
+        text-underline-offset: 2px;
+      }
+      table {
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        overflow: hidden;
+        font-size: 13.5px;
+      }
+      th {
+        text-align: left;
+        padding: 9px 14px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--fg-3);
+        background: var(--surface-2);
+        border-bottom: 1px solid var(--border);
+      }
+      td {
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+      td .sub {
+        display: block;
+        font-size: 12px;
+        color: var(--fg-2);
+        margin-top: 2px;
+      }
+      td .name {
+        font-weight: 500;
+      }
+      .skel {
+        display: inline-block;
+        width: 150px;
+        height: 14px;
+        border-radius: 4px;
+        background: var(--surface-3);
+        vertical-align: middle;
+      }
+      .note {
+        margin: 6px 0 0;
+        max-width: 60ch;
+        font-size: 12.5px;
+        color: var(--fg-2);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="mock-bar">
+      <h1>The Team page's top: three options</h1>
+      <span id="theme-name">Dark</span>
+      <button type="button" id="theme">Switch to light</button>
+    </div>
+    <div id="root"></div>
+
+    <script>
+      const warn =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+      const octagon =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 2h8.2L22 7.9v8.2L16.1 22H7.9L2 16.1V7.9Z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>';
+      const expiredPill = `<a class="pill warning" href="#">${warn}1 · 17%</a>`;
+      const expiringPill = `<a class="pill danger" href="#">${octagon}4 · 31%</a>`;
+
+      const side = `
+        <div class="side">
+          <div class="org"><span class="mark"></span>Contoso</div>
+          <div class="item">Overview</div>
+          <div class="item">App registrations</div>
+          <div class="item">Requests</div>
+          <div class="item on">Teams</div>
+          <div class="item">Notifications</div>
+          <div class="group">Administration</div>
+          <div class="item">Members</div>
+          <div class="item">Entra tenants</div>
+          <div class="item">Key Vaults</div>
+          <div class="item">Defaults</div>
+          <div class="item">Email</div>
+          <div class="item">Audit log</div>
+        </div>`;
+
+      /** The header's quiet line (Option C). which: "both", "expired", "loading" or "none". */
+      function headerLine(which) {
+        if (which === "none" || !which) return "";
+        if (which === "loading") return "";
+        const one = `<span class="one">${expiredPill} Expired, unmanaged</span>`;
+        const two = `<span class="one">${expiringPill} Expiring in 30 days, unmanaged</span>`;
+        return `<p class="needs">${one}${which === "both" ? two : ""}</p>`;
+      }
+
+      function header(o) {
+        return `
+          <div class="hdr">
+            <div class="left">
+              <h3>Payments Platform <span class="pill accent">Team owner</span></h3>
+              <p class="desc">Team owners: Avery Operator, Dana Invitee, Sam Rivera · created 14 Mar 2026</p>
+              ${headerLine(o.line)}
+            </div>
+            <div class="actions">
+              <span class="btn primary">Add a member</span>
+              <span class="btn ghost">Subscribe</span>
+              <span class="divider"></span>
+              <span class="btn danger">Delete Team…</span>
+            </div>
+          </div>`;
+      }
+
+      function strip(list) {
+        const cell = (t, v) => `<div class="cell"><div class="t">${t}</div><div class="v">${v}</div></div>`;
+        return `
+          <div class="strip ${list ? "list" : ""}">
+            ${cell("Partially managed", '<a class="datalink" href="#">2</a>')}
+            ${cell("Expired, unmanaged", expiredPill)}
+            ${cell("Expiring in 30 days, unmanaged", expiringPill)}
+            ${cell("Unmanaged client secrets", '9<span class="share">&nbsp;· 69%</span>')}
+            ${cell("Exempt client secrets", "0")}
+            <div class="rule"></div>
+            ${cell("Rotating in 30 days", "0")}
+            ${cell("Superseded, still working", '<a class="datalink" href="#">1</a>')}
+          </div>`;
+      }
+
+      function tabs(on) {
+        const t = (id, label, n) =>
+          `<span class="tab ${on === id ? "on" : ""}">${label}${n ? `<span class="n">${n}</span>` : ""}</span>`;
+        return `<div class="tabs">${t("members", "Members", 5)}${t("apps", "App registrations", 12)}${t("notifications", "Notifications")}${t("defaults", "Defaults")}${t("activity", "Activity")}</div>`;
+      }
+
+      function members(phone) {
+        const rows = [
+          ["Avery Operator", "avery@contoso.example", "Team owner", "Today, 08:12"],
+          ["Dana Invitee", "dana@contoso.example", "Team owner", "19 Dec 2026"],
+          ["Sam Rivera", "sam@contoso.example", "Team owner", "2 Dec 2026"],
+          ["Alex Kim", "alex@contoso.example", "Team member", "21 Dec 2026"],
+        ];
+        return `
+          <div class="search">Search this Team’s members…</div>
+          <table>
+            <tr><th>Name</th>${phone ? "" : "<th>Team role</th><th>Last sign-in</th>"}</tr>
+            ${rows
+              .map(
+                ([n, e, r, s]) =>
+                  `<tr><td><span class="name">${n}</span><span class="sub">${e}${phone ? ` · ${r}` : ""}</span></td>${
+                    phone
+                      ? ""
+                      : `<td><span class="pill ${r === "Team owner" ? "accent" : "neutral"}">${r}</span></td><td style="color:var(--fg-2)">${s}</td>`
+                  }</tr>`,
+              )
+              .join("")}
+          </table>`;
+      }
+
+      /** The App registrations tab; line is Option B's counts above the list. */
+      function apps(phone, line) {
+        const rows = [
+          ["contoso-billing-api", "Partially managed", "success-outline", "Expired 3 Dec 2026", "warning"],
+          ["contoso-hr-portal", "Partially managed", "success-outline", "Expires in 6 days", "danger"],
+          ["contoso-ledger-sync", "Managed", "success", "Rotates 14 Feb 2027", "neutral"],
+        ];
+        const needs = line
+          ? `<p class="needs in-tab">
+               <span class="one">${expiredPill} Expired, unmanaged</span>
+               <span class="one">${expiringPill} Expiring in 30 days, unmanaged</span>
+               <span class="one"><a class="datalink" href="#"><b>2</b></a> Partially managed</span>
+               <span class="one"><b>9</b> <span>· 69%</span> Unmanaged client secrets</span>
+             </p>`
+          : "";
+        return `
+          ${needs}
+          <div class="search">Search app registrations…</div>
+          <div class="status"><span><b style="color:var(--fg)">12</b> app registrations</span><a href="#">Open in the master list</a></div>
+          <table>
+            <tr><th>Name</th>${phone ? "" : "<th>Management</th><th>Next expiry</th>"}</tr>
+            ${rows
+              .map(
+                ([n, m, mt, x, xt]) =>
+                  `<tr><td><span class="name datalink">${n}</span>${
+                    phone
+                      ? `<span class="sub"><span class="pill ${mt}">${m}</span> <span class="pill ${xt}">${x}</span></span>`
+                      : ""
+                  }</td>${phone ? "" : `<td><span class="pill ${mt}">${m}</span></td><td><span class="pill ${xt}">${x}</span></td>`}</tr>`,
+              )
+              .join("")}
+          </table>`;
+      }
+
+      function frame(caption, o) {
+        const body = o.tab === "apps" ? apps(o.phone, o.tabLine) : members(o.phone);
+        return `
+          <figure>
+            <figcaption>${caption}</figcaption>
+            <div class="app ${o.phone ? "phone" : ""}">
+              ${o.phone ? "" : side}
+              <div>
+                <div class="topbar">${o.phone ? '<span class="burger"></span>' : ""}Teams&nbsp; / &nbsp;<b>Payments Platform</b></div>
+                <div class="page" style="--h:${o.h}px">
+                  ${header(o)}
+                  ${o.strip ? strip(o.phone) : ""}
+                  ${tabs(o.tab ?? "members")}
+                  ${body}
+                </div>
+              </div>
+            </div>
+            ${o.note ? `<p class="note">${o.note}</p>` : ""}
+          </figure>`;
+      }
+
+      document.getElementById("root").innerHTML = `
+        <section class="mock-section">
+          <h2>Today</h2>
+          <p>The strip sits between the header and the tabs on every tab. Only two of its seven counts need someone now, and three of them are zero here.</p>
+          <div class="frames">
+            ${frame("Today · 1280px", { strip: true, h: 460 })}
+            ${frame("Today · 390px: about 230px of counts before the tabs", { strip: true, phone: true, h: 560 })}
+          </div>
+        </section>
+
+        <section class="mock-section">
+          <h2>Option A: remove it</h2>
+          <p>The tabs come straight under the header, and the Team page says nothing of its counts. They stay in Your Teams on the Overview, in the Team digest, and behind the master list’s filters.</p>
+          <div class="frames">
+            ${frame("A · 1280px · any tab", { h: 460 })}
+            ${frame("A · 390px", { phone: true, h: 420 })}
+          </div>
+        </section>
+
+        <section class="mock-section">
+          <h2>Option B: into the App registrations tab</h2>
+          <p>One line above that tab’s list, with only the counts that aren’t zero and that someone can act on. Each still opens the master list, filtered to the Team. Every other tab is as in Option A, so someone who opens Members never sees it.</p>
+          <div class="frames">
+            ${frame("B · 1280px · App registrations", { tab: "apps", tabLine: true, h: 460 })}
+            ${frame("B · 390px · App registrations", { tab: "apps", tabLine: true, phone: true, h: 560 })}
+            ${frame("B · 1280px · App registrations, nothing to say: no line", { tab: "apps", h: 460 })}
+          </div>
+        </section>
+
+        <section class="mock-section">
+          <h2>Option C: a line in the header, only when something needs someone <span class="rec">Recommended</span></h2>
+          <p>Expired and expiring unmanaged client secrets are the two counts someone has to act on now. When either is above zero, the header says so under its description, with the same Pill, colour rule and link as today. The other five counts leave the page. Nothing is ever between the header and the tabs.</p>
+          <div class="frames">
+            ${frame("C · 1280px · both above zero (yellow: 1 of 6; red: 4 of 13, 10% or more and 3 or more)", { line: "both", h: 460 })}
+            ${frame("C · 390px · both above zero", { line: "both", phone: true, h: 480 })}
+            ${frame("C · 1280px · only expired above zero", { line: "expired", h: 460 })}
+            ${frame("C · 390px · only expired", { line: "expired", phone: true, h: 440 })}
+            ${frame("C · 1280px · all zero, still loading, or the count failed: no line", { line: "none", h: 460, note: "No skeleton and no dash: most Teams have nothing to show, so a placeholder would flash on every visit." })}
+            ${frame("C · 1280px · App registrations tab: the header is the same on every tab", { line: "both", tab: "apps", h: 460 })}
+          </div>
+        </section>`;
+
+      const root = document.documentElement;
+      const button = document.getElementById("theme");
+      function setTheme(theme) {
+        root.dataset.theme = theme;
+        document.getElementById("theme-name").textContent = theme === "dark" ? "Dark" : "Light";
+        button.textContent = theme === "dark" ? "Switch to light" : "Switch to dark";
+      }
+      button.addEventListener("click", () => {
+        setTheme(root.dataset.theme === "dark" ? "light" : "dark");
+      });
+      const asked = new URLSearchParams(location.search).get("theme");
+      if (asked === "light" || asked === "dark") setTheme(asked);
+    </script>
+  </body>
+</html>

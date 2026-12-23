@@ -7,6 +7,8 @@ Decided by the owner, 2 Dec 2026:
 - Take the 300px rail off the Team page. The digest card moves to the Notifications tab, and At a glance becomes a strip above the tabs.
 - One row-height ceiling of 150px, with tables that become blocks on a phone exempt.
 
+**As built, then replaced in part:** this is built, but At a glance (§3) has since gone. On 23 Dec 2026 the owner chose to have nothing between the header and the tabs, and the two counts that need someone now on a line in the header: see [`team-page-top.md`](team-page-top.md).
+
 ## 1. Why
 
 The Team page is the one page that keeps a rail beside wide tables. At 1280px the page has 968px for its content (1280, less the 248px sidebar and 32px of padding each side). The rail and its gap take 324px, so every tab gets 644px. At 1024px the tabs get 388px, which is under the 640px where a table turns to blocks, so a laptop shows a phone's layout beside a rail.

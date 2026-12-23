@@ -668,7 +668,7 @@ const COMPACT_WIDTH = 800;
 
 /**
  * The Account's Teams, up to the first ten by name, each with its claimed
- * app registrations in numbers, as the Team page's At a glance counts them.
+ * app registrations in numbers.
  * For the Teams it may decide for, how many people are asking to join.
  */
 function YourTeams({
@@ -786,7 +786,7 @@ function YourTeamRow({
   toDecide: boolean | undefined;
   compact: boolean;
 }) {
-  // The same counts, and so the same query, as the Team page's At a glance.
+  // The same counts, and so the same query, as the Team page's header.
   const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { teamId: team.id }));
   const s = summary.data;
   const failed = summary.isError;

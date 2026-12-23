@@ -1423,6 +1423,30 @@ function Layouts() {
         description="avery@contoso.example"
         actions={<Button icon={LogOut}>Sign out</Button>}
       />
+      {/* What needs someone now, under the description, as a Team's page has. */}
+      <PageHeader
+        className="rounded-lg border border-border bg-surface p-4"
+        title="Payments Platform"
+        pills={<Pill tone="accent">Team owner</Pill>}
+        description="Team owners: Avery Operator, Dana Invitee"
+        attention={
+          <>
+            <span className="inline-flex items-center gap-1.5">
+              <a href="#links" className={pillLinkStyles}>
+                <SeverityCount count={3} severity="some" share="4%" />
+              </a>{" "}
+              Expired, unmanaged
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <a href="#links" className={pillLinkStyles}>
+                <SeverityCount count={14} severity="many" share="19%" />
+              </a>{" "}
+              Expiring in 30 days, unmanaged
+            </span>
+          </>
+        }
+        actions={<Button variant="primary">Add a member</Button>}
+      />
       {/* A title that's an identifier, as a Rotation binding's: it breaks
           anywhere, and is 18px on a phone. */}
       <PageHeader

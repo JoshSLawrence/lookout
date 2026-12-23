@@ -741,7 +741,7 @@ describe("My Subscriptions", () => {
 });
 
 describe("a Team page", () => {
-  /** What the Team page loads besides the Team: At a glance and tab counts. */
+  /** What the Team page loads besides the Team: what needs someone and tab counts. */
   function useTeamPage() {
     server.use(
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),

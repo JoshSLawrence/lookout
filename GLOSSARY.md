@@ -263,7 +263,7 @@ A Digest that covers the whole Organization. Each Organization member chooses wh
 What someone has to act on now: Broken, failing and paused Rotation bindings, expired client secrets, unmanaged client secrets about to expire, and orphaned client secrets still in Entra, whether left there under Report only or not yet deleted under Delete. The Digest and the Overview's counts define it the same way, and so do the app registration lists, which count the Rotation bindings.
 
 **Share**:
-A count as a percentage of the total it is part of, such as expired client secrets out of all client secrets, or expiring ones out of the active ones. It sets the colour of a Needs attention count on the Overview, and of a Team's expired and expiring client secrets in Your Teams and on the Team page's At a glance: green at none, yellow for some, and red from 10% of the total once there are at least 3.
+A count as a percentage of the total it is part of, such as expired client secrets out of all client secrets, or expiring ones out of the active ones. It sets the colour of a Needs attention count on the Overview, and of a Team's expired and expiring client secrets in Your Teams and in the Team page's header: green at none, yellow for some, and red from 10% of the total once there are at least 3.
 _Avoid_: Ratio, rate
 
 ## Deployment

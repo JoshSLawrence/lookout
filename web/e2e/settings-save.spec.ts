@@ -1131,7 +1131,7 @@ test.describe("a Team's Defaults tab", () => {
     await expect(bar).toContainText("1 unsaved change");
   });
 
-  test("a failed reload of the Team keeps the page, with why under its header, 20px above At a glance", async ({
+  test("a failed reload of the Team keeps the page, with why between its header and its tabs, 20px above them", async ({
     page,
   }) => {
     const { org, teamId, threshold, bar } = await openTeamDefaults(page);
@@ -1154,13 +1154,11 @@ test.describe("a Team's Defaults tab", () => {
     // It's retried first, as a 503 may pass.
     await expect(why).toBeVisible({ timeout: 20_000 });
     // Why is said of the whole page, so it's under the header and before
-    // At a glance, which is before the tabs, each 20px apart.
+    // the tabs, 20px from them.
     const top = (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().top);
     const bottom = (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().bottom);
-    const glance = page.getByRole("main").getByRole("region", { name: /at a glance$/ });
     const tabs = page.getByRole("tablist", { name: "Team" });
-    expect(Math.round((await top(glance)) - (await bottom(why)))).toBe(20);
-    expect(Math.round((await top(tabs)) - (await bottom(glance)))).toBe(20);
+    expect(Math.round((await top(tabs)) - (await bottom(why)))).toBe(20);
     await expect(threshold).toHaveValue("25");
     await expect(bar).toContainText("1 unsaved change");
   });

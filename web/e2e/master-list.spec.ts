@@ -251,16 +251,18 @@ test("a claimed app registration with an unbound client secret is Partially mana
     page.getByRole("tabpanel", { name: /^Client secrets/ }).getByRole("status"),
   ).toHaveText("2 client secrets · 1 unmanaged, working · 1 unmanaged, expired");
 
-  // The Overview and the Team count it.
+  // The Overview counts it, and the Team's header its expired client secret.
   await orgTab(page, "Overview").click();
   await expect(
     page.getByRole("link", { name: /^Unmanaged app registrations\b/ }),
   ).toHaveAccessibleName(/, 1 of them Partially managed$/);
   await orgTab(page, "Teams").click();
   await page.getByRole("link", { name: team }).click();
-  const glance = page.getByRole("region", { name: `${team} at a glance` });
-  await glance
-    .getByRole("link", { name: "1 app registration Partially managed, of 1 claimed" })
+  await page
+    .getByRole("main")
+    .locator("header")
+    .first()
+    .getByRole("link", { name: /^1 expired unmanaged client secret, / })
     .click();
   await expect(status).toHaveText(/^1 app registration · /);
   await expect(page.getByRole("row", { name: /Contoso Payroll API/ })).toBeVisible();
