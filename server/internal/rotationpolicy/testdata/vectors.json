@@ -146,7 +146,7 @@
         ["rotationThreshold.days", "threshold_below_lifetime"],
         ["headsUpOffset.days", "heads_up_below_lifetime"]
       ],
-      "requiredHints": ["lower the rotation threshold.", "lower the heads-up offset."],
+      "requiredHints": ["rotate later.", "send the Heads-up email later."],
       "forbiddenHints": ["longer Lifetime"]
     },
     {
@@ -159,12 +159,14 @@
       "violations": [
         ["rotationThreshold.days", "threshold_below_lifetime"],
         ["headsUpOffset.days", "heads_up_above_threshold"]
-      ]
+      ],
+      "requiredHints": ["The rotation must come after the client secret is created: fewer than 90 days before expiry, its Lifetime."]
     },
     {
       "name": "the heads-up offset must be more than the rotation threshold",
       "defaults": { "headsUpOffset": { "days": 30, "locked": false } },
-      "violations": [["headsUpOffset.days", "heads_up_above_threshold"]]
+      "violations": [["headsUpOffset.days", "heads_up_above_threshold"]],
+      "requiredHints": ["The Heads-up email must go out before the rotation: more than 30 days before expiry."]
     },
     {
       "name": "the heads-up offset must be less than the Lifetime",
@@ -172,7 +174,8 @@
         "lifetime": { "days": 90, "locked": false, "allowedDays": [90, 180, 365, 545, 730] },
         "headsUpOffset": { "days": 90, "locked": false }
       },
-      "violations": [["headsUpOffset.days", "heads_up_below_lifetime"]]
+      "violations": [["headsUpOffset.days", "heads_up_below_lifetime"]],
+      "requiredHints": ["The Heads-up email must go out after the client secret is created: fewer than 90 days before expiry, its Lifetime."]
     },
     {
       "name": "the heads-up offset can sit just between the rotation threshold and the Lifetime",
@@ -186,7 +189,8 @@
     {
       "name": "the deletion-warning offset must be less than the rotation threshold",
       "defaults": { "deletionWarningOffset": { "days": 30, "locked": false } },
-      "violations": [["deletionWarningOffset.days", "deletion_warning_below_threshold"]]
+      "violations": [["deletionWarningOffset.days", "deletion_warning_below_threshold"]],
+      "requiredHints": ["The Deletion warning email must go out after the rotation: fewer than 30 days before expiry."]
     },
     {
       "name": "an Organization admin is offered every fix, Locked or not",
@@ -199,7 +203,7 @@
         ["rotationThreshold.days", "threshold_below_lifetime"],
         ["headsUpOffset.days", "heads_up_below_lifetime"]
       ],
-      "requiredHints": ["lower the rotation threshold or choose a longer Lifetime"],
+      "requiredHints": ["rotate later or choose a longer Lifetime"],
       "forbiddenHints": ["ask an Organization admin"]
     },
     {
@@ -208,12 +212,14 @@
       "violations": [
         ["rotationThreshold.days", "days_positive"],
         ["deletionWarningOffset.days", "deletion_warning_below_threshold"]
-      ]
+      ],
+      "requiredHints": ["The rotation must be at least 1 day before expiry."]
     },
     {
       "name": "the deletion-warning offset must be at least a day",
       "defaults": { "deletionWarningOffset": { "days": 0, "locked": false } },
-      "violations": [["deletionWarningOffset.days", "days_positive"]]
+      "violations": [["deletionWarningOffset.days", "days_positive"]],
+      "requiredHints": ["The Deletion warning email must be at least 1 day before expiry."]
     },
     {
       "name": "the heads-up offset must be at least a day",
@@ -221,12 +227,14 @@
       "violations": [
         ["headsUpOffset.days", "days_positive"],
         ["headsUpOffset.days", "heads_up_above_threshold"]
-      ]
+      ],
+      "requiredHints": ["The Heads-up email must be at least 1 day before expiry."]
     },
     {
       "name": "Expiry warning offsets must be positive",
       "defaults": { "unmanagedExpiryWarningOffsets": { "days": [30, 0] } },
-      "violations": [["unmanagedExpiryWarningOffsets.days", "unmanaged_offset_range"]]
+      "violations": [["unmanagedExpiryWarningOffsets.days", "unmanaged_offset_range"]],
+      "requiredHints": ["Each Expiry warning email must be 1 to 730 days before expiry."]
     },
     {
       "name": "Expiry warning offsets can't exceed 730 days",
@@ -241,7 +249,8 @@
     {
       "name": "Expiry warning offsets must be unique",
       "defaults": { "unmanagedExpiryWarningOffsets": { "days": [30, 14, 30] } },
-      "violations": [["unmanagedExpiryWarningOffsets.days", "unmanaged_offset_duplicate"]]
+      "violations": [["unmanagedExpiryWarningOffsets.days", "unmanaged_offset_duplicate"]],
+      "requiredHints": ["Two Expiry warning emails are on the same day. Change or empty one."]
     },
     {
       "name": "no Expiry warning offsets turns Expiry warnings off",
@@ -408,7 +417,7 @@
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_above_threshold"]
       ],
-      "requiredHints": ["lower the rotation threshold or choose a longer Lifetime"]
+      "requiredHints": ["rotate later or choose a longer Lifetime"]
     },
     {
       "name": "the fix for a rotation threshold never changes a Locked Lifetime",
@@ -418,7 +427,7 @@
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_below_lifetime"]
       ],
-      "requiredHints": ["lower the rotation threshold.", "lower the heads-up offset."],
+      "requiredHints": ["rotate later.", "send the Heads-up email later."],
       "forbiddenHints": ["longer Lifetime"]
     },
     {
@@ -429,7 +438,7 @@
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_below_lifetime"]
       ],
-      "requiredHints": ["lower the rotation threshold.", "lower the heads-up offset."],
+      "requiredHints": ["rotate later.", "send the Heads-up email later."],
       "forbiddenHints": ["longer Lifetime"]
     },
     {
@@ -441,7 +450,7 @@
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_above_threshold"]
       ],
-      "requiredHints": ["lower the rotation threshold."],
+      "requiredHints": ["rotate later."],
       "forbiddenHints": ["longer Lifetime"]
     },
     {
@@ -452,7 +461,7 @@
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_below_lifetime"]
       ],
-      "requiredHints": ["lower the rotation threshold or choose a longer Lifetime.", "lower the heads-up offset."]
+      "requiredHints": ["rotate later or choose a longer Lifetime.", "send the Heads-up email later."]
     },
     {
       "name": "no shorter Lifetime is suggested when none on offer meets the passwordLifetime policy",
@@ -468,16 +477,16 @@
       "defaults": { "rotationThreshold": { "days": 30, "locked": true } },
       "overrides": { "headsUpOffsetDays": 30 },
       "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]],
-      "requiredHints": ["raise the heads-up offset."],
-      "forbiddenHints": ["lower the rotation threshold"]
+      "requiredHints": ["send the Heads-up email earlier."],
+      "forbiddenHints": ["rotate later"]
     },
     {
       "name": "the fix for a deletion-warning offset never changes a Locked rotation threshold",
       "defaults": { "rotationThreshold": { "days": 30, "locked": true } },
       "overrides": { "deletionWarningOffsetDays": 45 },
       "violations": [["deletionWarningOffsetDays", "deletion_warning_below_threshold"]],
-      "requiredHints": ["lower the deletion-warning offset."],
-      "forbiddenHints": ["raise the rotation threshold"]
+      "requiredHints": ["send the Deletion warning email later."],
+      "forbiddenHints": ["rotate earlier"]
     },
     {
       "name": "a shorter Lifetime can break the inherited offsets, and a Locked threshold isn't a fix",
@@ -491,7 +500,7 @@
         ["headsUpOffsetDays", "heads_up_below_lifetime"]
       ],
       "requiredHints": ["choose a longer Lifetime."],
-      "forbiddenHints": ["lower the rotation threshold"]
+      "forbiddenHints": ["rotate later"]
     },
     {
       "name": "when every value a rule involves is Locked, the fix is to ask an Organization admin",
@@ -528,7 +537,7 @@
   "validateTeamDefaults": [
     {"name": "a Team that sets nothing is valid", "defaults": {}, "team": {}, "violations": []},
     {"name": "a Team's own rotation threshold is valid", "defaults": {}, "team": {"rotationThresholdDays": 21}, "violations": []},
-    {"name": "every value a Team sets is checked against the Organization defaults where it sets none", "defaults": {}, "team": {"rotationThresholdDays": 45}, "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]], "requiredHints": ["raise the heads-up offset"]},
+    {"name": "every value a Team sets is checked against the Organization defaults where it sets none", "defaults": {}, "team": {"rotationThresholdDays": 45}, "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]], "requiredHints": ["send the Heads-up email earlier"]},
     {"name": "a Team Lifetime Lookout doesn't offer is refused", "defaults": {}, "team": {"lifetimeDays": 200}, "violations": [["lifetimeDays", "lifetime_not_offered"]]},
     {"name": "a Team Lifetime over 730 days is refused", "defaults": {}, "team": {"lifetimeDays": 800}, "violations": [["lifetimeDays", "lifetime_max"]]},
     {"name": "a Team Lifetime the Organization doesn't allow is refused", "defaults": {"lifetime": {"days": 180, "locked": false, "allowedDays": [90, 180]}}, "team": {"lifetimeDays": 730}, "violations": [["lifetimeDays", "lifetime_not_allowed"]]},
@@ -536,7 +545,7 @@
     {"name": "the policies aren't checked when the Team sets no Lifetime", "defaults": {}, "team": {"rotationThresholdDays": 21}, "policies": [{"entraTenant": "Contoso production", "maxPasswordLifetimeDays": 90}], "violations": []},
     {"name": "a value equal to the Organization's Locked one is accepted", "defaults": {"rotationThreshold": {"days": 30, "locked": true}}, "team": {"rotationThresholdDays": 30}, "violations": []},
     {"name": "a value of a default the Organization Locks is refused before any rule", "defaults": {"rotationThreshold": {"days": 30, "locked": true}}, "team": {"rotationThresholdDays": 21, "lifetimeDays": 200}, "violations": [], "lockedByOrganization": ["rotationThresholdDays"]},
-    {"name": "a fix never asks the Team to change what the Organization Locks", "defaults": {"lifetime": {"days": 90, "locked": true, "allowedDays": [90, 180, 365, 545, 730]}}, "team": {"rotationThresholdDays": 100, "headsUpOffsetDays": 120}, "violations": [["rotationThresholdDays", "threshold_below_lifetime"], ["headsUpOffsetDays", "heads_up_below_lifetime"]], "requiredHints": ["lower the rotation threshold", "lower the heads-up offset"], "forbiddenHints": ["longer Lifetime"]},
+    {"name": "a fix never asks the Team to change what the Organization Locks", "defaults": {"lifetime": {"days": 90, "locked": true, "allowedDays": [90, 180, 365, 545, 730]}}, "team": {"rotationThresholdDays": 100, "headsUpOffsetDays": 120}, "violations": [["rotationThresholdDays", "threshold_below_lifetime"], ["headsUpOffsetDays", "heads_up_below_lifetime"]], "requiredHints": ["rotate later", "send the Heads-up email later"], "forbiddenHints": ["longer Lifetime"]},
     {"name": "a Team's Lock of a value it sets is valid", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"rotationThresholdDays": true}}, "violations": []},
     {"name": "a Team's Lock needs a value to hold", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"headsUpOffsetDays": true}}, "violations": [["headsUpOffsetDays", "lock_needs_value"]], "requiredHints": ["set the heads-up offset to lock it"]},
     {"name": "a Team's Lock of what the Organization Locks holds nothing to check", "defaults": {"rotationThreshold": {"days": 30, "locked": true}}, "team": {"name": "Payments", "locked": {"rotationThresholdDays": true}}, "violations": []},

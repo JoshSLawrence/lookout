@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+
+import { placeNames, scaleFor } from "./rotationSchedule";
+
+describe("scaleFor", () => {
+  it("is the smallest scale that holds the largest value with a fifth to spare", () => {
+    expect(scaleFor([40, 30, 15], 180)).toBe(60);
+    // 50 days leave exactly a fifth of 60, and 51 don't.
+    expect(scaleFor([50, 30, 15], 180)).toBe(60);
+    expect(scaleFor([51, 30, 15], 180)).toBe(90);
+    expect(scaleFor([200, 30, 15], 730)).toBe(365);
+    expect(scaleFor([700, 30, 15], 730)).toBe(730);
+  });
+
+  it("is never more than the Lifetime, which then fits whole", () => {
+    expect(scaleFor([10, 7, 3], 27)).toBe(27);
+    expect(scaleFor([85, 30, 15], 90)).toBe(90);
+    // A value over the Lifetime is an error, and doesn't stretch the line.
+    expect(scaleFor([200, 30, 15], 180)).toBe(180);
+  });
+
+  it("has a scale with no values, as while a box is empty", () => {
+    expect(scaleFor([], 180)).toBe(60);
+  });
+});
+
+describe("placeNames", () => {
+  /** Names of width, 60 by default, at each place. */
+  const at = (places: number[], width = 60) => places.map((x) => ({ at: x, width }));
+
+  it("keeps names that don't collide in one row, each centred on its point", () => {
+    expect(placeNames(at([100, 200, 300]), 400)).toEqual([
+      { left: 70, row: 0 },
+      { left: 170, row: 0 },
+      { left: 270, row: 0 },
+    ]);
+  });
+
+  it("keeps the first and last inside the line's ends", () => {
+    expect(placeNames(at([9, 391]), 400)).toEqual([
+      { left: 0, row: 0 },
+      { left: 340, row: 0 },
+    ]);
+  });
+
+  it("moves a name up to 12px along to save a row, and no further", () => {
+    // 8px apart at least: centred on 156, the second would start 4px short.
+    expect(placeNames(at([100, 156]), 400)[1]).toEqual({ left: 138, row: 0 });
+    expect(placeNames(at([100, 155]), 400)[1]).toEqual({ left: 125, row: 1 });
+  });
+
+  it("drops only the names that would cover their neighbour", () => {
+    expect(placeNames(at([9, 200, 211, 222, 391]), 400).map((p) => p.row)).toEqual([0, 0, 1, 2, 0]);
+  });
+
+  it("places points that are out of order by where they are", () => {
+    expect(placeNames(at([300, 100]), 400)).toEqual([
+      { left: 270, row: 0 },
+      { left: 70, row: 0 },
+    ]);
+  });
+});

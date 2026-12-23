@@ -218,14 +218,14 @@ export function validateDefaults(
     v.push({
       field: UNMANAGED_OFFSETS_FIELD,
       rule: "unmanaged_offset_range",
-      message: `Each Expiry warning offset must be between 1 and ${String(MAX_OFFSET_DAYS)} days.`,
+      message: `Each Expiry warning email must be 1 to ${String(MAX_OFFSET_DAYS)} days before expiry.`,
     });
   }
   if (hasDuplicate(offsets)) {
     v.push({
       field: UNMANAGED_OFFSETS_FIELD,
       rule: "unmanaged_offset_duplicate",
-      message: "Each Expiry warning offset can appear only once. Remove the repeated ones.",
+      message: "Two Expiry warning emails are on the same day. Change or empty one.",
     });
   }
   return v;
@@ -706,12 +706,16 @@ function checkValues(
   }
 
   for (const [field, name, days] of [
-    [f.threshold, "Rotation threshold", threshold],
-    [f.headsUp, "Heads-up offset", headsUp],
-    [f.deletionWarning, "Deletion-warning offset", deletion],
+    [f.threshold, "rotation", threshold],
+    [f.headsUp, "Heads-up email", headsUp],
+    [f.deletionWarning, "Deletion warning email", deletion],
   ] as const) {
     if (days < 1)
-      v.push({ field, rule: "days_positive", message: `${name} must be at least 1 day.` });
+      v.push({
+        field,
+        rule: "days_positive",
+        message: `The ${name} must be at least 1 day before expiry.`,
+      });
   }
 
   // A longer Lifetime is a fix only if one on offer, within every policy,
@@ -726,8 +730,8 @@ function checkValues(
     v.push({
       field: f.threshold,
       rule: "threshold_below_lifetime",
-      message: `The rotation threshold (${n(threshold)} days) must be less than the Lifetime (${n(lifetime)} days), or a new client secret would be rotated as soon as it's created. ${fixes(
-        { locked: c.threshold, text: "lower the rotation threshold" },
+      message: `The rotation must come after the client secret is created: fewer than ${n(lifetime)} days before expiry, its Lifetime. ${fixes(
+        { locked: c.threshold, text: "rotate later" },
         longerLifetime(threshold),
       )}`,
     });
@@ -736,9 +740,9 @@ function checkValues(
     v.push({
       field: f.headsUp,
       rule: "heads_up_above_threshold",
-      message: `The heads-up offset (${n(headsUp)} days) must be more than the rotation threshold (${n(threshold)} days), so the Heads-up goes out before the rotation. ${fixes(
-        { locked: c.headsUp, text: "raise the heads-up offset" },
-        { locked: c.threshold, text: "lower the rotation threshold" },
+      message: `The Heads-up email must go out before the rotation: more than ${n(threshold)} days before expiry. ${fixes(
+        { locked: c.headsUp, text: "send the Heads-up email earlier" },
+        { locked: c.threshold, text: "rotate later" },
       )}`,
     });
   }
@@ -746,8 +750,8 @@ function checkValues(
     v.push({
       field: f.headsUp,
       rule: "heads_up_below_lifetime",
-      message: `The heads-up offset (${n(headsUp)} days) must be less than the Lifetime (${n(lifetime)} days). ${fixes(
-        { locked: c.headsUp, text: "lower the heads-up offset" },
+      message: `The Heads-up email must go out after the client secret is created: fewer than ${n(lifetime)} days before expiry, its Lifetime. ${fixes(
+        { locked: c.headsUp, text: "send the Heads-up email later" },
         longerLifetime(headsUp),
       )}`,
     });
@@ -756,9 +760,9 @@ function checkValues(
     v.push({
       field: f.deletionWarning,
       rule: "deletion_warning_below_threshold",
-      message: `The deletion-warning offset (${n(deletion)} days) must be less than the rotation threshold (${n(threshold)} days), so the Deletion warning comes after the client secret is superseded. ${fixes(
-        { locked: c.deletionWarning, text: "lower the deletion-warning offset" },
-        { locked: c.threshold, text: "raise the rotation threshold" },
+      message: `The Deletion warning email must go out after the rotation: fewer than ${n(threshold)} days before expiry. ${fixes(
+        { locked: c.deletionWarning, text: "send the Deletion warning email later" },
+        { locked: c.threshold, text: "rotate earlier" },
       )}`,
     });
   }

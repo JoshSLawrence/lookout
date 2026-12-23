@@ -2,6 +2,7 @@ import { useId, type ReactNode } from "react";
 
 import { ChangedMark, NotSavedText, notSaved } from "./ChangedMark";
 import { Input } from "./Field";
+import { cx, daysBox, numberRow } from "./styles";
 
 /** A setting's Lock. Without one, the setting has no Lock. */
 export interface SettingLock {
@@ -26,6 +27,9 @@ export interface SettingInputProps {
  * Team's defaults: its label, its input, help, any errors and any warnings,
  * which don't block saving, and its Lock. Every Lock sits in one column at
  * the right of its card, so they line up whether or not a setting has one.
+ * In a card whose body is a `@container/settings`, narrower than 420px, the
+ * Lock goes under its setting instead, and a setting with none has the
+ * whole width.
  */
 export function Setting({
   label,
@@ -61,7 +65,7 @@ export function Setting({
   const id = useId();
   const labelClass = "text-xs font-medium text-fg-2";
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_76px] gap-x-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
+    <div className="grid grid-cols-[minmax(0,1fr)_76px] gap-x-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0 @max-[420px]/settings:grid-cols-1">
       <div className="flex min-w-0 flex-col gap-1">
         {group ? (
           <span id={`${id}-label`} className={labelClass}>
@@ -103,11 +107,14 @@ export function Setting({
         </div>
       </div>
       {/* Level with the input: under the label's 16px line and 4px gap. */}
-      <div className="mt-5 flex h-[34px] items-center self-start">
+      <div className="mt-5 flex h-[34px] items-center self-start @max-[420px]/settings:mt-2 @max-[420px]/settings:h-auto @max-[420px]/settings:empty:hidden">
         {lock && (
           <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-fg-2">
             {/* In the gap before the column, which has no room for it beside "Locked". */}
-            <ChangedMark changed={lock.changed} className="-ml-3 mr-0 mb-0" />
+            <ChangedMark
+              changed={lock.changed}
+              className="-ml-3 mr-0 mb-0 @max-[420px]/settings:ml-0"
+            />
             <input
               type="checkbox"
               className="size-4 cursor-pointer accent-accent"
@@ -138,6 +145,7 @@ export function DaysSetting({
   placeholder,
   disabled,
   width,
+  unit,
   ...setting
 }: {
   label: string;
@@ -149,6 +157,8 @@ export function DaysSetting({
   disabled?: boolean;
   /** The input's widest, a Tailwind max-width class; by default it fits its inputMode. */
   width?: string;
+  /** What the number counts, beside the input: "days before expiry". */
+  unit?: string;
   errors?: string[];
   warnings?: string[];
   onChange: (value: string) => void;
@@ -159,20 +169,36 @@ export function DaysSetting({
   return (
     <Setting
       {...setting}
-      input={(props) => (
-        <Input
-          {...props}
-          type="text"
-          inputMode={inputMode}
-          value={value}
-          placeholder={placeholder}
-          disabled={disabled}
-          onChange={(e) => {
-            onChange(e.target.value);
-          }}
-          className={width ?? (inputMode === "numeric" ? "max-w-40" : "max-w-64")}
-        />
-      )}
+      input={(props) => {
+        const unitId = `${props.id}-unit`;
+        const input = (
+          <Input
+            {...props}
+            aria-describedby={cx(unit !== undefined && unitId, props["aria-describedby"])}
+            type="text"
+            inputMode={inputMode}
+            value={value}
+            placeholder={placeholder}
+            disabled={disabled}
+            onChange={(e) => {
+              onChange(e.target.value);
+            }}
+            className={
+              width ??
+              (unit !== undefined ? daysBox : inputMode === "numeric" ? "max-w-40" : "max-w-64")
+            }
+          />
+        );
+        if (unit === undefined) return input;
+        return (
+          <div className={numberRow}>
+            {input}
+            <span id={unitId} className="text-sm text-fg-2">
+              {unit}
+            </span>
+          </div>
+        );
+      }}
     />
   );
 }
