@@ -59,6 +59,7 @@ const (
 	MemberRemoved                 Action = "member.removed"
 	InvitationSent                Action = "invitation.sent"
 	InvitationResent              Action = "invitation.resent"
+	InvitationRoleChanged         Action = "invitation.role_changed"
 	InvitationRevoked             Action = "invitation.revoked"
 	InvitationAccepted            Action = "invitation.accepted"
 	InvitationDeclined            Action = "invitation.declined"

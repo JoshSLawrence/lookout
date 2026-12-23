@@ -110,7 +110,7 @@ func TestWorkerDeliversNotifications(t *testing.T) {
 	run(t, client)
 
 	svc := tenancy.New(pool, notify.InvitationMailer{Recorder: notify.NewRecorder(client), PublicBaseURL: "https://lookout.contoso.example"}, slog.New(slog.DiscardHandler))
-	if _, err := svc.Invite(ctx, m, "Avery", "dana@fabrikam.example"); err != nil {
+	if _, err := svc.Invite(ctx, m, "Avery", "dana@fabrikam.example", tenancy.RoleMember); err != nil {
 		t.Fatal(err)
 	}
 

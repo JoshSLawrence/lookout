@@ -11,6 +11,7 @@ Development International on Lookout.
 
   Organization  Contoso Pharmaceuticals Research and Development
                 International
+  Role          Organization admin
   Invited by    Alex Morgan
   Expires       23 Nov 2026, 09:46 UTC
 

@@ -6,6 +6,7 @@
 {{template "lede" (rich (printf "%s invited you to join " .InvitedBy) (strong .OrganizationName) " on Lookout.")}}
 {{template "deftable" (deftable "Invitation"
   (row "Organization" "text" .OrganizationName)
+  (row "Role" "text" .RoleName)
   (row "Invited by" "text" .InvitedBy)
   (row "Expires" "text" (date .ExpiresAt)))}}
 {{template "lede" "To accept, sign in with the Microsoft Entra account whose user principal name (UPN) is the address this email was sent to, then accept the Invitation on your Account page."}}

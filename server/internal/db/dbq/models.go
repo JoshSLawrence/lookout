@@ -409,6 +409,7 @@ type Invitation struct {
 	ExpiresAt      time.Time
 	RespondedAt    *time.Time
 	RespondedBy    *uuid.UUID
+	Role           string
 }
 
 type KeyVaultConnection struct {

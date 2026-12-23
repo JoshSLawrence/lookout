@@ -1,0 +1,906 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Choose the role when inviting: mock</title>
+    <style>
+      /* Token values from web/src/index.css (Tidewater), light and dark. */
+      :root {
+        --bg: #f3f5f4;
+        --surface: #ffffff;
+        --surface-2: #eef1f0;
+        --surface-3: #e3e8e6;
+        --border: #dde3e0;
+        --border-strong: #c3ccc8;
+        --fg: #14201d;
+        --fg-2: #4a5753;
+        --fg-3: #62706b;
+        --accent: #0e5f7d;
+        --accent-fg: #ffffff;
+        --accent-hover: #0a4a63;
+        --accent-soft: #dceef6;
+        --accent-soft-fg: #0b4f69;
+        --link: #0c5673;
+        --ring: #1d8fb8;
+        --danger: #a61b26;
+        --danger-fg: #ffffff;
+        --danger-soft: #fde5e2;
+        --danger-soft-fg: #7d121b;
+        --warning-soft: #fbeebb;
+        --warning-soft-fg: #8a5700;
+        --success-soft: #dff3e6;
+        --success-soft-fg: #136a45;
+        --info-soft: #ebe9fb;
+        --info-soft-fg: #4a3fa8;
+        --neutral-soft: #eaeeec;
+        --neutral-soft-fg: #3f4b47;
+        --shadow-sm: 0 1px 2px rgba(20, 32, 29, 0.06);
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --bg: #0c1211;
+        --surface: #141c1a;
+        --surface-2: #1b2523;
+        --surface-3: #24302d;
+        --border: #26322f;
+        --border-strong: #384743;
+        --fg: #e9efed;
+        --fg-2: #a7b4b0;
+        --fg-3: #84928d;
+        --accent: #19779b;
+        --accent-fg: #ffffff;
+        --accent-hover: #1b7da5;
+        --accent-soft: #0f2c3a;
+        --accent-soft-fg: #8fd3f0;
+        --link: #8fd3f0;
+        --ring: #5bbbe3;
+        --danger: #f47a72;
+        --danger-fg: #1f0605;
+        --danger-soft: #3d1512;
+        --danger-soft-fg: #f99aa0;
+        --warning-soft: #3a2c05;
+        --warning-soft-fg: #f7d154;
+        --success-soft: #17301a;
+        --success-soft-fg: #9ade8f;
+        --info-soft: #231f4d;
+        --info-soft-fg: #bcb4fa;
+        --neutral-soft: #24302d;
+        --neutral-soft-fg: #cfd8d5;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--surface-3);
+        color: var(--fg);
+        font:
+          14px/1.45 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      a {
+        color: inherit;
+      }
+
+      /* The mock's own chrome: not Lookout's. */
+      .mock-bar {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 10px 24px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border-strong);
+      }
+      .mock-bar h1 {
+        margin: 0;
+        font-size: 15px;
+        flex: 1;
+      }
+      .mock-bar button {
+        font: inherit;
+        padding: 5px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-2);
+        color: var(--fg);
+        cursor: pointer;
+      }
+      .mock-section {
+        padding: 28px 24px 8px;
+      }
+      .mock-section > h2 {
+        margin: 0 0 4px;
+        font-size: 18px;
+      }
+      .mock-section > p {
+        margin: 0 0 16px;
+        max-width: 90ch;
+        color: var(--fg-2);
+      }
+      .rec {
+        display: inline-block;
+        margin-left: 8px;
+        padding: 1px 8px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        vertical-align: 2px;
+        background: var(--accent);
+        color: var(--accent-fg);
+      }
+      .frames {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 24px;
+        align-items: flex-start;
+        margin-bottom: 24px;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        margin-bottom: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--fg-2);
+      }
+
+      /* Lookout's shell. */
+      .app {
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        width: 1280px;
+        background: var(--bg);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .app.phone {
+        grid-template-columns: minmax(0, 1fr);
+        width: 390px;
+      }
+      .side {
+        background: var(--surface);
+        border-right: 1px solid var(--border);
+        padding: 12px;
+        font-size: 13.5px;
+      }
+      .side .org {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px 14px;
+        font-weight: 600;
+      }
+      .side .mark {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: var(--accent);
+      }
+      .side .item {
+        padding: 6px 8px;
+        border-radius: 6px;
+        color: var(--fg-2);
+        font-weight: 500;
+      }
+      .side .item.on {
+        background: var(--accent-soft);
+        color: var(--accent-soft-fg);
+      }
+      .side .group {
+        margin: 14px 8px 4px;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--fg-3);
+      }
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 48px;
+        padding: 0 32px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      .phone .topbar {
+        padding: 0 16px;
+      }
+      .topbar b {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .burger {
+        width: 16px;
+        height: 12px;
+        border-top: 2px solid var(--fg-2);
+        border-bottom: 2px solid var(--fg-2);
+        margin-right: 6px;
+      }
+      .page {
+        padding: 24px 32px 0;
+        height: calc(var(--h, 460px) - 48px);
+        overflow: hidden;
+      }
+      .phone .page {
+        padding: 16px 16px 0;
+      }
+
+      /* Page header. */
+      .hdr {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 16px;
+        align-items: flex-start;
+        justify-content: space-between;
+        margin-bottom: 20px;
+      }
+      .hdr .left {
+        min-width: 0;
+        flex: 1 1 320px;
+      }
+      .hdr h3 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 600;
+        line-height: 1.25;
+      }
+      .hdr h3 .pill {
+        vertical-align: 3px;
+        margin-left: 6px;
+      }
+      .hdr .desc {
+        margin: 4px 0 0;
+        font-size: 13.5px;
+        color: var(--fg-2);
+      }
+      .actions {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+        white-space: nowrap;
+      }
+      .phone .actions {
+        width: 100%;
+      }
+      .phone .actions .primary {
+        width: 100%;
+        justify-content: center;
+      }
+      .phone .actions .danger {
+        margin-left: auto;
+      }
+      .divider {
+        width: 1px;
+        height: 20px;
+        background: var(--border);
+        margin: 0 4px;
+      }
+      .phone .divider {
+        display: none;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--fg);
+        font-size: 13.5px;
+        font-weight: 500;
+      }
+      .btn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-fg);
+      }
+      .btn.ghost {
+        border-color: transparent;
+        background: none;
+        color: var(--fg-2);
+      }
+      .btn.danger {
+        border-color: transparent;
+        background: none;
+        color: var(--danger);
+      }
+
+      /* Pills. */
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .pill.accent {
+        background: var(--accent-soft);
+        color: var(--accent-soft-fg);
+      }
+      .pill.neutral {
+        background: var(--neutral-soft);
+        color: var(--neutral-soft-fg);
+      }
+      .pill.warning {
+        background: var(--warning-soft);
+        color: var(--warning-soft-fg);
+      }
+      .pill.danger {
+        background: var(--danger-soft);
+        color: var(--danger-soft-fg);
+      }
+      .pill.success {
+        background: var(--success-soft);
+        color: var(--success-soft-fg);
+      }
+      .pill.success-outline {
+        color: var(--success-soft-fg);
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success-soft-fg) 50%, transparent);
+      }
+      a.pill,
+      .pill a {
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+      .pill svg {
+        width: 12px;
+        height: 12px;
+        flex: none;
+      }
+
+      /* Tabs. */
+      .tabs {
+        display: flex;
+        gap: 4px;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 16px;
+        overflow: hidden;
+      }
+      .tab {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 10px 11px;
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--fg-2);
+        white-space: nowrap;
+      }
+      .tab.on {
+        color: var(--fg);
+      }
+      .tab.on::after {
+        content: "";
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        bottom: -1px;
+        height: 2px;
+        background: var(--accent);
+      }
+      .tab .n {
+        padding: 0 6px;
+        border-radius: 999px;
+        background: var(--neutral-soft);
+        color: var(--neutral-soft-fg);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Search and table. */
+      .search {
+        height: 34px;
+        width: 280px;
+        max-width: 100%;
+        padding: 0 12px;
+        display: flex;
+        align-items: center;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--fg-3);
+        font-size: 13.5px;
+        margin-bottom: 10px;
+      }
+      .status {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 8px;
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      .status a {
+        color: var(--link);
+        text-underline-offset: 2px;
+      }
+      table {
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        overflow: hidden;
+        font-size: 13.5px;
+      }
+      th {
+        text-align: left;
+        padding: 9px 14px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--fg-3);
+        background: var(--surface-2);
+        border-bottom: 1px solid var(--border);
+      }
+      td {
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+      td .sub {
+        display: block;
+        font-size: 12px;
+        color: var(--fg-2);
+        margin-top: 2px;
+      }
+      td .name {
+        font-weight: 500;
+      }
+      .skel {
+        display: inline-block;
+        width: 150px;
+        height: 14px;
+        border-radius: 4px;
+        background: var(--surface-3);
+        vertical-align: middle;
+      }
+      .note {
+        margin: 6px 0 0;
+        max-width: 60ch;
+        font-size: 12.5px;
+        color: var(--fg-2);
+      }
+
+      /* Row actions and checkboxes. */
+      .btn.sm {
+        height: 28px;
+        padding: 0 10px;
+        font-size: 13px;
+        border-radius: 7px;
+      }
+      td.act {
+        text-align: right;
+        white-space: nowrap;
+      }
+      td.act .btn + .btn {
+        margin-left: 6px;
+      }
+      td.act.stacked .btn {
+        display: flex;
+        width: 100%;
+        justify-content: center;
+        margin: 0 0 6px;
+      }
+      .box {
+        display: inline-block;
+        width: 15px;
+        height: 15px;
+        border: 1px solid var(--border-strong);
+        border-radius: 4px;
+        background: var(--surface);
+        vertical-align: -2px;
+      }
+      .pill .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      .pill.info {
+        background: var(--info-soft);
+        color: var(--info-soft-fg);
+      }
+      td .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 6px;
+        align-items: center;
+        margin-top: 5px;
+        font-size: 12px;
+        color: var(--fg-2);
+      }
+      .new {
+        outline: 2px dashed var(--ring);
+        outline-offset: 3px;
+        border-radius: 6px;
+      }
+
+      /* Dialog. */
+      .dialog {
+        width: 480px;
+        max-width: 100%;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: 0 20px 40px -12px rgba(0, 0, 0, 0.45);
+        padding: 20px;
+      }
+      .dialog.phone {
+        width: 358px;
+      }
+      .dialog h3 {
+        margin: 0 0 6px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .dialog .consequence {
+        margin: 0 0 16px;
+        font-size: 13.5px;
+        color: var(--fg-2);
+      }
+      .field {
+        margin-bottom: 16px;
+      }
+      .field > label,
+      .field > .legend {
+        display: block;
+        margin-bottom: 5px;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .input {
+        display: flex;
+        align-items: center;
+        height: 34px;
+        padding: 0 10px;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--surface);
+        font-size: 13.5px;
+      }
+      .input.select {
+        justify-content: space-between;
+      }
+      .help {
+        margin: 5px 0 0;
+        font-size: 12.5px;
+        color: var(--fg-2);
+      }
+      .radio {
+        display: grid;
+        grid-template-columns: 16px 1fr;
+        gap: 2px 10px;
+        padding: 9px 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .radio + .radio {
+        margin-top: 6px;
+      }
+      .radio.on {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+      .radio .dot {
+        width: 16px;
+        height: 16px;
+        margin-top: 2px;
+        border-radius: 50%;
+        border: 1.5px solid var(--border-strong);
+        background: var(--surface);
+      }
+      .radio.on .dot {
+        border: 5px solid var(--accent);
+      }
+      .radio b {
+        font-size: 13.5px;
+        font-weight: 500;
+      }
+      .radio span.h {
+        grid-column: 2;
+        font-size: 12.5px;
+        color: var(--fg-2);
+      }
+      .check {
+        display: grid;
+        grid-template-columns: 16px 1fr;
+        gap: 2px 10px;
+      }
+      .check .box {
+        margin-top: 2px;
+      }
+      .foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 20px;
+      }
+
+      /* The Invitation email, as plain facts. */
+      .email {
+        width: 480px;
+        max-width: 100%;
+        padding: 20px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        font-size: 13.5px;
+      }
+      .email h3 {
+        margin: 0 0 8px;
+        font-size: 17px;
+      }
+      .email dl {
+        display: grid;
+        grid-template-columns: 110px 1fr;
+        gap: 6px 12px;
+        margin: 14px 0;
+        padding: 12px;
+        border-radius: 8px;
+        background: var(--surface-2);
+      }
+      .email dt {
+        color: var(--fg-2);
+      }
+      .email dd {
+        margin: 0;
+        font-weight: 500;
+      }
+      .callout {
+        padding: 10px 12px;
+        margin-bottom: 12px;
+        border-radius: 8px;
+        background: var(--info-soft);
+        color: var(--info-soft-fg);
+        font-size: 13.5px;
+      }
+      h4.sec {
+        margin: 0 0 10px;
+        font-size: 15px;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="mock-bar">
+      <h1>Choose the role when inviting</h1>
+      <span id="theme-name">Dark</span>
+      <button type="button" id="theme">Switch to light</button>
+    </div>
+    <div class="mock-section">
+      <p>
+        <strong>As built (23 Dec 2026):</strong> the owner chose A, and that a pending Invitation’s
+        role can be changed. So in section 2 each open row has Resend and a ⋯ menu, “Make
+        Organization admin” or “Make Organization member” over “Revoke…”, where this mock draws
+        Resend and Revoke. The proposal’s §4 has it.
+      </p>
+    </div>
+    <div id="root"></div>
+
+    <script>
+      const side = `
+        <div class="side">
+          <div class="org"><span class="mark"></span>Contoso</div>
+          <div class="item">Overview</div>
+          <div class="item">App registrations</div>
+          <div class="item">Requests</div>
+          <div class="item">Teams</div>
+          <div class="item">Notifications</div>
+          <div class="group">Administration</div>
+          <div class="item on">Members</div>
+          <div class="item">Entra tenants</div>
+          <div class="item">Key Vaults</div>
+          <div class="item">Defaults</div>
+          <div class="item">Email</div>
+          <div class="item">Audit log</div>
+        </div>`;
+
+      const adminHelp =
+        "Also manages its members, Entra tenants, Key Vaults, defaults and mail configuration, and can act as a Team owner of any Team.";
+      const memberHelp = "Sees its app registrations and Teams, and can be added to Teams.";
+
+      /** The Invite dialog. control: "radio" or "select" or "check"; role: "member" or "admin". */
+      function dialog(control, role, phone) {
+        const radio = `
+          <div class="field new">
+            <span class="legend">Role</span>
+            <div class="radio ${role === "member" ? "on" : ""}"><span class="dot"></span><b>Organization member</b><span class="h">${memberHelp}</span></div>
+            <div class="radio ${role === "admin" ? "on" : ""}"><span class="dot"></span><b>Organization admin</b><span class="h">${adminHelp}</span></div>
+          </div>`;
+        const select = `
+          <div class="field new">
+            <label>Role</label>
+            <div class="input select"><span>${role === "admin" ? "Organization admin" : "Organization member"}</span><span style="color:var(--fg-3)">▾</span></div>
+            <p class="help">${role === "admin" ? "Manages its members, Entra tenants, Key Vaults, defaults and mail configuration, and can act as a Team owner of any Team." : memberHelp}</p>
+          </div>`;
+        const check = `
+          <div class="field new">
+            <div class="check"><span class="box"></span><b style="font-size:13.5px;font-weight:500">Make them an Organization admin</b><span class="h help" style="grid-column:2;margin:0">${adminHelp.replace("Also manages", "They manage")}</span></div>
+          </div>`;
+        return `
+          <div class="dialog ${phone ? "phone" : ""}">
+            <h3>Invite someone</h3>
+            <p class="consequence">Lookout emails them an Invitation to this Organization, which they accept from their Account page. It expires after 14 days.</p>
+            <div class="field">
+              <label>Email address</label>
+              <div class="input">${role === "admin" ? "morgan@contoso.example" : '<span style="color:var(--fg-3)">someone@contoso.example</span>'}</div>
+              <p class="help">Their UPN (user principal name): the address they sign in to Entra with.</p>
+            </div>
+            ${control === "radio" ? radio : control === "select" ? select : check}
+            <div class="foot"><span class="btn">Cancel</span><span class="btn primary">Send Invitation</span></div>
+          </div>`;
+      }
+
+      const rolePill = (role) =>
+        role === "admin"
+          ? '<span class="pill accent">Organization admin</span>'
+          : '<span class="pill neutral">Member</span>';
+      const status = (s) =>
+        s === "Pending"
+          ? '<span class="pill info"><span class="dot"></span>Pending</span>'
+          : s === "Expired"
+            ? '<span class="pill warning"><span class="dot"></span>Expired</span>'
+            : '<span class="pill success"><span class="dot"></span>Accepted</span>';
+
+      const invitations = [
+        ["morgan@contoso.example", "admin", "Pending", "Avery Operator", "6 Jan 2027, 09:46"],
+        ["blake@contoso.example", "member", "Pending", "Avery Operator", "4 Jan 2027, 14:10"],
+        ["jordan@contoso.example", "admin", "Expired", "Dana Invitee", "20 Dec 2026, 11:02"],
+        ["riley@contoso.example", "member", "Accepted", "Dana Invitee", ""],
+      ];
+
+      /** The Members page with its Invitations tab open. */
+      function membersPage(phone, h) {
+        const rows = invitations
+          .map(([email, role, s, by, exp]) => {
+            const open = s !== "Accepted";
+            const actions = open ? '<span class="btn sm">Resend</span><span class="btn sm danger">Revoke</span>' : "";
+            if (phone) {
+              return `<tr><td style="width:24px"><span class="box"></span></td>
+                <td><span class="name">${email}</span>
+                  <span class="meta">${status(s)} <span class="new">${rolePill(role)}</span></span>
+                  <span class="meta">Invited by ${by}${exp ? ` · Expires ${exp.split(",")[0]}` : ""}</span></td>
+                <td class="act stacked">${actions}</td></tr>`;
+            }
+            return `<tr><td style="width:24px"><span class="box"></span></td>
+              <td><span class="name">${email}</span></td>
+              <td>${rolePill(role)}</td>
+              <td>${status(s)}</td><td>${by}</td>
+              <td style="color:var(--fg-2)">${s === "Accepted" ? "—" : exp}</td>
+              <td class="act">${actions}</td></tr>`;
+          })
+          .join("");
+        const head = phone
+          ? "<tr><th></th><th>Email</th><th></th></tr>"
+          : '<tr><th></th><th>Email</th><th><span class="new">Role</span></th><th>Status</th><th>Invited by</th><th>Expires</th><th></th></tr>';
+        return `
+          <div class="app ${phone ? "phone" : ""}">
+            ${phone ? "" : side}
+            <div>
+              <div class="topbar">${phone ? '<span class="burger"></span>' : ""}<b>Members</b></div>
+              <div class="page" style="--h:${h}px">
+                <div class="hdr">
+                  <div class="left">
+                    <h3>Members</h3>
+                    <p class="desc">Everyone in this Organization, and the Invitations to join it. An Organization always keeps at least one Organization admin.</p>
+                  </div>
+                  <div class="actions"><span class="btn primary">Invite</span></div>
+                </div>
+                <div class="tabs"><span class="tab">Members<span class="n">14</span></span><span class="tab on">Invitations<span class="n">2</span></span></div>
+                <div class="search">Search Invitations…</div>
+                <table>${head}${rows}</table>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      /** The invitee's Account page: their pending Invitations. */
+      function accountPage(phone) {
+        return `
+          <div class="app phone" style="width:${phone ? 390 : 760}px">
+            <div>
+              <div class="topbar"><b>Account</b></div>
+              <div class="page" style="--h:${phone ? 330 : 250}px">
+                <h4 class="sec">Invitations</h4>
+                <div class="callout">Contoso invited morgan@contoso.example on 23 Dec 2026.</div>
+                <table>
+                  <tr><th>Organization</th>${phone ? "" : '<th><span class="new">Role</span></th><th>Invited by</th><th>Expires</th>'}<th></th></tr>
+                  <tr>
+                    <td><span class="name">Contoso</span>${phone ? `<span class="meta"><span class="new">${rolePill("admin")}</span></span><span class="meta">Invited by Avery Operator · Expires 6 Jan 2027</span>` : ""}</td>
+                    ${phone ? "" : `<td>${rolePill("admin")}</td><td>Avery Operator</td><td>6 Jan 2027</td>`}
+                    <td class="act ${phone ? "stacked" : ""}"><span class="btn sm primary">Accept</span><span class="btn sm">Decline</span></td>
+                  </tr>
+                </table>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      const email = `
+        <div class="email">
+          <div style="color:var(--fg-2);font-size:12.5px">Lookout · Contoso</div>
+          <h3>You’re invited to join Contoso</h3>
+          <div>Avery Operator invited you to join Contoso on Lookout.</div>
+          <dl>
+            <dt>Organization</dt><dd>Contoso</dd>
+            <dt><span class="new">Role</span></dt><dd>Organization admin</dd>
+            <dt>Invited by</dt><dd>Avery Operator</dd>
+            <dt>Expires</dt><dd>6 Jan 2027, 09:46 UTC</dd>
+          </dl>
+          <div style="color:var(--fg-2)">To accept, sign in with the Microsoft Entra account whose user principal name (UPN) is the address this email was sent to, then accept the Invitation on your Account page.</div>
+        </div>`;
+
+      const fig = (caption, html, note) =>
+        `<figure><figcaption>${caption}</figcaption>${html}${note ? `<p class="note">${note}</p>` : ""}</figure>`;
+
+      document.getElementById("root").innerHTML = `
+        <section class="mock-section">
+          <h2>1. The Invite dialog</h2>
+          <p>What’s new has a dashed outline. The role starts at Organization member every time the dialog opens, so an Organization admin is always chosen, never left over from the last Invitation.</p>
+          <div class="frames">
+            ${fig('A · two radio options, as it opens <span class="rec">Recommended</span>', dialog("radio", "member"))}
+            ${fig("A · Organization admin chosen", dialog("radio", "admin"))}
+            ${fig("A · 390px", dialog("radio", "admin", true))}
+          </div>
+          <div class="frames">
+            ${fig("B · a select", dialog("select", "admin"), "Shorter, but the role it isn’t set to has no description on screen.")}
+            ${fig("C · a checkbox", dialog("check", "member"), "The shortest, but it never names Organization member, and a ticked box is easier to miss than a chosen radio.")}
+          </div>
+        </section>
+
+        <section class="mock-section">
+          <h2>2. The Invitations table</h2>
+          <p>A Role column after Email, with the Members tab’s own Pills, so the two tabs read alike. Under 640px it joins the status under the address. The row’s actions are drawn as they were before: see the note at the top.</p>
+          <div class="frames">
+            ${fig("Wide · 1280px", membersPage(false, 500))}
+            ${fig("Compact · 390px", membersPage(true, 640))}
+          </div>
+        </section>
+
+        <section class="mock-section">
+          <h2>3. What the invitee sees</h2>
+          <p>The role is said before they accept, in both places they can read the Invitation.</p>
+          <div class="frames">
+            ${fig("Their Account page", accountPage(false))}
+            ${fig("Their Account page · 390px", accountPage(true))}
+            ${fig("The Invitation email: one more row in its facts", email)}
+          </div>
+        </section>`;
+
+      const root = document.documentElement;
+      const button = document.getElementById("theme");
+      function setTheme(theme) {
+        root.dataset.theme = theme;
+        document.getElementById("theme-name").textContent = theme === "dark" ? "Dark" : "Light";
+        button.textContent = theme === "dark" ? "Switch to light" : "Switch to dark";
+      }
+      button.addEventListener("click", () => {
+        setTheme(root.dataset.theme === "dark" ? "light" : "dark");
+      });
+      const asked = new URLSearchParams(location.search).get("theme");
+      if (asked === "light" || asked === "dark") setTheme(asked);
+    </script>
+  </body>
+</html>

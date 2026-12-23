@@ -105,6 +105,7 @@ type invitationListRow struct {
 	OrganizationID uuid.UUID  `db:"organization_id"`
 	Email          string     `db:"email"`
 	Status         string     `db:"status"`
+	Role           string     `db:"role"`
 	InvitedBy      uuid.UUID  `db:"invited_by"`
 	CreatedAt      time.Time  `db:"created_at"`
 	SentAt         time.Time  `db:"sent_at"`
@@ -160,7 +161,7 @@ func (s *Service) ListInvitations(ctx context.Context, m Membership, f Invitatio
 		}
 		for i, r := range p.Rows {
 			out.Invitations[i] = dbq.GetInvitationRow{
-				ID: r.ID, OrganizationID: r.OrganizationID, Email: r.Email, Status: r.Status, InvitedBy: r.InvitedBy,
+				ID: r.ID, OrganizationID: r.OrganizationID, Email: r.Email, Status: r.Status, Role: r.Role, InvitedBy: r.InvitedBy,
 				CreatedAt: r.CreatedAt, SentAt: r.SentAt, ExpiresAt: r.ExpiresAt, RespondedAt: r.RespondedAt,
 				RespondedBy: r.RespondedBy, InvitedByName: r.InvitedByName,
 			}
@@ -175,7 +176,7 @@ func (s *Service) ListInvitations(ctx context.Context, m Membership, f Invitatio
 
 // invitationListColumns are what a page of Invitations has of each, with
 // the Invitation as i and who sent it as inviter.
-const invitationListColumns = `i.id, i.organization_id, i.email, i.status, i.invited_by, i.created_at, i.sent_at,
+const invitationListColumns = `i.id, i.organization_id, i.email, i.status, i.role, i.invited_by, i.created_at, i.sent_at,
 	i.expires_at, i.responded_at, i.responded_by, inviter.display_name AS invited_by_name`
 
 // invitationListFrom is the FROM and WHERE of an Invitation list: the

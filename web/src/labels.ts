@@ -307,6 +307,7 @@ const auditActionLabels: Record<string, string> = {
   "member.removed": "Member removed",
   "invitation.sent": "Invitation sent",
   "invitation.resent": "Invitation resent",
+  "invitation.role_changed": "Invitation’s role changed",
   "invitation.revoked": "Invitation revoked",
   "invitation.accepted": "Invitation accepted",
   "invitation.declined": "Invitation declined",
@@ -879,13 +880,15 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "member.removed":
       return s`Removed ${target(e, text(d, "displayName"))} from the Organization`;
     case "invitation.sent":
-      return s`Invited ${target(e, text(d, "email"))}`;
+      return s`Invited ${target(e, text(d, "email"))}${asOrganizationAdmin(d)}`;
     case "invitation.resent":
-      return s`Resent the Invitation to ${target(e, text(d, "email"))}`;
+      return s`Resent the Invitation to ${target(e, text(d, "email"))}${asOrganizationAdmin(d)}`;
+    case "invitation.role_changed":
+      return s`Changed the Invitation to ${target(e, text(d, "email"))} from ${roleName(text(d, "from"))} to ${roleName(text(d, "to"))}`;
     case "invitation.revoked":
       return s`Revoked the Invitation to ${target(e, text(d, "email"))}`;
     case "invitation.accepted":
-      return s`Accepted the Invitation to ${target(e, text(d, "email"))}`;
+      return s`Accepted the Invitation to ${target(e, text(d, "email"))}${asOrganizationAdmin(d)}`;
     case "invitation.declined":
       return s`Declined the Invitation to ${target(e, text(d, "email"))}`;
     case "mail_connection.created":
@@ -2137,6 +2140,15 @@ function describeClearedOverrides(v: unknown): string {
 
 function roleName(role: string): string {
   return role === "admin" || role === "member" ? roleLabel[role] : role;
+}
+
+/**
+ * What an Invitation's entry says of an Organization admin's: nothing for a
+ * member's, which every Invitation was before they had roles, nor for one
+ * accepted by a member, whose role it didn't change.
+ */
+function asOrganizationAdmin(d: AuditEntry["details"]): string {
+  return d.role === "admin" && d.alreadyMember !== true ? " as an Organization admin" : "";
 }
 
 function teamRoleName(role: string): string {

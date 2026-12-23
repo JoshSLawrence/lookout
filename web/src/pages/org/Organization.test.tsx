@@ -14,6 +14,7 @@ function invitation(n: number, email: string, status: Invitation["status"]): Inv
     id: `e0e0e0e0-0000-4000-8000-${String(n).padStart(12, "0")}`,
     email,
     status,
+    role: "member",
     invitedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
     createdAt: "2026-11-15T12:00:00Z",
     sentAt: "2026-11-15T12:00:00Z",
@@ -221,13 +222,57 @@ describe("Organizations", () => {
       expect(sent).toEqual([
         {
           csrf: testMeWithOrgs.csrfToken,
-          body: { email: "dana@fabrikam.example" },
+          body: { email: "dana@fabrikam.example", role: "member" },
           slug: "contoso",
         },
       ]);
     });
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  it("sends an Invitation with the role chosen, and opens on Organization member every time", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.members(members),
+      handlers.invitations({ invitations: [] }),
+      handlers.createInvitation(
+        { ...invitation(1, "dana@fabrikam.example", "pending"), role: "admin" },
+        (request) => {
+          void request
+            .clone()
+            .json()
+            .then((body: unknown) => sent.push(body));
+        },
+      ),
+    );
+    renderApp("/o/contoso/members");
+    /** Opens the dialog, and chooses Organization admin. */
+    const chooseAdmin = async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Invite" }));
+      const role = within(await screen.findByRole("dialog")).getByRole("group", { name: "Role" });
+      expect(within(role).getByRole("radio", { name: "Organization member" })).toBeChecked();
+      const admin = within(role).getByRole("radio", { name: "Organization admin" });
+      expect(admin).toHaveAccessibleDescription(/^Also manages its members, Entra tenants/);
+      await userEvent.click(admin);
+      expect(admin).toBeChecked();
+    };
+    await chooseAdmin();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await chooseAdmin();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Email address" }),
+      "dana@fabrikam.example",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Send Invitation" }));
+    await waitFor(() => {
+      expect(sent).toEqual([{ email: "dana@fabrikam.example", role: "admin" }]);
     });
   });
 });
@@ -686,7 +731,17 @@ describe("the Members page", () => {
     });
 
     const casey = within(table).getByRole("row", { name: /casey@contoso\.example/ });
-    await userEvent.click(within(casey).getByRole("button", { name: "Revoke" }));
+    await userEvent.click(
+      within(casey).getByRole("button", { name: "More actions for casey@contoso.example" }),
+    );
+    const menu = await screen.findByRole("menu");
+    // Revoke is last.
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Make Organization admin", "Revoke…"]);
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Revoke…" }));
     const dialog = await screen.findByRole("dialog");
     expect(revoked).toEqual([]);
     await userEvent.click(
@@ -697,6 +752,54 @@ describe("the Members page", () => {
     await waitFor(() => {
       expect(revoked).toEqual([invitations.invitations[1]?.id]);
     });
+  });
+
+  it("changes the role an open Invitation gives from its ⋯, with no dialog", async () => {
+    const list = [...invitations.invitations];
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.members(members),
+      handlers.invitations({ invitations: list }),
+      http.put(
+        "*/api/v1/orgs/:orgSlug/invitations/:invitationId/role",
+        async ({ request, params }) => {
+          const { role } = (await request.json()) as { role: Invitation["role"] };
+          sent.push({ id: params.invitationId, role });
+          const at = list.findIndex((i) => i.id === params.invitationId);
+          const changed = { ...list[at], role } as Invitation;
+          list[at] = changed;
+          return HttpResponse.json(changed);
+        },
+      ),
+    );
+    renderApp("/o/contoso/members?tab=invitations");
+    const row = await screen.findByRole("row", { name: /blake@contoso\.example/ });
+    expect(within(row).getByText("Member")).toBeInTheDocument();
+    const more = within(row).getByRole("button", {
+      name: "More actions for blake@contoso.example",
+    });
+    await userEvent.click(more);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Make Organization admin" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await within(row).findByText("Organization admin")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "The Invitation to blake@contoso.example now makes them an Organization admin.",
+      ),
+    ).toBeInTheDocument();
+    expect(sent).toEqual([{ id: invitations.invitations[0]?.id, role: "admin" }]);
+    await waitFor(() => {
+      expect(more).not.toHaveAttribute("aria-busy");
+    });
+    expect(more).toHaveFocus();
+    // And back again.
+    await userEvent.click(more);
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Make Organization member" }),
+    );
+    expect(await within(row).findByText("Member")).toBeInTheDocument();
   });
 
   /** n pending Invitations, to person01@contoso.example and on, newest first. */

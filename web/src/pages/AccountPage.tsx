@@ -13,6 +13,7 @@ import {
 } from "../api/queries";
 import { appearanceId, showAppearance } from "../appearance";
 import { roleLabel } from "../labels";
+import { useWidth } from "../useWidth";
 import { useMakeDefault } from "../components/MakeDefault";
 import { PalettePicker } from "../components/PalettePicker";
 import { useSignOut } from "../components/SignOut";
@@ -200,46 +201,110 @@ function PendingInvitations({ invitations }: { invitations: UseQueryResult<MyInv
           )}
         </p>
       </Callout>
+      <PendingInvitationsTable
+        pending={pending}
+        busy={busy}
+        onAccept={(id) => {
+          accept.mutate(id);
+        }}
+        onDecline={(id) => {
+          decline.mutate(id);
+        }}
+      />
+      <ErrorAlert error={accept.error ?? decline.error} />
+    </div>
+  );
+}
+
+/**
+ * Under 640px of the table's own width, the role, who sent it and when it
+ * expires go under the Organization's name, so Accept stays on screen.
+ */
+const compactBelow = 640;
+
+function PendingInvitationsTable({
+  pending,
+  busy,
+  onAccept,
+  onDecline,
+}: {
+  pending: MyInvitation[];
+  busy: boolean;
+  onAccept: (id: string) => void;
+  onDecline: (id: string) => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  const compact = width > 0 && width < compactBelow;
+  const actions = { label: "Actions", kind: "actions" } as const;
+  return (
+    <div ref={root}>
       <Table
         label="Pending Invitations"
-        head={["Organization", "Invited by", "Expires", { label: "Actions", kind: "actions" }]}
+        head={
+          compact
+            ? ["Organization", actions]
+            : ["Organization", "Role", "Invited by", "Expires", actions]
+        }
       >
-        {pending.map((inv) => (
-          <tr key={inv.id}>
-            <Cell className="font-medium">{inv.organization.name}</Cell>
-            <Cell>{inv.invitedBy.displayName}</Cell>
-            <Cell>
-              <Time at={inv.expiresAt} dateOnly />
-            </Cell>
-            <Cell actions>
-              <ActionGroup>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={busy}
-                  aria-label={`Accept the Invitation to ${inv.organization.name}`}
-                  onClick={() => {
-                    accept.mutate(inv.id);
-                  }}
-                >
-                  Accept
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  aria-label={`Decline the Invitation to ${inv.organization.name}`}
-                  onClick={() => {
-                    decline.mutate(inv.id);
-                  }}
-                >
-                  Decline
-                </Button>
-              </ActionGroup>
-            </Cell>
-          </tr>
-        ))}
+        {pending.map((inv) => {
+          const role = (
+            <Pill tone={inv.role === "admin" ? "accent" : "neutral"}>{roleLabel[inv.role]}</Pill>
+          );
+          return (
+            <tr key={inv.id}>
+              <Cell className={cx("[overflow-wrap:anywhere]", compact ? "w-full" : "min-w-40")}>
+                <span className="font-medium">{inv.organization.name}</span>
+                {compact && (
+                  <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-fg-2">
+                    {role}
+                    <span>
+                      {"Invited by "}
+                      {inv.invitedBy.displayName}
+                      {" · Expires "}
+                      <Time at={inv.expiresAt} dateOnly />
+                    </span>
+                  </span>
+                )}
+              </Cell>
+              {!compact && (
+                <>
+                  <Cell>{role}</Cell>
+                  <Cell>{inv.invitedBy.displayName}</Cell>
+                  <Cell>
+                    <Time at={inv.expiresAt} dateOnly />
+                  </Cell>
+                </>
+              )}
+              <Cell actions>
+                <ActionGroup stacked={compact}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={busy}
+                    aria-label={`Accept the Invitation to ${inv.organization.name}`}
+                    onClick={() => {
+                      onAccept(inv.id);
+                    }}
+                  >
+                    Accept
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    aria-label={`Decline the Invitation to ${inv.organization.name}`}
+                    onClick={() => {
+                      onDecline(inv.id);
+                    }}
+                  >
+                    Decline
+                  </Button>
+                </ActionGroup>
+              </Cell>
+            </tr>
+          );
+        })}
       </Table>
-      <ErrorAlert error={accept.error ?? decline.error} />
     </div>
   );
 }

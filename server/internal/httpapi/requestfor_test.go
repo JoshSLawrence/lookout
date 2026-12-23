@@ -936,6 +936,9 @@ var requestBuilders = map[string]requestBuilder{
 	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/invitations/"+tg.o.freshInvitation().Id.String()+"/resend", nil)
 	},
+	"PUT /api/v1/orgs/{orgSlug}/invitations/{invitationId}/role": func(tg target) opRequest {
+		return tg.at(http.MethodPut, "/invitations/"+tg.o.freshInvitation().Id.String()+"/role", api.SetInvitationRoleRequest{Role: api.RoleAdmin})
+	},
 	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/invitations/"+tg.o.freshInvitation().Id.String()+"/revoke", nil)
 	},

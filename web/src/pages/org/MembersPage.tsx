@@ -17,6 +17,7 @@ import {
   removeMember,
   resendInvitation,
   revokeInvitation,
+  setInvitationRole,
   setMemberRole,
 } from "../../api/queries";
 import {
@@ -24,7 +25,6 @@ import {
   Avatar,
   Button,
   Cell,
-  ConfirmDialog,
   Dialog,
   DialogClose,
   DropdownMenu,
@@ -39,6 +39,7 @@ import {
   Name,
   PageHeader,
   Pill,
+  Radio,
   SearchBox,
   SelectCell,
   SelectionBar,
@@ -80,9 +81,10 @@ import { useOrgSlug } from "./useOrgSlug";
 /**
  * An Organization's members and its Invitations, for its Organization
  * admins, in two tabs. Admins change members' roles and remove them, and
- * send, resend and revoke Invitations. Invite is the page's primary action
- * on both tabs. Anyone else gets an explanation, and the page asks the API
- * for nothing it would refuse (ADR-0012).
+ * send, resend and revoke Invitations and change the role they give. Invite
+ * is the page's primary action on both tabs. Anyone else gets an
+ * explanation, and the page asks the API for nothing it would refuse
+ * (ADR-0012).
  */
 export function MembersPage() {
   const orgSlug = useOrgSlug();
@@ -659,11 +661,11 @@ function MemberActions({
 }
 
 /** Focuses the page's title, made focusable from script only. */
-function focusPageTitle() {
+function focusPageTitle(options?: FocusOptions) {
   const title = document.querySelector<HTMLElement>("main h1");
   if (title) {
     title.tabIndex = -1;
-    title.focus();
+    title.focus(options);
   }
 }
 
@@ -809,14 +811,15 @@ const statusTones: Record<Invitation["status"], PillTone> = {
 function invitationColumns(compact: boolean): Column[] {
   return compact
     ? ["Email", { label: "Actions", kind: "actions" }]
-    : ["Email", "Status", "Invited by", "Expires", { label: "Actions", kind: "actions" }];
+    : ["Email", "Role", "Status", "Invited by", "Expires", { label: "Actions", kind: "actions" }];
 }
 
 /**
  * The Invitations tab: a page of Invitations at a time, newest first,
- * searched by email address (lists-at-scale.md §5.7, slice 9), with Resend
- * and Revoke while one is open. The API searches, ranks and pages; while it
- * answers, the rows on screen narrow at once by the same rules.
+ * searched by email address (lists-at-scale.md §5.7, slice 9), with Resend,
+ * a role change and Revoke while one is open. The API searches, ranks and
+ * pages; while it answers, the rows on screen narrow at once by the same
+ * rules.
  */
 function InvitationsPanel({
   orgSlug,
@@ -837,6 +840,7 @@ function InvitationsPanel({
   wholeCount: number | undefined;
 }) {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const list = paged.query;
   const total = paged.foot.total;
   const refresh = () =>
@@ -855,6 +859,21 @@ function InvitationsPanel({
     mutationFn: (id: string) => revokeInvitation(orgSlug, id),
     onSuccess: changed,
   });
+  const changeRole = useMutation({
+    mutationFn: ({ id, role }: { id: string; role: Role }) => setInvitationRole(orgSlug, id, role),
+    onSuccess: async (invitation) => {
+      toast.show({
+        title: `The Invitation to ${invitation.email} now makes them an ${orgRoleName[invitation.role]}.`,
+      });
+      await changed(invitation);
+    },
+  });
+  // Each action shows its own failure, not the one before's.
+  const clearErrors = () => {
+    resend.reset();
+    revoke.reset();
+    changeRole.reset();
+  };
 
   // While a search is out, the rows on screen narrow at once (§5.1).
   const shown = useSearchedList(paged, { q, typed, fields: (i) => [i.email] });
@@ -892,7 +911,7 @@ function InvitationsPanel({
 
   return (
     <>
-      <ErrorAlert error={resend.error ?? revoke.error} />
+      <ErrorAlert error={resend.error ?? revoke.error ?? changeRole.error} />
       <SearchBox
         box={box}
         label="Search Invitations"
@@ -968,11 +987,18 @@ function InvitationsPanel({
                     }}
                     compact={compact}
                     mark={shown.mark}
-                    busy={resend.isPending || revoke.isPending}
+                    busy={resend.isPending || revoke.isPending || changeRole.isPending}
+                    changingRole={changeRole.isPending && changeRole.variables.id === inv.id}
                     onResend={() => {
+                      clearErrors();
                       resend.mutate(inv.id);
                     }}
+                    onRole={(role) => {
+                      clearErrors();
+                      changeRole.mutate({ id: inv.id, role });
+                    }}
                     onRevoke={() => {
+                      clearErrors();
                       revoke.mutate(inv.id);
                     }}
                   />
@@ -994,7 +1020,9 @@ function InvitationRow({
   compact,
   mark,
   busy,
+  changingRole,
   onResend,
+  onRole,
   onRevoke,
 }: {
   invitation: Invitation;
@@ -1002,12 +1030,15 @@ function InvitationRow({
   selected: boolean;
   /** Ticks or unticks it; shift, with Shift held, the rows between (bulk-actions.md §5). */
   onSelect: (on: boolean, shift: boolean) => void;
-  /** Whether the status, who sent it and when it expires go under the address. */
+  /** Whether the status, the role, who sent it and when it expires go under the address. */
   compact: boolean;
   /** What to mark in the address: the search, or nothing for close matches. */
   mark: string | undefined;
   busy: boolean;
+  /** Whether its own role is being changed. */
+  changingRole: boolean;
   onResend: () => void;
+  onRole: (role: Role) => void;
   onRevoke: () => void;
 }) {
   const open = openInvitation(inv);
@@ -1015,6 +1046,9 @@ function InvitationRow({
     <Pill tone={statusTones[inv.status]} dot>
       {invitationStatusLabel[inv.status]}
     </Pill>
+  );
+  const role = (
+    <Pill tone={inv.role === "admin" ? "accent" : "neutral"}>{roleLabel[inv.role]}</Pill>
   );
   return (
     <tr data-selected={selected || undefined}>
@@ -1031,6 +1065,7 @@ function InvitationRow({
         {compact && (
           <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-fg-2">
             {status}
+            {role}
             <span>
               {"Invited by "}
               {inv.invitedBy.displayName}
@@ -1046,6 +1081,7 @@ function InvitationRow({
       </Cell>
       {!compact && (
         <>
+          <Cell>{role}</Cell>
           <Cell>{status}</Cell>
           <Cell>{inv.invitedBy.displayName}</Cell>
           <Cell className="whitespace-nowrap text-fg-2 tabular-nums">
@@ -1055,33 +1091,150 @@ function InvitationRow({
       )}
       <Cell actions>
         {open && (
-          // Under 640px Resend goes over Revoke, so the address keeps the
-          // room the box column takes on a 320px phone.
-          <ActionGroup stacked={compact}>
-            <Button
-              size="sm"
-              disabled={busy}
-              aria-label={`Resend the Invitation to ${inv.email}`}
-              onClick={onResend}
-            >
-              Resend
-            </Button>
-            <ConfirmDialog
-              label="Revoke"
-              size="sm"
-              confirmLabel={`Revoke the Invitation to ${inv.email}`}
-              description={`Its link stops working, so ${inv.email} can’t use it to join. You can send a new Invitation later.`}
-              disabled={busy}
-              onConfirm={onRevoke}
-            />
-          </ActionGroup>
+          <InvitationActions
+            invitation={inv}
+            busy={busy}
+            compact={compact}
+            changingRole={changingRole}
+            onResend={onResend}
+            onRole={onRole}
+            onRevoke={onRevoke}
+          />
         )}
       </Cell>
     </tr>
   );
 }
 
-/** Invite opens it: the address to invite, and Send Invitation. */
+/**
+ * An open Invitation's Resend, and a menu with its role change, which asks
+ * nothing first, as it can be changed back until it's accepted, and Revoke,
+ * which does.
+ */
+function InvitationActions({
+  invitation: inv,
+  busy,
+  compact,
+  changingRole,
+  onResend,
+  onRole,
+  onRevoke,
+}: {
+  invitation: Invitation;
+  busy: boolean;
+  compact: boolean;
+  changingRole: boolean;
+  onResend: () => void;
+  onRole: (role: Role) => void;
+  onRevoke: () => void;
+}) {
+  const to: Role = inv.role === "admin" ? "member" : "admin";
+  const [revoking, setRevoking] = useState(false);
+  const revoked = useRef(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const menuLabel = `More actions for ${inv.email}`;
+  return (
+    // Under 640px Resend goes over the ⋯, so the address keeps the room the
+    // box column takes on a 320px phone.
+    <ActionGroup stacked={compact}>
+      <Button
+        size="sm"
+        disabled={busy}
+        aria-label={`Resend the Invitation to ${inv.email}`}
+        onClick={onResend}
+      >
+        Resend
+      </Button>
+      <DropdownMenu
+        align="end"
+        label={menuLabel}
+        trigger={
+          <Button
+            ref={menuButton}
+            size="sm"
+            variant="ghost"
+            icon={Ellipsis}
+            // Focus goes back to it as a role change starts, and stays.
+            loading={changingRole}
+            keepFocus
+            className={compact ? "justify-self-end" : undefined}
+            disabled={busy && !changingRole}
+            aria-label={menuLabel}
+          />
+        }
+      >
+        <DropdownMenuItem
+          disabled={busy}
+          onSelect={() => {
+            onRole(to);
+          }}
+        >
+          Make {orgRoleName[to]}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          danger
+          disabled={busy}
+          onSelect={() => {
+            revoked.current = false;
+            setRevoking(true);
+          }}
+        >
+          Revoke…
+        </DropdownMenuItem>
+      </DropdownMenu>
+      <Dialog
+        open={revoking}
+        onOpenChange={setRevoking}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          // Once revoked, the row has no actions, so focus goes to the
+          // page's title, without scrolling up to it.
+          if (revoked.current) focusPageTitle({ preventScroll: true });
+          else menuButton.current?.focus();
+        }}
+        title={`Revoke the Invitation to ${inv.email}?`}
+        description={`Its link stops working, so ${inv.email} can’t use it to join. You can send a new Invitation later.`}
+        footer={
+          <>
+            <DialogClose>
+              <Button>Cancel</Button>
+            </DialogClose>
+            <Button
+              variant="danger-solid"
+              disabled={busy}
+              onClick={() => {
+                revoked.current = true;
+                setRevoking(false);
+                onRevoke();
+              }}
+            >
+              Revoke the Invitation to {inv.email}
+            </Button>
+          </>
+        }
+      />
+    </ActionGroup>
+  );
+}
+
+/** An Organization's roles by their whole names, where "Member" alone could be a Team's. */
+const orgRoleName: Record<Role, string> = {
+  admin: "Organization admin",
+  member: "Organization member",
+};
+
+/** What each role lets the invitee do, under its name in the Invite dialog. */
+const roleHelp: Record<Role, string> = {
+  member: "Sees its app registrations and Teams, and can be added to Teams.",
+  admin:
+    "Also manages its members, Entra tenants, Key Vaults, defaults and mail configuration, and can act as a Team owner of any Team.",
+};
+
+/**
+ * Invite opens it: the address to invite, the role they get, and Send
+ * Invitation. It opens on Organization member every time, so an Organization
+ * admin is always a choice made for this Invitation.
+ */
 function InviteDialog({
   orgSlug,
   open,
@@ -1094,9 +1247,11 @@ function InviteDialog({
   onSent: () => Promise<void>;
 }) {
   const formId = useId();
+  const roleName = useId();
   const [email, setEmail] = useState("");
+  const [role, setRole] = useState<Role>("member");
   const invite = useMutation({
-    mutationFn: (address: string) => createInvitation(orgSlug, address),
+    mutationFn: () => createInvitation(orgSlug, email, role),
     onSuccess: async () => {
       setEmail("");
       onOpenChange(false);
@@ -1108,7 +1263,8 @@ function InviteDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) invite.reset();
+        if (next) setRole("member");
+        else invite.reset();
         onOpenChange(next);
       }}
       trigger={
@@ -1141,7 +1297,7 @@ function InviteDialog({
         aria-label="Invite someone"
         onSubmit={(e) => {
           e.preventDefault();
-          invite.mutate(email);
+          invite.mutate();
         }}
       >
         <Field
@@ -1158,6 +1314,21 @@ function InviteDialog({
             placeholder="someone@contoso.example"
           />
         </Field>
+        <fieldset className="mt-4 flex flex-col gap-3">
+          <legend className="mb-2 text-xs font-medium text-fg-2">Role</legend>
+          {(["member", "admin"] as const).map((r) => (
+            <Radio
+              key={r}
+              name={roleName}
+              label={orgRoleName[r]}
+              help={roleHelp[r]}
+              checked={role === r}
+              onChange={() => {
+                setRole(r);
+              }}
+            />
+          ))}
+        </fieldset>
         <ErrorAlert error={invite.error} />
       </form>
     </Dialog>

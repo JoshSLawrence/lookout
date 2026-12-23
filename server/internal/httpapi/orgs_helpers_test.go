@@ -124,6 +124,12 @@ func (h *harness) invite(b *browser, slug, email string) api.Invitation {
 	return decode[api.Invitation](h.t, res)
 }
 
+// setInvitationRole changes the role the Invitation gives.
+func (h *harness) setInvitationRole(b *browser, slug string, id uuid.UUID, role api.Role) *response {
+	h.t.Helper()
+	return h.call(b, http.MethodPut, "/api/v1/orgs/"+slug+"/invitations/"+id.String()+"/role", api.SetInvitationRoleRequest{Role: role})
+}
+
 func (h *harness) accept(b *browser, id uuid.UUID) *response {
 	h.t.Helper()
 	return h.call(b, http.MethodPost, "/api/v1/me/invitations/"+id.String()+"/accept", nil)

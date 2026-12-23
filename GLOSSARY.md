@@ -13,10 +13,10 @@ One person's Lookout identity. It exists independently of any Organization and c
 _Avoid_: User (when you mean the identity itself)
 
 **Organization member**:
-An Account that belongs to an Organization, having joined by accepting an Invitation.
+An Account that belongs to an Organization, having joined by accepting an Invitation, with the role that Invitation gave: Organization member or Organization admin. An Organization admin can change it later.
 
 **Invitation**:
-An offer to an email-style address to join an Organization. Only an Account whose UPN, from a home-tenant sign-in, is that address can accept it; its email never counts (ADR-0010). It stays pending until it is accepted or declined.
+An offer to an email-style address to join an Organization, as an Organization member or an Organization admin. The Organization admin who sends it chooses the role, and any Organization admin can change it until it's accepted, declined or revoked. Only an Account whose UPN, from a home-tenant sign-in, is that address can accept it; its email never counts (ADR-0010). It stays pending until it is accepted or declined.
 _Avoid_: Invite link
 
 **Default Organization**:

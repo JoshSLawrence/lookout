@@ -402,12 +402,13 @@ func samples() []sample {
 	membershipSubmittedQuiet.Message = ""
 
 	invitation := InvitationData{
-		OrganizationName: "Contoso", InvitedBy: "Alex Morgan", ExpiresAt: at(7, 0),
+		OrganizationName: "Contoso", Role: "member", InvitedBy: "Alex Morgan", ExpiresAt: at(7, 0),
 		AccountURL: sampleBaseURL + "/account",
 	}
 	// An Organization name that wraps in the header, the title and the
-	// definition table on a phone.
+	// definition table on a phone, with the longer role.
 	invitationLongName := invitation
+	invitationLongName.Role = "admin"
 	invitationLongName.OrganizationName = "Contoso Pharmaceuticals Research and Development International"
 
 	membershipDecided := MembershipRequestDecidedData{

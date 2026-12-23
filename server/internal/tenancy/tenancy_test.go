@@ -47,7 +47,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.orgID = org.ID
 	f.exec(t, `INSERT INTO organization_members (organization_id, account_id, role) VALUES ($1, $2, 'admin'), ($1, $3, 'member')`, f.orgID, f.b, f.c)
-	inv, err := f.svc.Invite(ctx, f.membership(t, f.a), "A", "someone@contoso.example")
+	inv, err := f.svc.Invite(ctx, f.membership(t, f.a), "A", "someone@contoso.example", tenancy.RoleMember)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,11 +85,15 @@ func (f *fixture) adminActions(m tenancy.Membership) []action {
 			return err
 		}},
 		{"invite", func(ctx context.Context) error {
-			_, err := f.svc.Invite(ctx, m, "B", "another@contoso.example")
+			_, err := f.svc.Invite(ctx, m, "B", "another@contoso.example", tenancy.RoleMember)
 			return err
 		}},
 		{"resend an Invitation", func(ctx context.Context) error {
 			_, err := f.svc.ResendInvitation(ctx, m, "B", f.invitationID)
+			return err
+		}},
+		{"change an Invitation's role", func(ctx context.Context) error {
+			_, err := f.svc.SetInvitationRole(ctx, m, f.invitationID, tenancy.RoleAdmin)
 			return err
 		}},
 		{"revoke an Invitation", func(ctx context.Context) error {

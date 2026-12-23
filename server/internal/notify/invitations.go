@@ -31,6 +31,7 @@ func (im InvitationMailer) SendInvitation(ctx context.Context, tx pgx.Tx, e tena
 		Addresses: []string{e.To},
 		Data: InvitationData{
 			OrganizationName: e.OrganizationName,
+			Role:             string(e.Role),
 			InvitedBy:        e.InvitedBy,
 			ExpiresAt:        e.ExpiresAt,
 			AccountURL:       im.PublicBaseURL + "/account",

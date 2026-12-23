@@ -167,6 +167,7 @@ var auditRules = map[string]auditRule{
 
 	"POST /api/v1/orgs/{orgSlug}/invitations":                       writes(actsAsAdmin, audit.InvitationSent),
 	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend": writes(actsAsAdmin, audit.InvitationResent),
+	"PUT /api/v1/orgs/{orgSlug}/invitations/{invitationId}/role":    writes(actsAsAdmin, audit.InvitationRoleChanged),
 	"POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke": writes(actsAsAdmin, audit.InvitationRevoked),
 	"PUT /api/v1/orgs/{orgSlug}/defaults":                           writes(actsAsAdmin, audit.OrganizationDefaultsChanged),
 	"PUT /api/v1/orgs/{orgSlug}/time-zone":                          writes(actsAsAdmin, audit.OrganizationTimeZoneChanged),

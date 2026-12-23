@@ -76,7 +76,7 @@ A Rotation binding's link needs two IDs: the binding's, and its app registration
 | **Membership (11)** | | | |
 | `member.role_changed` | A member | target | Member |
 | `member.removed` | A member | target | Plain: they're no longer a member |
-| `invitation.sent`, `.resent`, `.revoked`, `.accepted`, `.declined` | An email address | | No link: an Invitation has no page |
+| `invitation.sent`, `.resent`, `.role_changed`, `.revoked`, `.accepted`, `.declined` | An email address | | No link: an Invitation has no page |
 | `team.member_added`, `team.member_role_changed` | A member, a Team, and sometimes the member they replace | `d.accountId`, field, `d.replacing.accountId` | Member, Team, member |
 | `team.member_removed` | A member and a Team, or the Team alone ("Left the Team…") | `d.accountId`, field | Member, Team |
 | `team.ownership_transferred` | A Team and two members | field, `d.from.accountId`, `d.to.accountId` | Team, member, member |
@@ -332,7 +332,7 @@ Every name slices 3 to 5 leave plain, apart from what's gone.
 | **A claim request** | `claim_request.approved`, `.denied`, `.cancelled` | `/requests?tab=decided&kind=claim&teamId=<Team ID>`. All three parameters exist | New: `claim_request`. Whoever the Requests list shows it to: Organization admins, the Team's members, the requester (`claims.sql:84`) | target, and the Team field | **Yes**: "claim request" is the link. No mark (D12) |
 | **A Membership request** | `membership_request.approved`, `.denied`, `.cancelled`; `team.member_added` by an approved one | `/requests?tab=decided&kind=membership&teamId=<Team ID>` | New: `membership_request`. The same rule | target, or `d.membershipRequestId` | **Yes**: "request", or "Membership request", is the link |
 | A request just submitted | `claim_request.submitted`, `membership_request.submitted` | While it's pending, the app registration's page, above its tabs, and the Team's page | | | **Nothing to add.** The sentence has no word for the request, and its links already open the page that shows it |
-| **An Invitation**, by its email address | `invitation.sent`, `.resent`, `.revoked`, `.accepted`, `.declined` | `/members?tab=invitations`. It lists every Invitation, whatever its status | New: `invitation`. Organization admins | target | **Yes.** No mark: a short table, and the address is in it |
+| **An Invitation**, by its email address | `invitation.sent`, `.resent`, `.role_changed`, `.revoked`, `.accepted`, `.declined` | `/members?tab=invitations`. It lists every Invitation, whatever its status | New: `invitation`. Organization admins | target | **Yes.** No mark: a short table, and the address is in it |
 | **A Team's extra address** | `team.extra_address_added`, `.changed`, `.removed` | `/teams/<id>?tab=notifications` | New: `extra_address`. Organization admins (D11) | `d.extraAddressId`, and the Team field | **Yes.** `.removed` is plain: it's gone |
 | **An extra address of the Organization digest** | `organization.digest_extra_address_added`, `.changed`, `.removed` | `/email/extra-addresses` | `extra_address`. Organization admins | `d.extraAddressId` | **Yes** |
 | **A Team's defaults, and their Locks** | `team.rotation_defaults_changed`, `.rotation_defaults_cleared`; `app_registration.overrides_cleared` by a Team's Lock | `/teams/<id>?tab=defaults` | New: `team_settings`, its ID the Team's. Organization admins (D11) | The Team field, or `d.teamId` | **Yes**: "defaults", or "default Key Vault", is the link |
