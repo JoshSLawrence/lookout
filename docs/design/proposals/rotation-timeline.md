@@ -174,6 +174,7 @@ Where the build differs from the sections above, or settles something they left 
   - "The rotation must be at least 1 day before expiry.", and the same for the Heads-up email and the Deletion warning email.
   - "Each Expiry warning email must be 1 to 730 days before expiry."
   - "Two Expiry warning emails are on the same day. Change or empty one."
+- **An order message doesn't repeat the value that's wrong**, as the old ones did ("The heads-up offset (100 days)…"). It's in the box above the message. A Rotation binding's page, which says why its values can't be used, has no box, and shows the binding's own value in its Details.
 - **The line ends at expiry**, with no room or dotted tail after it, until the grace period (slice 5). So the last name ends with the line, as the first starts with it.
 - **The Lifetime's help** doesn't give a range while it's a select: "How long a new client secret stays valid, from the day it's created."
 - **The link from Notifications** still goes to `#notification-timing`, now the Rotation schedule card, and reads "Defaults' Rotation schedule", as no card is called Notification timing any more.

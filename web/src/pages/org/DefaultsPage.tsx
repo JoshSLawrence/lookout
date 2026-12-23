@@ -722,12 +722,16 @@ function ExpiryWarningsSetting({
   errors: string[] | undefined;
   onChange: (values: string[]) => void;
 }) {
-  /** Whether a box is one of those the errors are about. */
+  const notNumber = (text: string) => text.trim() !== "" && !wholeNumber.test(text.trim());
+  /**
+   * Whether a box is one of those the errors are about: while one isn't a
+   * number, that's all they say.
+   */
   const wrong = (text: string, i: number) => {
     if (errors === undefined || text.trim() === "") return false;
+    if (values.some(notNumber)) return notNumber(text);
     const days = Number(text);
     return (
-      !wholeNumber.test(text.trim()) ||
       days < 1 ||
       days > MAX_OFFSET_DAYS ||
       values.slice(0, i).some((before) => sameNumber(before, text))

@@ -30,8 +30,8 @@ interface DrawnPoint extends SchedulePoint {
 const END = 9;
 /** Where the line is, from the top, in pixels. */
 const LINE = 10;
-/** A name and its days, with the space under them, in pixels. */
-const NAME_ROW = 40;
+/** A name and its days, with the space under them, in rem, as they grow with the text. */
+const NAME_ROW = 2.5;
 /** Under this width the names are shorter, and so is the break. */
 const NARROW = 440;
 
@@ -116,7 +116,7 @@ export function RotationSchedule({
   const words = points.map(({ key, name, detail }) => `${key} ${name} ${detail}`).join("\n");
   const [nameWidths, setNameWidths] = useState<number[]>([]);
   useLayoutEffect(() => {
-    const names = [...(ref.current?.querySelectorAll<HTMLElement>("[data-name]") ?? [])];
+    const names = [...(ref.current?.querySelectorAll<HTMLElement>("[data-point-name]") ?? [])];
     const measure = () => {
       const now = names.map((el) => el.offsetWidth);
       setNameWidths((was) => (was.join() === now.join() ? was : now));
@@ -153,7 +153,7 @@ export function RotationSchedule({
         ref={ref}
         aria-hidden
         className="relative select-none"
-        style={{ height: LINE + 10 + rows * NAME_ROW }}
+        style={{ height: `calc(${String(LINE + 10)}px + ${String(rows * NAME_ROW)}rem)` }}
       >
         <div
           className="absolute h-[3px] rounded-full bg-border-strong"
@@ -176,14 +176,17 @@ export function RotationSchedule({
         {points.map(({ key, name, detail, invalid }, i) => (
           <div
             key={key}
-            data-name={key}
+            data-point-name={key}
             className={cx(
-              "absolute text-xs/[17px] whitespace-nowrap text-fg-2 tabular-nums",
+              "absolute text-xs/[1.0625rem] whitespace-nowrap text-fg-2 tabular-nums",
               // The two ends' names start and end with the line.
               key === "created" ? "text-left" : key === "expires" ? "text-right" : "text-center",
               settle,
             )}
-            style={{ top: LINE + 16 + (places[i]?.row ?? 0) * NAME_ROW, left: places[i]?.left }}
+            style={{
+              top: `calc(${String(LINE + 16)}px + ${String((places[i]?.row ?? 0) * NAME_ROW)}rem)`,
+              left: places[i]?.left,
+            }}
           >
             <span className={cx("block font-semibold", invalid ? "text-danger" : "text-fg")}>
               {name}

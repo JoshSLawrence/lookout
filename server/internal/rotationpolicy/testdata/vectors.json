@@ -515,7 +515,7 @@
         ["headsUpOffsetDays", "heads_up_below_lifetime"]
       ],
       "requiredHints": ["ask an Organization admin to change the Organization defaults"],
-      "forbiddenHints": ["lower the", "raise the", "longer Lifetime"]
+      "forbiddenHints": ["rotate later", "rotate earlier", "send the", "longer Lifetime"]
     }
   ],
   "resolveTeam": [

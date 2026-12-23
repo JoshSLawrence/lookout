@@ -842,7 +842,7 @@ function bodyRows(table: HTMLElement) {
 
 /** A point's name and days under the schedule's line, which screen readers don't get. */
 function underLine(point: string) {
-  return document.querySelector(`[data-name="${point}"]`);
+  return document.querySelector(`[data-point-name="${point}"]`);
 }
 
 describe("Organization defaults' Rotation schedule", () => {
@@ -916,6 +916,21 @@ describe("Organization defaults' Unmanaged client secrets", () => {
       { ...builtinDefaults(), unmanagedExpiryWarningOffsets: { days: [30, 7] } },
     ]);
     expect(typed()).toEqual(["30", "7", ""]);
+  });
+
+  it("marks only the boxes that aren't numbers, while there are any", async () => {
+    useDefaults();
+    renderApp("/o/contoso/defaults");
+    const first = await field("Expiry warning email 1");
+    const third = await field("Expiry warning email 3");
+    const marked = () => boxes().map((el) => el.getAttribute("aria-invalid"));
+    await userEvent.clear(third);
+    await userEvent.type(third, "14");
+    expect(marked()).toEqual(["false", "false", "true"]);
+    await userEvent.clear(first);
+    await userEvent.type(first, "x");
+    expect(third).toHaveAccessibleDescription(/Enter a whole number of days in each box/);
+    expect(marked()).toEqual(["true", "false", "false"]);
   });
 
   it("has a box for each when more than three were saved, until those emptied are saved", async () => {
