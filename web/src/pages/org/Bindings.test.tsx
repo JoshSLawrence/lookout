@@ -296,7 +296,9 @@ describe("creating a Rotation binding", () => {
     // Inline validation, with the same rules as the API.
     await userEvent.clear(field("Rotation threshold (days)"));
     await userEvent.type(field("Rotation threshold (days)"), "50");
-    expect(form).toHaveTextContent("must be more than the rotation threshold (50 days)");
+    expect(form).toHaveTextContent(
+      "must go out before the rotation: more than 50 days before expiry",
+    );
     const submit = within(form).getByRole("button", { name: "Create and rotate" });
     expect(submit).toBeDisabled();
     await userEvent.clear(field("Rotation threshold (days)"));

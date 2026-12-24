@@ -1887,7 +1887,7 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   // before she saves.
   await orgTab(page, "Defaults").click();
   const defaults = page.getByRole("form", { name: "Organization defaults" });
-  await defaults.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
+  await defaults.getByRole("checkbox", { name: "Lock the rotation" }).check();
   await expect(defaults.getByText("Locking clears 1 override:")).toBeVisible();
   await expect(
     defaults.getByRole("list", { name: "Overrides the Lock clears" }).getByRole("listitem"),

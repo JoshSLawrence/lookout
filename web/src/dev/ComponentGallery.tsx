@@ -102,6 +102,7 @@ import { Selections } from "./SelectionDemos";
 import { SavingSettings } from "./SavingSettingsDemo";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { PalettePicker } from "../components/PalettePicker";
+import { RotationSchedule } from "../components/RotationSchedule";
 import { RotationValueList } from "../components/RotationValues";
 import { HealthPill } from "../components/VaultHealth";
 import type { VaultChoice } from "../keyVaults";
@@ -126,7 +127,7 @@ export function ComponentGallery() {
       <PageHeader
         title="Component gallery"
         pills={<Pill tone="info">Development only</Pill>}
-        description="Every component in web/src/components/ui, in every variant, the binding dialogs’ VaultPicker and the Account page’s PalettePicker. Switch the colour scheme and the theme to check each."
+        description="Every component in web/src/components/ui, in every variant, the Defaults page’s RotationSchedule, the binding dialogs’ VaultPicker and the Account page’s PalettePicker. Switch the colour scheme and the theme to check each."
         actions={
           <>
             <PaletteToggle />
@@ -158,6 +159,7 @@ export function ComponentGallery() {
       <Cards />
       <StatCards />
       <Settings />
+      <RotationSchedules />
       <SavingSettings />
       <VaultPickers />
       <PalettePickers />
@@ -1827,6 +1829,77 @@ function Settings() {
         </Card>
         <Card title="Value sources">
           <RotationValueList values={values} teamName="Payments" />
+        </Card>
+      </div>
+    </Section>
+  );
+}
+
+/** The schedule's line, over two of the rows that set it, and in each of its states. */
+function RotationSchedules() {
+  const [headsUp, setHeadsUp] = useState("40");
+  const [rotation, setRotation] = useState("30");
+  const [locked, setLocked] = useState(false);
+  const point = (text: string) => ({ days: /^\d{1,3}$/.test(text) ? Number(text) : null });
+  const schedule = {
+    lifetime: { days: 180 },
+    headsUp: { days: 40 },
+    rotation: { days: 30 },
+    deletionWarning: { days: 15 },
+  };
+  return (
+    <Section
+      title="Rotation schedule"
+      description="RotationSchedule: the life of one client secret, over the rows that set it. Type a number, and its point follows."
+    >
+      <Card title="Over its rows" className="max-w-3xl" bodyClassName="@container/settings">
+        <RotationSchedule
+          {...schedule}
+          headsUp={point(headsUp)}
+          rotation={{ ...point(rotation), locked }}
+        />
+        <DaysSetting
+          label="Heads-up email"
+          unit="days before expiry"
+          help="Tells the Team that a rotation is coming."
+          value={headsUp}
+          onChange={setHeadsUp}
+        />
+        <DaysSetting
+          label="Rotation"
+          unit="days before expiry"
+          help="Lookout creates a new client secret and writes it to Key Vault."
+          value={rotation}
+          onChange={setRotation}
+          lock={{ locked, label: "Lock the rotation", onChange: setLocked }}
+        />
+      </Card>
+      <div className="mt-6 grid items-start gap-6 min-[760px]:grid-cols-2">
+        <Card title="Locked, and out of order">
+          <RotationSchedule
+            {...schedule}
+            headsUp={{ days: 20, invalid: true }}
+            rotation={{ days: 30, locked: true }}
+          />
+        </Card>
+        <Card title="Close values">
+          <RotationSchedule
+            {...schedule}
+            headsUp={{ days: 16 }}
+            rotation={{ days: 15 }}
+            deletionWarning={{ days: 14 }}
+          />
+        </Card>
+        <Card title="A whole life, with no break">
+          <RotationSchedule
+            lifetime={{ days: 27 }}
+            headsUp={{ days: 10 }}
+            rotation={{ days: 7 }}
+            deletionWarning={{ days: 3 }}
+          />
+        </Card>
+        <Card title="On a phone" className="w-full max-w-[358px]">
+          <RotationSchedule {...schedule} />
         </Card>
       </div>
     </Section>

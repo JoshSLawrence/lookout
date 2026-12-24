@@ -931,6 +931,42 @@ test("a title's Pills follow its last line, and start the next one at its edge",
   expect(beside.gap).toBeLessThanOrEqual(14);
 });
 
+test("the rotation schedule's names don't cover each other at twice the text size", async ({
+  page,
+}) => {
+  await openGallery(page);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+  });
+  // Each name and its days, by the line it's under, that share any space.
+  const covered = () =>
+    page.locator("[data-point-name] > span").evaluateAll((spans) => {
+      const boxes = spans.map((el) => {
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        return {
+          line: el.closest("[aria-hidden]"),
+          text: el.textContent,
+          ...words.getBoundingClientRect().toJSON(),
+        } as { line: Element | null; text: string } & DOMRect;
+      });
+      return boxes.flatMap((a, i) =>
+        boxes
+          .slice(i + 1)
+          .filter(
+            (b) =>
+              a.line === b.line &&
+              Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+              // The glyphs' own box is a little taller than their line.
+              Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4,
+          )
+          .map((b) => `${a.text} / ${b.text}`),
+      );
+    });
+  await expect(page.locator("[data-point-name]").first()).toHaveCSS("font-size", "24px");
+  await expect.poll(covered).toEqual([]);
+});
+
 test("a link in running text is underlined", async ({ page }) => {
   await openGallery(page);
   const link = page.getByRole("link", { name: "Members page" });

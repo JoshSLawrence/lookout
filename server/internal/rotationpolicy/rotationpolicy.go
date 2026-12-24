@@ -306,11 +306,11 @@ func ValidateDefaults(d Defaults, policies []TenantPolicy) error {
 	offsets := d.UnmanagedExpiryWarningOffsets.Days
 	if slices.ContainsFunc(offsets, func(d int) bool { return d < 1 || d > MaxOffsetDays }) {
 		v = append(v, Violation{UnmanagedOffsetsField, RuleUnmanagedOffsetRange,
-			fmt.Sprintf("Each Expiry warning offset must be between 1 and %d days.", MaxOffsetDays)})
+			fmt.Sprintf("Each Expiry warning email must be 1 to %d days before expiry.", MaxOffsetDays)})
 	}
 	if hasDuplicate(offsets) {
 		v = append(v, Violation{UnmanagedOffsetsField, RuleUnmanagedOffsetDuplicate,
-			"Each Expiry warning offset can appear only once. Remove the repeated ones."})
+			"Two Expiry warning emails are on the same day. Change or empty one."})
 	}
 	return v.err()
 }
@@ -493,12 +493,12 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 		field, name string
 		days        int
 	}{
-		{f.threshold, "Rotation threshold", threshold},
-		{f.headsUp, "Heads-up offset", headsUp},
-		{f.deletionWarning, "Deletion-warning offset", deletion},
+		{f.threshold, "rotation", threshold},
+		{f.headsUp, "Heads-up email", headsUp},
+		{f.deletionWarning, "Deletion warning email", deletion},
 	} {
 		if x.days < 1 {
-			v = append(v, Violation{x.field, RuleDaysPositive, x.name + " must be at least 1 day."})
+			v = append(v, Violation{x.field, RuleDaysPositive, "The " + x.name + " must be at least 1 day before expiry."})
 		}
 	}
 
@@ -512,23 +512,23 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 	}
 	if threshold >= lifetime {
 		v = append(v, Violation{f.threshold, RuleThresholdBelowLifetime, fmt.Sprintf(
-			"The rotation threshold (%d days) must be less than the Lifetime (%d days), or a new client secret would be rotated as soon as it's created. %s",
-			threshold, lifetime, fixes(fix{c.threshold, "lower the rotation threshold"}, longerLifetime(threshold)))})
+			"The rotation must come after the client secret is created: fewer than %d days before expiry, its Lifetime. %s",
+			lifetime, fixes(fix{c.threshold, "rotate later"}, longerLifetime(threshold)))})
 	}
 	if headsUp <= threshold {
 		v = append(v, Violation{f.headsUp, RuleHeadsUpAboveThreshold, fmt.Sprintf(
-			"The heads-up offset (%d days) must be more than the rotation threshold (%d days), so the Heads-up goes out before the rotation. %s",
-			headsUp, threshold, fixes(fix{c.headsUp, "raise the heads-up offset"}, fix{c.threshold, "lower the rotation threshold"}))})
+			"The Heads-up email must go out before the rotation: more than %d days before expiry. %s",
+			threshold, fixes(fix{c.headsUp, "send the Heads-up email earlier"}, fix{c.threshold, "rotate later"}))})
 	}
 	if headsUp >= lifetime {
 		v = append(v, Violation{f.headsUp, RuleHeadsUpBelowLifetime, fmt.Sprintf(
-			"The heads-up offset (%d days) must be less than the Lifetime (%d days). %s",
-			headsUp, lifetime, fixes(fix{c.headsUp, "lower the heads-up offset"}, longerLifetime(headsUp)))})
+			"The Heads-up email must go out after the client secret is created: fewer than %d days before expiry, its Lifetime. %s",
+			lifetime, fixes(fix{c.headsUp, "send the Heads-up email later"}, longerLifetime(headsUp)))})
 	}
 	if deletion >= threshold {
 		v = append(v, Violation{f.deletionWarning, RuleDeletionWarningBelowThreshold, fmt.Sprintf(
-			"The deletion-warning offset (%d days) must be less than the rotation threshold (%d days), so the Deletion warning comes after the client secret is superseded. %s",
-			deletion, threshold, fixes(fix{c.deletionWarning, "lower the deletion-warning offset"}, fix{c.threshold, "raise the rotation threshold"}))})
+			"The Deletion warning email must go out after the rotation: fewer than %d days before expiry. %s",
+			threshold, fixes(fix{c.deletionWarning, "send the Deletion warning email later"}, fix{c.threshold, "rotate earlier"}))})
 	}
 	return v
 }

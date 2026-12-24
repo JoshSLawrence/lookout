@@ -114,16 +114,16 @@ async function expectSaveRefused(fix: RegExp) {
   }
 }
 
-/** Once the defaults have loaded, types to days, 25 by default, for the rotation threshold. */
+/** Once the defaults have loaded, types to days, 25 by default, for the rotation. */
 async function changeThreshold(to = "25") {
-  const threshold = await field("Rotation threshold (days)");
+  const threshold = await field("Rotation");
   await userEvent.clear(threshold);
   await userEvent.type(threshold, to);
   return threshold;
 }
 
 describe("Organization defaults", () => {
-  it("brings Notification timing into view for a link to it, once the form has loaded", async () => {
+  it("brings the Rotation schedule into view for a link to notification timing, once the form has loaded", async () => {
     useDefaults();
     const scrolled: Element[] = [];
     const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
@@ -132,10 +132,13 @@ describe("Organization defaults", () => {
       scrolled.push(this);
     });
     renderApp("/o/contoso/defaults#notification-timing");
-    expect(await screen.findByRole("heading", { name: "Notification timing" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Rotation schedule" })).toBeInTheDocument();
     await waitFor(() => {
       expect(scrolled.map((el) => el.id)).toContain("notification-timing");
     });
+    expect(
+      within(document.getElementById("notification-timing") as HTMLElement).getByRole("heading"),
+    ).toHaveTextContent("Rotation schedule");
     spy.mockRestore();
   });
 
@@ -186,7 +189,7 @@ describe("Organization defaults", () => {
   it("checks the rules as you type", async () => {
     useDefaults();
     renderApp("/o/contoso/defaults");
-    const threshold = await field("Rotation threshold (days)");
+    const threshold = await field("Rotation");
     expect(threshold).toHaveValue("30");
     // Nothing has changed yet, so there's no Save at all, rather than one greyed out.
     expect(bar()).not.toBeInTheDocument();
@@ -195,12 +198,14 @@ describe("Organization defaults", () => {
     await userEvent.clear(threshold);
     await userEvent.type(threshold, "200");
     expect(threshold).toHaveAttribute("aria-invalid", "true");
-    expect(threshold).toHaveAccessibleDescription(/must be less than the Lifetime \(180 days\)/);
-    // The heads-up offset is now at or below the rotation threshold too.
-    expect(await field("Heads-up offset (days)")).toHaveAccessibleDescription(
-      /must be more than the rotation threshold \(200 days\)/,
+    expect(threshold).toHaveAccessibleDescription(
+      /must come after the client secret is created: fewer than 180 days before expiry, its Lifetime/,
     );
-    await expectSaveRefused(/^Rotation threshold \(days\)$/);
+    // The Heads-up email is now after the rotation too.
+    expect(await field("Heads-up email")).toHaveAccessibleDescription(
+      /must go out before the rotation: more than 200 days before expiry/,
+    );
+    await expectSaveRefused(/^Rotation$/);
 
     await userEvent.clear(threshold);
     await userEvent.type(threshold, "abc");
@@ -209,10 +214,15 @@ describe("Organization defaults", () => {
     await userEvent.type(threshold, "30");
     expect(threshold).toHaveAttribute("aria-invalid", "false");
 
-    const offsets = await field("Expiry warning offsets for unmanaged client secrets (days)");
-    await userEvent.clear(offsets);
-    await userEvent.type(offsets, "30, 30");
-    expect(offsets).toHaveAccessibleDescription(/can appear only once/);
+    const second = await field("Expiry warning email 2");
+    await userEvent.clear(second);
+    await userEvent.type(second, "30");
+    expect(second).toHaveAccessibleDescription(/Two Expiry warning emails are on the same day/);
+    expect(second).toHaveAttribute("aria-invalid", "true");
+    expect(await field("Expiry warning email 1")).toHaveAttribute("aria-invalid", "false");
+    await expectSaveRefused(/^Expiry warning email 2$/);
+    await userEvent.type(second, "x");
+    expect(second).toHaveAccessibleDescription(/Enter a whole number of days in each box/);
   });
 
   it("narrows what Rotation bindings may choose, unless the Lifetime is Locked", async () => {
@@ -224,7 +234,7 @@ describe("Organization defaults", () => {
       }),
     );
     renderApp("/o/contoso/defaults");
-    await field("Rotation threshold (days)");
+    await field("Rotation");
     const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
     const allowed = screen.getByRole("group", { name: "Lifetimes a Rotation binding may choose" });
     await userEvent.click(within(allowed).getByRole("checkbox", { name: "180 days" }));
@@ -248,13 +258,13 @@ describe("Organization defaults", () => {
     ]);
   });
 
-  it("has no lock for the Expiry warning offsets", async () => {
+  it("has no lock for the Expiry warning emails", async () => {
     useDefaults();
     renderApp("/o/contoso/defaults");
-    await field("Rotation threshold (days)");
+    await field("Rotation");
     expect(screen.getAllByRole("checkbox", { name: /^Lock the / })).toHaveLength(4);
     expect(
-      screen.queryByRole("checkbox", { name: /Lock the Expiry warning offsets/ }),
+      screen.queryByRole("checkbox", { name: /Lock the Expiry warning/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -267,10 +277,10 @@ describe("Organization defaults", () => {
       }),
     );
     renderApp("/o/contoso/defaults");
-    const headsUp = await field("Heads-up offset (days)");
+    const headsUp = await field("Heads-up email");
     await userEvent.clear(headsUp);
     await userEvent.type(headsUp, "45");
-    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the rotation threshold" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the rotation" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "730 days" }));
     await userEvent.click(saveButton());
 
@@ -298,7 +308,7 @@ describe("Organization defaults", () => {
       }),
     );
     renderApp("/o/contoso/defaults");
-    await field("Rotation threshold (days)");
+    await field("Rotation");
     const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
     await userEvent.selectOptions(lifetime, "365");
     await userEvent.click(saveButton());
@@ -342,7 +352,7 @@ describe("Organization defaults", () => {
   it("checks a changed Lifetime against each Entra tenant's passwordLifetime policy it knows", async () => {
     useDefaults([entraTenant("Contoso production", 365), entraTenant("Fabrikam", null)]);
     renderApp("/o/contoso/defaults");
-    await field("Rotation threshold (days)");
+    await field("Rotation");
     const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
     const allowed = screen.getByRole("group", { name: "Lifetimes a Rotation binding may choose" });
     const sent: unknown[] = [];
@@ -488,7 +498,7 @@ describe("Organization defaults", () => {
       }),
     );
     renderApp("/o/contoso/defaults");
-    const threshold = await field("Rotation threshold (days)");
+    const threshold = await field("Rotation");
 
     await userEvent.clear(threshold);
     await userEvent.type(threshold, "25");
@@ -580,7 +590,7 @@ describe("Organization defaults", () => {
     /** Changes the rotation threshold to 25 and the time zone to Europe/London, and saves. */
     async function changeBothAndSave() {
       renderApp("/o/contoso/defaults");
-      const threshold = await field("Rotation threshold (days)");
+      const threshold = await field("Rotation");
       await userEvent.clear(threshold);
       await userEvent.type(threshold, "25");
       const timeZone = await screen.findByRole("combobox", { name: "Organization time zone" });
@@ -606,7 +616,7 @@ describe("Organization defaults", () => {
       expect(sentTimeZone).toEqual([{ timeZone: "Europe/London" }]);
       expect(formStatus()).toHaveTextContent("1 unsaved change");
       expect(threshold).toHaveValue("25");
-      expect(threshold).toHaveAccessibleName("Rotation threshold (days) not saved");
+      expect(threshold).toHaveAccessibleName("Rotation not saved");
       expect(timeZone).toHaveValue("Europe/London");
       expect(timeZone).toHaveAccessibleName("Organization time zone");
 
@@ -645,7 +655,7 @@ describe("Organization defaults", () => {
       expect(threshold).toHaveValue("25");
       expect(timeZone).toHaveValue("Europe/London");
       expect(timeZone).toHaveAccessibleName("Organization time zone not saved");
-      expect(threshold).toHaveAccessibleName("Rotation threshold (days)");
+      expect(threshold).toHaveAccessibleName("Rotation");
       expect(formStatus()).toHaveTextContent("1 unsaved change");
 
       // Saving again sends only the time zone.
@@ -707,7 +717,7 @@ describe("Organization defaults", () => {
       }),
     );
     renderApp("/o/contoso/defaults");
-    await field("Rotation threshold (days)");
+    await field("Rotation");
     const twoTeams = await screen.findByText(/^2 Teams set their own:/);
     expect(twoTeams).toHaveTextContent(
       "2 Teams set their own: Identity (20 days) and Payments (45 days, Locked).",
@@ -716,7 +726,7 @@ describe("Organization defaults", () => {
       "1 Team sets its own: Payments (365 days).",
     );
 
-    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the rotation threshold" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the rotation" }));
     expect(
       await screen.findByText("Locking clears 2 Team defaults and 1 override:"),
     ).toBeInTheDocument();
@@ -780,10 +790,10 @@ describe("Organization defaults", () => {
       }),
     );
     renderApp("/o/contoso/defaults");
-    await field("Rotation threshold (days)");
+    await field("Rotation");
     expect(screen.queryByText(/Locking clears/)).not.toBeInTheDocument();
 
-    const lock = screen.getByRole("checkbox", { name: "Lock the rotation threshold" });
+    const lock = screen.getByRole("checkbox", { name: "Lock the rotation" });
     await userEvent.click(lock);
     expect(await screen.findByText("Locking clears 2 overrides:")).toBeInTheDocument();
     const list = screen.getByRole("list", { name: "Overrides the Lock clears" });
@@ -829,6 +839,121 @@ function manyTeams(n: number) {
 function bodyRows(table: HTMLElement) {
   return within(table).getAllByRole("row").slice(1);
 }
+
+/** A point's name and days under the schedule's line, which screen readers don't get. */
+function underLine(point: string) {
+  return document.querySelector(`[data-point-name="${point}"]`);
+}
+
+describe("Organization defaults' Rotation schedule", () => {
+  it("has the rows in time order, and a line that follows what's typed", async () => {
+    useDefaults();
+    renderApp("/o/contoso/defaults");
+    const rotation = await field("Rotation");
+    const card = document.getElementById("notification-timing") as HTMLElement;
+    expect(
+      [...card.querySelectorAll("select, input[type=text]")].map(
+        (el) => (el as HTMLInputElement).labels?.[0]?.textContent,
+      ),
+    ).toEqual(["Lifetime", "Heads-up email", "Rotation", "Deletion warning email"]);
+    expect(rotation).toHaveAccessibleDescription(/^days before expiry Lookout creates a new/);
+
+    expect(underLine("rotation")).toHaveTextContent("30 days");
+    await changeThreshold("21");
+    expect(underLine("rotation")).toHaveTextContent("21 days");
+    expect(card).toHaveTextContent(/Applications have 21 days to pick up the new client secret/);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Lifetime" }), "365");
+    expect(underLine("created")).toHaveTextContent("365 days");
+
+    // With no number there's no point.
+    await userEvent.clear(rotation);
+    expect(underLine("rotation")).toBeNull();
+    await userEvent.click(within(theBar()).getByRole("button", { name: "Discard" }));
+    expect(underLine("rotation")).toHaveTextContent("30 days");
+  });
+
+  it("shows a value Locked here as a lock, and one out of order in red, as its row says", async () => {
+    useDefaults();
+    renderApp("/o/contoso/defaults");
+    const headsUp = await field("Heads-up email");
+    const point = (key: string) => document.querySelector(`[data-point="${key}"]`);
+    expect(point("rotation")?.querySelector("svg")).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the rotation" }));
+    expect(point("rotation")?.querySelector("svg")).not.toBeNull();
+
+    expect(point("headsUp")).not.toHaveClass("text-danger");
+    await userEvent.clear(headsUp);
+    await userEvent.type(headsUp, "20");
+    expect(point("headsUp")).toHaveClass("text-danger");
+    expect(point("rotation")).not.toHaveClass("text-danger");
+    expect(headsUp).toHaveAccessibleDescription(
+      /The Heads-up email must go out before the rotation: more than 30 days before expiry\./,
+    );
+  });
+});
+
+describe("Organization defaults' Unmanaged client secrets", () => {
+  /** The boxes for the Expiry warnings. */
+  const boxes = () =>
+    within(screen.getByRole("group", { name: /^Expiry warning emails/ })).getAllByRole("textbox");
+  const typed = () => boxes().map((el) => (el as HTMLInputElement).value);
+
+  it("sends one fewer for an empty box", async () => {
+    const sent: unknown[] = [];
+    useDefaults();
+    server.use(
+      handlers.setOrgDefaults((body) => {
+        sent.push(body);
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    await userEvent.clear(await field("Expiry warning email 2"));
+    await userEvent.click(saveButton());
+    await waitFor(() => {
+      expect(formStatus()).toHaveTextContent("Saved 1 change.");
+    });
+    expect(sent).toEqual([
+      { ...builtinDefaults(), unmanagedExpiryWarningOffsets: { days: [30, 7] } },
+    ]);
+    expect(typed()).toEqual(["30", "7", ""]);
+  });
+
+  it("marks only the boxes that aren't numbers, while there are any", async () => {
+    useDefaults();
+    renderApp("/o/contoso/defaults");
+    const first = await field("Expiry warning email 1");
+    const third = await field("Expiry warning email 3");
+    const marked = () => boxes().map((el) => el.getAttribute("aria-invalid"));
+    await userEvent.clear(third);
+    await userEvent.type(third, "14");
+    expect(marked()).toEqual(["false", "false", "true"]);
+    await userEvent.clear(first);
+    await userEvent.type(first, "x");
+    expect(third).toHaveAccessibleDescription(/Enter a whole number of days in each box/);
+    expect(marked()).toEqual(["true", "false", "false"]);
+  });
+
+  it("has a box for each when more than three were saved, until those emptied are saved", async () => {
+    useDefaults();
+    server.use(
+      handlers.orgDefaults({
+        ...builtinDefaults(),
+        unmanagedExpiryWarningOffsets: { days: [60, 30, 14, 7, 1] },
+      }),
+      handlers.setOrgDefaults(),
+    );
+    renderApp("/o/contoso/defaults");
+    const first = await field("Expiry warning email 1");
+    expect(typed()).toEqual(["60", "30", "14", "7", "1"]);
+    await userEvent.clear(first);
+    await userEvent.clear(await field("Expiry warning email 5"));
+    expect(typed()).toEqual(["", "30", "14", "7", ""]);
+    await userEvent.click(saveButton());
+    await waitFor(() => {
+      expect(typed()).toEqual(["30", "14", "7"]);
+    });
+  });
+});
 
 describe("Organization defaults, when many Teams set their own (#397)", () => {
   it("names up to three Teams, as links to their Defaults tabs, and counts four", async () => {
@@ -1109,7 +1234,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       entraTenant("Northwind Traders", 365),
     ]);
     renderApp("/o/contoso/defaults");
-    await field("Rotation threshold (days)");
+    await field("Rotation");
     const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
     await waitFor(() => {
       expect(lifetime).toHaveAccessibleDescription(/Northwind/);
@@ -1222,7 +1347,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       }),
     );
     const { queryClient } = renderApp("/o/contoso/defaults");
-    await field("Rotation threshold (days)");
+    await field("Rotation");
     const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
     await userEvent.selectOptions(lifetime, "730");
     await userEvent.click(saveButton());
@@ -1261,7 +1386,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       }),
     );
     const { queryClient } = renderApp("/o/contoso/defaults");
-    await field("Rotation threshold (days)");
+    await field("Rotation");
     const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
     // Lookout doesn't know the policies yet, so the API says why, for each.
     await userEvent.selectOptions(lifetime, "545");
@@ -1303,7 +1428,7 @@ describe("Organization defaults' one save bar", () => {
   it("isn't there until something changes, and counts the settings that differ", async () => {
     useDefaults();
     renderApp("/o/contoso/defaults");
-    const threshold = await field("Rotation threshold (days)");
+    const threshold = await field("Rotation");
     expect(bar()).not.toBeInTheDocument();
     // The status line is in the page already, saying nothing, so the first change is heard.
     expect(formStatus()).toHaveTextContent(/^$/);
@@ -1315,21 +1440,21 @@ describe("Organization defaults' one save bar", () => {
     expect(threshold).toHaveFocus();
     expect(bar()).toHaveTextContent("1 unsaved change");
     expect(formStatus()).toHaveTextContent("1 unsaved change");
-    expect(threshold).toHaveAccessibleName("Rotation threshold (days) not saved");
+    expect(threshold).toHaveAccessibleName("Rotation not saved");
     expect(saveButton()).toHaveAccessibleDescription("1 unsaved change");
     expect(saveButton()).toBeEnabled();
 
     // A Lock is a setting of its own.
-    const lock = screen.getByRole("checkbox", { name: "Lock the rotation threshold" });
+    const lock = screen.getByRole("checkbox", { name: "Lock the rotation" });
     await userEvent.click(lock);
-    expect(lock).toHaveAccessibleName("Lock the rotation threshold not saved");
+    expect(lock).toHaveAccessibleName("Lock the rotation not saved");
     expect(bar()).toHaveTextContent("2 unsaved changes");
     expect(theForm().querySelectorAll("[data-changed]")).toHaveLength(2);
 
     // Put back, a setting isn't a change.
     await userEvent.clear(threshold);
     await userEvent.type(threshold, "30");
-    expect(threshold).toHaveAccessibleName("Rotation threshold (days)");
+    expect(threshold).toHaveAccessibleName("Rotation");
     expect(bar()).toHaveTextContent("1 unsaved change");
     await userEvent.click(lock);
     expect(bar()).not.toBeInTheDocument();
@@ -1382,13 +1507,13 @@ describe("Organization defaults' one save bar", () => {
     const threshold = await changeThreshold("030");
     // As typed, but not a change.
     expect(threshold).toHaveValue("030");
-    expect(threshold).toHaveAccessibleName("Rotation threshold (days)");
+    expect(threshold).toHaveAccessibleName("Rotation");
     expect(bar()).not.toBeInTheDocument();
-    const offsets = await field("Expiry warning offsets for unmanaged client secrets (days)");
-    await userEvent.clear(offsets);
-    await userEvent.type(offsets, "30,14,  07");
+    const warning = await field("Expiry warning email 3");
+    await userEvent.clear(warning);
+    await userEvent.type(warning, "07");
     expect(bar()).not.toBeInTheDocument();
-    await userEvent.type(offsets, ", 1");
+    await userEvent.type(warning, "1");
     expect(theBar()).toHaveTextContent("1 unsaved change");
   });
 
@@ -1516,7 +1641,7 @@ describe("Organization defaults' one save bar", () => {
       // The old answer arrives, and changes nothing.
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(threshold).toHaveValue("25");
-      expect(threshold).toHaveAccessibleName("Rotation threshold (days)");
+      expect(threshold).toHaveAccessibleName("Rotation");
       expect(
         queryClient.getQueryData(orgDefaultsQuery("contoso").queryKey)?.rotationThreshold.days,
       ).toBe(25);
@@ -1673,7 +1798,7 @@ describe("Organization defaults' one save bar", () => {
     await userEvent.keyboard("{Escape}");
     expect(bar()).toHaveTextContent("1 unsaved change");
 
-    const headsUp = await field("Heads-up offset (days)");
+    const headsUp = await field("Heads-up email");
     await userEvent.clear(headsUp);
     await userEvent.type(headsUp, "45{Enter}");
     await waitFor(() => {
@@ -1740,7 +1865,7 @@ describe("Organization defaults' one save bar", () => {
           name: "Defaults",
         }),
       );
-      expect(await field("Rotation threshold (days)")).toHaveValue("30");
+      expect(await field("Rotation")).toHaveValue("30");
       expect(bar()).not.toBeInTheDocument();
       // Clean, nothing asks.
       await userEvent.click(overview());
@@ -1846,7 +1971,7 @@ describe("Organization defaults' one save bar", () => {
       act(() => {
         window.history.forward();
       });
-      expect(await field("Rotation threshold (days)")).toHaveValue("30");
+      expect(await field("Rotation")).toHaveValue("30");
       expect(bar()).not.toBeInTheDocument();
     });
 
@@ -1965,7 +2090,7 @@ describe("Organization defaults' one save bar", () => {
       useDefaults();
       server.use(handlers.setOrgDefaults());
       renderApp("/o/contoso/defaults");
-      await field("Rotation threshold (days)");
+      await field("Rotation");
       expect(asksOnUnload()).toBe(false);
       await changeThreshold();
       expect(asksOnUnload()).toBe(true);

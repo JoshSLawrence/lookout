@@ -91,11 +91,11 @@ test("the Notifications page gathers what Lookout emails you, and the old links 
     await page.setViewportSize({ width: 1280, height: 720 });
   });
 
-  await test.step("Organization admins are pointed to Notification timing", async () => {
+  await test.step("Organization admins are pointed to the Rotation schedule", async () => {
     await orgTab(page, "Notifications").click();
-    await page.getByRole("link", { name: "Defaults’ Notification timing" }).click();
+    await page.getByRole("link", { name: "Defaults’ Rotation schedule" }).click();
     await expect(page).toHaveURL(new RegExp(`${base}/defaults#notification-timing$`));
-    await expect(page.getByRole("heading", { name: "Notification timing" })).toBeInViewport();
+    await expect(page.getByRole("heading", { name: "Rotation schedule" })).toBeInViewport();
   });
 
   await test.step("the Mail connection and Email deliveries are the Email page's tabs", async () => {

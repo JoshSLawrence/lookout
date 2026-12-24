@@ -135,7 +135,7 @@ export function NotificationsPage() {
             hash="notification-timing"
             className={linkStyles}
           >
-            Defaults’ Notification timing
+            Defaults’ Rotation schedule
           </Link>
           , and how it sends email, on the{" "}
           <Link to="/o/$orgSlug/email" params={{ orgSlug }} className={linkStyles}>

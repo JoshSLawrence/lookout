@@ -198,7 +198,7 @@ describe("A Team's Defaults tab", () => {
     // which the heads-up offset shows, so Save sends nothing, and goes there.
     const headsUp = within(form).getByLabelText("Heads-up offset (days)");
     expect(headsUp).toHaveAccessibleDescription(
-      /heads-up offset \(40 days\) must be more than the rotation threshold \(45 days\)/,
+      /Heads-up email must go out before the rotation: more than 45 days before expiry/,
     );
     await userEvent.click(saveButton());
     const alert = within(bar() ?? form).getByRole("alert");
