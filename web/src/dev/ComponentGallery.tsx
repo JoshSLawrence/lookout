@@ -1817,9 +1817,10 @@ function Settings() {
           />
           <DaysSetting
             label="Deletion warning email"
-            help="Blank follows the Organization default: 15 days."
+            help="Blank follows the Organization default."
             value=""
-            placeholder="15"
+            placeholder="Organization default: 15"
+            width="max-w-48"
             unit="days before expiry"
             onChange={() => undefined}
           />
@@ -1994,11 +1995,14 @@ function TeamScheduleDemo() {
     days: value === "" ? organization : daysIn(value),
     inherited: value === "" && "Organization default",
     errors: value !== "" && daysIn(value) === null ? ["Enter a whole number of days."] : [],
-    source:
-      value === ""
-        ? `Blank follows the Organization default: ${String(organization)} days.`
-        : `Organization default: ${String(organization)}.`,
-    placeholder: String(organization),
+    // As on a Team's Defaults tab: seen once, in the box while it's blank.
+    source: (
+      <span className={value === "" ? "sr-only" : undefined}>
+        {`Organization default: ${String(organization)}.`}
+      </span>
+    ),
+    placeholder: `Organization default: ${String(organization)}`,
+    width: "max-w-48",
     lock: { locked, onChange: setLocked },
     follow: value !== "" &&
       !locked && {
@@ -2021,6 +2025,7 @@ function TeamScheduleDemo() {
         value: "15",
         days: 15,
         lockedAbove: "Locked by the Organization defaults. Every Team uses 15 days.",
+        width: "max-w-48",
         onChange: () => undefined,
       }}
       gracePeriod={row(grace, setGrace, 0, [graceLocked, setGraceLocked])}

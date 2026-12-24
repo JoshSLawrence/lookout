@@ -500,12 +500,12 @@ function TeamDefaultsForm({
       lock: lock(value),
       changed: changed(key),
       errors: errors[field],
+      // Seen in the box while it's blank, and under it once it isn't. A
+      // screen reader may not read a placeholder, so it always gets this.
       source: (
-        <>
-          {own
-            ? `Organization default: ${String(inOrg.days)}.`
-            : `Blank follows the Organization default: ${plural(inOrg.days, "day")}.`}
-        </>
+        <span className={own ? undefined : "sr-only"}>
+          {`Organization default: ${String(inOrg.days)}.`}
+        </span>
       ),
       // Not while it's Locked: a Lock needs a value of the Team's to hold.
       follow: own &&
@@ -516,7 +516,8 @@ function TeamDefaultsForm({
             form.set(key, "");
           },
         },
-      placeholder: String(inOrg.days),
+      placeholder: `Organization default: ${String(inOrg.days)}`,
+      width: "max-w-48",
       onChange: (typed) => {
         unfill(key);
         form.set(key, typed);

@@ -192,12 +192,12 @@ describe("A Team's Defaults tab", () => {
     const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
     const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     expect(threshold).toHaveValue("");
-    expect(threshold).toHaveAttribute("placeholder", "30");
+    expect(threshold).toHaveAttribute("placeholder", "Organization default: 30");
     const lifetime = within(form).getByLabelText("Lifetime");
     expect(lifetime).toHaveValue("");
-    expect(lifetime).toHaveAttribute("placeholder", "180");
+    expect(lifetime).toHaveAttribute("placeholder", "Organization default: 180");
     expect(lifetime).toHaveAccessibleDescription(
-      /from the day it’s created: 7 to 730 days\. Blank follows the Organization default: 180 days\./,
+      /from the day it’s created: 7 to 730 days\. Organization default: 180\./,
     );
     // No Save until something changes.
     expect(bar()).toBeNull();
@@ -283,18 +283,18 @@ describe("A Team's Defaults tab", () => {
     expect(links().map((b) => [b.textContent, b.getAttribute("aria-label")])).toEqual([
       ["Follow the Organization default", "Follow the Organization default for the Rotation"],
     ]);
-    // Under each box, what the Organization's is, and that a blank one follows it.
+    // The Organization's is seen once: under a box that has the Team's own,
+    // and in one that's blank. A screen reader gets it either way.
     const rotation = within(form).getByRole("textbox", { name: /^Rotation/ });
-    expect(rotation).toHaveAccessibleDescription(/Key Vault\. Organization default: 30\.\s*$/);
-    expect(within(form).getByLabelText("Lifetime")).toHaveAccessibleDescription(
-      /Blank follows the Organization default: 180 days\.\s*$/,
-    );
+    const inherited = within(form).getByText("Organization default: 30.");
+    expect(inherited).not.toHaveClass("sr-only");
+    expect(rotation).toHaveAccessibleDescription(/Organization default: 30\./);
+    expect(within(form).getByText("Organization default: 180.")).toHaveClass("sr-only");
     await userEvent.click(links()[0] as HTMLElement);
     expect(rotation).toHaveValue("");
-    expect(rotation).toHaveAttribute("placeholder", "30");
-    expect(rotation).toHaveAccessibleDescription(
-      /Blank follows the Organization default: 30 days\.\s*$/,
-    );
+    expect(rotation).toHaveAttribute("placeholder", "Organization default: 30");
+    expect(inherited).toHaveClass("sr-only");
+    expect(rotation).toHaveAccessibleDescription(/Organization default: 30\./);
     expect(rotation).toHaveFocus();
     expect(links()).toEqual([]);
     expect(scheduleShapes(form)).toMatchObject({ rotation: "hollow" });

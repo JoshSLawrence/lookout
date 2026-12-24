@@ -1667,8 +1667,7 @@ test("a Team's defaults change no Rotation binding that exists, which say what a
     await page.getByRole("tab", { name: "Defaults" }).click();
     const form = page.getByRole("form", { name: `Team defaults of ${team}` });
     const threshold = form.getByRole("textbox", { name: "Rotation" });
-    await expect(threshold).toHaveAttribute("placeholder", "30");
-    await expect(form).toContainText("Blank follows the Organization default: 30 days.");
+    await expect(threshold).toHaveAttribute("placeholder", "Organization default: 30");
     for (const theme of themes) {
       await page.emulateMedia({ colorScheme: theme });
       expect(await axeViolations(page, { include: '[role="tabpanel"]' }), theme).toEqual([]);
