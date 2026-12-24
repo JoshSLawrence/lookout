@@ -169,6 +169,50 @@ func TestRotatesAboveTheLongestLifetime(t *testing.T) {
 	wantStatus(t, res, http.StatusUnprocessableEntity)
 }
 
+// TestRotatesWithItsOwnLifetimeUnderALock covers a binding that comes due while
+// a Lifetime that isn't its own is Locked, by the Organization or by its
+// Team: the new client secret lasts the binding's own Lifetime.
+func TestRotatesWithItsOwnLifetimeUnderALock(t *testing.T) {
+	t.Parallel()
+	for name, lock := range map[string]func(*bindingsOrg) *response{
+		"the Organization's": func(o *bindingsOrg) *response {
+			d := builtinDefaults()
+			d.Lifetime.Days, d.Lifetime.Locked = 90, true
+			return o.h.setDefaults(o.avery, "contoso", d)
+		},
+		"its Team's": func(o *bindingsOrg) *response {
+			return o.lockTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(90)}, api.TeamDefaultLocks{LifetimeDays: true})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			own := days{Lifetime: new(365)}.in(builtinSchedule())
+			res := o.onHR(o.blake, api.CreateRotationBindingRequest{Schedule: own})
+			wantStatus(t, res, http.StatusCreated)
+			b := decode[api.RotationBinding](t, res)
+			wantStatus(t, lock(o), http.StatusOK)
+			if now := o.binding(o.hr.Id, b.Id).Defaults.LifetimeDays; now.Days != 90 || now.LockedBy == nil {
+				t.Fatalf("a new binding's Lifetime: %+v, want 90 days, Locked", now)
+			}
+
+			// Due by its own threshold, not asked for.
+			o.expiresIn(b.Id, 20)
+			if due, err := bindings.DueBindings(t.Context(), dbqOf(o.h)); err != nil || !slices.Contains(due, b.Id) {
+				t.Fatalf("due: %v, %v", due, err)
+			}
+			if out, err := o.h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeRotated || err != nil {
+				t.Fatalf("rotate: %s, %v", out, err)
+			}
+			got := o.binding(o.hr.Id, b.Id)
+			if got.Schedule != own || got.InvalidReason != nil || got.CurrentClientSecret == nil || got.CurrentClientSecret.EndAt == nil ||
+				got.CurrentClientSecret.EndAt.Sub(time.Now().UTC().AddDate(0, 0, 365)).Abs() > time.Minute {
+				t.Errorf("after rotating: %+v, invalid %v, current %+v, want one that expires in 365 days", got.Schedule, got.InvalidReason, got.CurrentClientSecret)
+			}
+		})
+	}
+}
+
 // TestLoweringTheLongestLifetimeLowersTeams covers an Organization admin
 // lowering the longest Lifetime under a Team's default: that Team's becomes
 // the limit, keeping its Lock and its other values, and no other Team

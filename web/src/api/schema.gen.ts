@@ -933,7 +933,9 @@ export interface paths {
         /**
          * Get a Team's defaults for its Rotation bindings
          * @description The Team's own Team members and Team owners, and Organization
-         *     admins; anyone else gets 403 `team_member_required`. The Team's own
+         *     admins; anyone else gets 403 `team_member_required`. Anyone who can
+         *     see one of the Team's Rotation bindings sees its defaults there too,
+         *     in `defaults`. The Team's own
          *     Lifetime, rotation threshold, heads-up offset, deletion-warning
          *     offset and Grace period, each null where it follows the Organization default, and in
          *     `effective` what a new Rotation binding of the Team starts with: the
