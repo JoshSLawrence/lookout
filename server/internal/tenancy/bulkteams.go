@@ -17,10 +17,10 @@ import (
 // code, as the person, now: a Team is deleted only if one Delete Team by
 // them would delete it, at that moment.
 
-// markBulkItemActed records, in q's transaction, that bulk action id's row
+// MarkBulkItemActed records, in q's transaction, that bulk action id's row
 // for object has done its one thing, so a row taken again after a crash
 // knows. A row acts once: one that already has is a bug.
-func markBulkItemActed(ctx context.Context, q *dbq.Queries, id, object uuid.UUID) error {
+func MarkBulkItemActed(ctx context.Context, q *dbq.Queries, id, object uuid.UUID) error {
 	n, err := q.MarkBulkItemActed(ctx, dbq.MarkBulkItemActedParams{BulkActionID: id, ObjectID: object})
 	if err != nil {
 		return fmt.Errorf("record that the bulk action's row acted: %w", err)
@@ -82,6 +82,6 @@ func (s *Service) DeleteTeamForBulk(ctx context.Context, m Membership, teamID, b
 		if err := s.deleteTeamIn(ctx, tx, q, m, a, &bulkActionID); err != nil {
 			return err
 		}
-		return markBulkItemActed(ctx, q, bulkActionID, teamID)
+		return MarkBulkItemActed(ctx, q, bulkActionID, teamID)
 	})
 }

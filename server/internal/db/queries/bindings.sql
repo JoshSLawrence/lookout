@@ -28,6 +28,10 @@ GROUP BY b.app_registration_id;
 SELECT * FROM rotation_bindings
 WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id AND id = @id;
 
+-- name: GetBindingAppRegistrationID :one
+-- The app registration one of the Organization's bindings is on.
+SELECT app_registration_id FROM rotation_bindings WHERE organization_id = @organization_id AND id = @id;
+
 -- name: GetBindingForUpdate :one
 SELECT * FROM rotation_bindings
 WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id AND id = @id

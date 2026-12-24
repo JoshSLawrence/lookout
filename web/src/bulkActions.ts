@@ -7,6 +7,7 @@ import type {
   BulkActionName,
   Team,
 } from "./api/client";
+import { onBindings, updateEndingLead, updateSkippedWords } from "./bulkBindings";
 import {
   memberEndingLead,
   memberIng,
@@ -274,10 +275,11 @@ export function onRequests(action: BulkActionName): boolean {
   return action.startsWith("requests.");
 }
 
-/** What a bulk action's rows are: "request", "Team", "member", "Invitation" or "app registration". */
+/** What a bulk action's rows are: "request", "Team", "Rotation binding", "member", "Invitation" or "app registration". */
 export function rowNoun(action: BulkActionName): string {
   if (onRequests(action)) return "request";
   if (onTeams(action)) return "Team";
+  if (onBindings(action)) return "Rotation binding";
   return onMembers(action) ? memberNoun(action) : "app registration";
 }
 
@@ -305,15 +307,18 @@ export function requestsMatchWhat(search: RequestsSearch): string {
 /**
  * Where a bulk action's result page is: under Requests for an action on
  * requests, whose crumb is the Requests view; under Teams for an action on
- * Teams, whose crumb is Teams; and otherwise under the Organization, whose
- * crumb is App registrations (§9.3).
+ * Teams, whose crumb is Teams; under Defaults for an update of Rotation
+ * bindings to them, whose crumb is the list of those that differ; and
+ * otherwise under the Organization, whose crumb is App registrations (§9.3).
  */
 export function bulkActionPath(action: BulkActionName) {
   return onRequests(action)
     ? ("/o/$orgSlug/requests/bulk-actions/$bulkActionId" as const)
     : onTeams(action)
       ? ("/o/$orgSlug/teams/bulk-actions/$bulkActionId" as const)
-      : ("/o/$orgSlug/bulk-actions/$bulkActionId" as const);
+      : onBindings(action)
+        ? ("/o/$orgSlug/defaults/rotation-bindings/bulk-actions/$bulkActionId" as const)
+        : ("/o/$orgSlug/bulk-actions/$bulkActionId" as const);
 }
 
 /**
@@ -391,6 +396,7 @@ export const bulkActionTitles: Record<BulkActionName, string> = {
   "members.remove": memberTitle("members.remove"),
   "invitations.revoke": memberTitle("invitations.revoke"),
   "invitations.resend": memberTitle("invitations.resend"),
+  "rotation_bindings.update_to_defaults": "Update Rotation bindings to current defaults",
 };
 
 /**
@@ -597,6 +603,7 @@ function skippedAsItRanWords(b: BulkAction): string[] {
   if (onRequests(b.action)) return decisionSkippedWords(b);
   if (onTeams(b.action)) return deleteSkippedWords(b);
   if (onMembers(b.action)) return memberSkippedWords(b);
+  if (onBindings(b.action)) return updateSkippedWords(b);
   const nothingLeft = skippedFor(b, "nothing_to_clean_up");
   return nothingLeft > 0 ? [`${nothingLeft.toLocaleString()} had nothing left to clean up.`] : [];
 }
@@ -809,7 +816,8 @@ export function bulkLine(b: BulkAction, now = Date.now()): BulkLine {
   if (b.action === "app_registrations.request") return requestEnding(b);
   if (onRequests(b.action)) return decisionEnding(b);
   if (onTeams(b.action)) return deleteEnding(b);
-  if (onMembers(b.action)) return memberEnding(b);
+  if (onMembers(b.action)) return ending(b, memberEndingLead(b), memberSkippedWords(b));
+  if (onBindings(b.action)) return ending(b, updateEndingLead(b), updateSkippedWords(b));
   const secrets = counted(b.clientSecretsDeleted, "expired client secret");
   if (b.counts.done === 0 && failed > 0) {
     // Every row failed, or the rest were skipped as it ran: it says which.
@@ -964,20 +972,20 @@ function ing(b: BulkAction): string {
     case "invitations.revoke":
     case "invitations.resend":
       return memberIng(b);
+    case "rotation_bindings.update_to_defaults":
+      return "Updating Rotation bindings to current defaults";
   }
 }
 
 /**
- * How a Remove, a Revoke or a Resend ended: "Removed 38 members from the
- * Payments Team.", with what was skipped as it ran; with failures, a
- * warning; nothing done, danger if any failed.
+ * How a Remove, a Revoke, a Resend or an update to the defaults ended: its
+ * lead, "Removed 38 members from the Payments Team.", with what was skipped
+ * as it ran; with failures, a warning; nothing done, danger if any failed.
  */
-function memberEnding(b: BulkAction): BulkLine {
+function ending(b: BulkAction, lead: string, skipped: string[]): BulkLine {
   const failed = b.counts.failed;
   const n = (k: number) => k.toLocaleString();
-  const skipped = memberSkippedWords(b);
   const seeFailed = `See the ${n(failed)} that failed`;
-  const lead = memberEndingLead(b);
   if (b.counts.done === 0) {
     const rest =
       failed === 0

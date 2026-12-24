@@ -5070,6 +5070,16 @@ paths:
         An Invitation accepted, declined or revoked already is skipped
         (`answered`).
 
+        `rotation_bindings.update_to_defaults` updates Rotation bindings to
+        what a new binding of each one's own Team would start with now. It
+        selects from the Rotation bindings that differ from the current
+        defaults: `ids`, or `bindingQuery`, the `GET /rotation-bindings`
+        list's own search and filters, for the people that list is for;
+        anyone else gets 403. With `ids`, one the person may not edit is
+        skipped (`forbidden`), as is one that no longer differs
+        (`nothing_to_update`). `rotations` says how many would rotate
+        straight away, by the values updated, which `start` takes.
+
         A prepared bulk action can be started for 15 minutes, by the
         Account that prepared it; then it's deleted.
       tags:
@@ -5236,6 +5246,16 @@ paths:
         to its own address, as its row resends it, as one Resend's is. A
         `team_members.remove` whose Team was deleted after it was prepared
         answers 404 `team_not_found`, and starts nothing.
+
+        A `rotation_bindings.update_to_defaults` takes `values`, which it
+        needs (400 without them) and no other action takes (400): which of
+        the five values to update. Every other value stays as it is. Its
+        phrase is "update 1,204 rotation bindings". Each row is saved, and
+        audited, as an edit of that binding is, with its Team's defaults as
+        they are then; one with nothing to update is skipped
+        (`nothing_to_update`), and one an edit would refuse, as its values
+        wouldn't fit together or its Entra tenant would refuse them, is
+        skipped too (`left_as_it_is`), saying why.
 
         Starting one that's already started answers 200 with its state and
         starts nothing. One prepared more than 15 minutes ago answers 409
@@ -6152,6 +6172,101 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/orgs/{orgSlug}/rotation-bindings:
+    get:
+      operationId: listDifferingBindings
+      summary: List the Rotation bindings that differ from the current defaults
+      description: |
+        The Rotation bindings with a value that differs from what a new
+        binding of their Team would start with now: a binding keeps its
+        values when a default changes, until someone edits or updates it.
+        Only those the signed-in Account may edit: every one for an
+        Organization admin, and for a Team owner those of the Teams they
+        own. Anyone else, and a Team owner asking for another Team's, gets
+        403.
+
+        They're in order of their vault, then their Key Vault secret's name;
+        with `q`, best match first. `total` counts every one that matches, on
+        every page, and `nextCursor` gets the next page. When nothing
+        matches a `q` of 4 characters or more, those nearest to it are
+        listed instead, up to 20, nearest first, with `closeMatches` true,
+        `total` 0 and no next page.
+      tags:
+        - bindings
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - name: q
+          in: query
+          description: Only bindings whose Key Vault secret's name, vault, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search.
+          schema:
+            type: string
+            maxLength: 200
+        - $ref: "#/components/parameters/DifferingTeamFilter"
+        - name: differs
+          in: query
+          description: What differs. Any value when left out.
+          schema:
+            $ref: "#/components/schemas/BindingDiffers"
+        - name: cursor
+          in: query
+          description: |
+            The `nextCursor` of the previous page, requested for the same
+            `q`, `teamId` and `differs`. Leave it out for the first page.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]+$"
+            maxLength: 8192
+        - name: limit
+          in: query
+          description: How many Rotation bindings to return, 1 to 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        "200":
+          description: One page of the Rotation bindings that match, or the closest to `q`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DifferingBindingList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{orgSlug}/rotation-bindings/counts:
+    get:
+      operationId: countDifferingBindings
+      summary: Count the Rotation bindings that differ from the current defaults
+      description: |
+        How many Rotation bindings the signed-in Account may edit, of one
+        Team with `teamId`, and how many of them `GET /rotation-bindings`
+        lists. The same people may ask, and anyone else gets 403.
+      tags:
+        - bindings
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/DifferingTeamFilter"
+      responses:
+        "200":
+          description: How many there are, and how many differ.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DifferingBindingCounts"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{orgSlug}/claim-requests:
     get:
       operationId: listClaimRequests
@@ -7405,6 +7520,13 @@ components:
       name: teamId
       in: query
       description: Only claim requests for this Team, requests to join it, and Transfer requests from it or to it.
+      schema:
+        type: string
+        format: uuid
+    DifferingTeamFilter:
+      name: teamId
+      in: query
+      description: Only Rotation bindings on app registrations this Team claims.
       schema:
         type: string
         format: uuid
@@ -12718,6 +12840,135 @@ components:
             - BindingDefaultLockedByOrganization
             - BindingDefaultLockedByTeam
           description: Who Locks it, so that a new Rotation binding, or one whose value is changed, must use it, or null if nobody does.
+    RotationValueField:
+      type: string
+      description: One of the five values of a `RotationSchedule`, by its field.
+      enum:
+        - lifetimeDays
+        - headsUpOffsetDays
+        - rotationThresholdDays
+        - deletionWarningOffsetDays
+        - gracePeriodDays
+      x-enum-varnames:
+        - RotationValueLifetime
+        - RotationValueHeadsUpOffset
+        - RotationValueRotationThreshold
+        - RotationValueDeletionWarningOffset
+        - RotationValueGracePeriod
+    BindingDiffers:
+      type: string
+      description: |
+        How a Rotation binding differs from the current defaults: in `any`
+        value, in one of the five, or `lifetimeOverLongest`, its Lifetime
+        differing and being over the longest the Organization allows.
+      enum:
+        - any
+        - lifetimeDays
+        - lifetimeOverLongest
+        - headsUpOffsetDays
+        - rotationThresholdDays
+        - deletionWarningOffsetDays
+        - gracePeriodDays
+      x-enum-varnames:
+        - BindingDiffersAny
+        - BindingDiffersLifetime
+        - BindingDiffersLifetimeOverLongest
+        - BindingDiffersHeadsUpOffset
+        - BindingDiffersRotationThreshold
+        - BindingDiffersDeletionWarningOffset
+        - BindingDiffersGracePeriod
+    DifferingBinding:
+      type: object
+      additionalProperties: false
+      description: A Rotation binding with a value that differs from what a new binding of its Team would start with.
+      required:
+        - id
+        - appRegistrationId
+        - appRegistrationName
+        - teamId
+        - teamName
+        - registeredVault
+        - vaultUri
+        - keyVaultSecretName
+        - schedule
+        - defaults
+        - rotatesStraightAway
+        - currentEndsAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        appRegistrationId:
+          type: string
+          format: uuid
+        appRegistrationName:
+          type: string
+        teamId:
+          type: string
+          format: uuid
+          description: The Team that claims its app registration.
+        teamName:
+          type: string
+        registeredVault:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/BindingRegisteredVault"
+          nullable: true
+          description: The Registered vault it writes to, or null for an unregistered vault.
+        vaultUri:
+          type: string
+        keyVaultSecretName:
+          type: string
+        schedule:
+          $ref: "#/components/schemas/RotationSchedule"
+        defaults:
+          $ref: "#/components/schemas/BindingDefaults"
+        rotatesStraightAway:
+          type: boolean
+          description: |
+            Whether updating what `differs` is about, every value for `any`,
+            would make it rotate straight away, when it won't now. Never while
+            it's paused, or Broken with no repair asked for.
+        currentEndsAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When its current client secret expires, or null if it has none, or is Broken, whose current client secret is gone.
+    DifferingBindingList:
+      type: object
+      additionalProperties: false
+      required:
+        - bindings
+        - total
+        - closeMatches
+      properties:
+        bindings:
+          type: array
+          items:
+            $ref: "#/components/schemas/DifferingBinding"
+        total:
+          type: integer
+          minimum: 0
+          description: How many match, on every page. 0 with close matches.
+        closeMatches:
+          type: boolean
+          description: Whether these are the nearest to `q`, as nothing matches it.
+        nextCursor:
+          type: string
+          description: The cursor for the next page. Absent on the last one.
+    DifferingBindingCounts:
+      type: object
+      additionalProperties: false
+      required:
+        - differing
+        - total
+      properties:
+        differing:
+          type: integer
+          minimum: 0
+        total:
+          type: integer
+          minimum: 0
     TeamDefaultValues:
       type: object
       additionalProperties: false
@@ -13569,8 +13820,10 @@ components:
         `requests.cancel` withdraws each of the person's own requests;
         `teams.delete` deletes each Team; `team_members.remove` removes each
         of a Team's members from it; `members.remove` removes each member
-        from the Organization; and `invitations.revoke` and
-        `invitations.resend` revoke or resend each Invitation.
+        from the Organization; `invitations.revoke` and
+        `invitations.resend` revoke or resend each Invitation; and
+        `rotation_bindings.update_to_defaults` updates each Rotation
+        binding's values to the current defaults.
       enum:
         - app_registrations.clean_up_expired
         - app_registrations.claim
@@ -13583,6 +13836,7 @@ components:
         - members.remove
         - invitations.revoke
         - invitations.resend
+        - rotation_bindings.update_to_defaults
     BulkActionStatus:
       type: string
       description: |
@@ -13615,9 +13869,11 @@ components:
         that matches a query, less `except`: `query` for an app registration
         list, `requestQuery` for the Requests view, `teamQuery` for the
         Teams list, `memberQuery` for a Team's member list or the member
-        directory, `invitationQuery` for the Invitations. Exactly one of
-        `ids`, `query`, `requestQuery`, `teamQuery`, `memberQuery` and
-        `invitationQuery`, and the query of the action's own list.
+        directory, `invitationQuery` for the Invitations, `bindingQuery`
+        for the Rotation bindings that differ from the current defaults.
+        Exactly one of `ids`, `query`, `requestQuery`, `teamQuery`,
+        `memberQuery`, `invitationQuery` and `bindingQuery`, and the query of
+        the action's own list.
       properties:
         ids:
           type: array
@@ -13635,6 +13891,8 @@ components:
           $ref: "#/components/schemas/MemberListQuery"
         invitationQuery:
           $ref: "#/components/schemas/InvitationListQuery"
+        bindingQuery:
+          $ref: "#/components/schemas/DifferingBindingListQuery"
         teamId:
           type: string
           format: uuid
@@ -13671,6 +13929,24 @@ components:
         q:
           type: string
           maxLength: 200
+    DifferingBindingListQuery:
+      type: object
+      additionalProperties: false
+      description: |
+        The search and filters of the Rotation bindings that differ from the
+        current defaults: the query parameters of
+        `GET /api/v1/orgs/{orgSlug}/rotation-bindings`, as an object, but for
+        `cursor` and `limit`. The server parses both with the same code, so
+        its rows are exactly those the list totals.
+      properties:
+        q:
+          type: string
+          maxLength: 200
+        teamId:
+          type: string
+          format: uuid
+        differs:
+          $ref: "#/components/schemas/BindingDiffers"
     PrepareBulkActionRequest:
       type: object
       additionalProperties: false
@@ -13702,6 +13978,12 @@ components:
           type: string
           maxLength: 2000
           description: Why, for a `requests.approve` or a `requests.deny`, one for every request it decides, emailed with each decision. Optional, as one decision's is. Only for those actions.
+        values:
+          type: array
+          maxItems: 5
+          description: Which values a `rotation_bindings.update_to_defaults` updates, at least one. Only for that action, which needs it.
+          items:
+            $ref: "#/components/schemas/RotationValueField"
     BulkActionCounts:
       type: object
       additionalProperties: false
@@ -13773,6 +14055,10 @@ components:
             `not_member`, someone no longer on the Team or in the
             Organization, or `last_admin`. For a Revoke or a Resend:
             `answered`, an Invitation accepted, declined or revoked already.
+            For an update to the defaults: as it was prepared, `forbidden`,
+            when the person may not edit the binding; as it was prepared or
+            as it ran, `nothing_to_update`; or as it ran, `left_as_it_is`,
+            when an edit would be refused, or `already_deleted`.
         asItRan:
           type: boolean
           description: Whether these rows were skipped as it ran, rather than as it was prepared.
@@ -13882,6 +14168,40 @@ components:
           $ref: "#/components/schemas/BulkActionRequestKinds"
         teamsTake:
           $ref: "#/components/schemas/BulkActionTeamTakes"
+        rotations:
+          type: array
+          maxItems: 31
+          description: |
+            For a `rotation_bindings.update_to_defaults`, while it's
+            prepared, when it's prepared or read on its own: how many of its
+            rows to do would rotate straight away, as things are now, for
+            each choice of values that makes any. By the scheduler's rules,
+            so one that's paused, Broken with no repair asked for, or due
+            already isn't counted, nor one whose values wouldn't fit.
+          items:
+            $ref: "#/components/schemas/BulkActionRotations"
+        values:
+          type: array
+          maxItems: 5
+          description: For a `rotation_bindings.update_to_defaults` that was started, the values it updates.
+          items:
+            $ref: "#/components/schemas/RotationValueField"
+    BulkActionRotations:
+      type: object
+      additionalProperties: false
+      required:
+        - values
+        - count
+      properties:
+        values:
+          type: array
+          maxItems: 5
+          description: The values updated, exactly these.
+          items:
+            $ref: "#/components/schemas/RotationValueField"
+        count:
+          type: integer
+          minimum: 1
     BulkActionTeamTakes:
       type: object
       additionalProperties: false
@@ -13948,6 +14268,8 @@ components:
           $ref: "#/components/schemas/MemberListQuery"
         invitationQuery:
           $ref: "#/components/schemas/InvitationListQuery"
+        bindingQuery:
+          $ref: "#/components/schemas/DifferingBindingListQuery"
         ids:
           type: integer
           description: How many IDs were sent, for `ids`.
@@ -13987,13 +14309,17 @@ components:
           $ref: "#/components/schemas/RequestKind"
         name:
           type: string
-          description: "The object's name as it was prepared; for a request, its app registration and Team, who asked to join which Team, or a Transfer request's app registration and its two Teams."
+          description: "The object's name as it was prepared; for a Rotation binding, its vault's host and its Key Vault secret's name; for a request, its app registration and Team, who asked to join which Team, or a Transfer request's app registration and its two Teams."
         entraTenantName:
           type: string
           description: |
             An app registration's Entra tenant, by name, which tells apart
             two of one name. Left out for a row of no Entra tenant, and once
             the Organization no longer has the tenant.
+        appRegistrationId:
+          type: string
+          format: uuid
+          description: A Rotation binding's app registration, which its page is under. Left out once the binding is gone, and for any other object.
         state:
           $ref: "#/components/schemas/BulkActionItemState"
         reason:

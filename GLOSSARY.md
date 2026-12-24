@@ -225,6 +225,10 @@ _Avoid_: Override (for a binding's own value), enforce
 **Longest Lifetime**:
 The most days a Team default Lifetime, or the Lifetime of a new or edited Rotation binding, may be, set in the Organization defaults. A binding that already has a longer one keeps it, and keeps rotating.
 
+**Current defaults**:
+What a new Rotation binding of a Team would get now, for each value of the **Rotation schedule**: its Team default, or else the Organization default, or else Lookout's own. A binding with another value **differs from the current defaults**. That's worked out when it's asked, never recorded, and nothing is wrong with a binding that does. Someone who may edit it can **update it to the current defaults**, one binding or many in a **Bulk action**, choosing which values; one not chosen never changes.
+_Avoid_: Drift, out of date, non-compliant, sync, reset (for updating)
+
 ## Notifications
 
 **Notification event**:

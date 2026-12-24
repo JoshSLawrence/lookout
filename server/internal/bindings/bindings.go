@@ -882,7 +882,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err := checkTeamVault(ctx, q, m, app, vault, nil); err != nil {
 			return err
 		}
-		if err := s.checkSchedule(ctx, q, m, app, c.schedule, nil); err != nil {
+		if err := checkSchedule(ctx, q, m, app, c.schedule, nil); err != nil {
 			return err
 		}
 		var secret *dbq.ClientSecret
@@ -1064,7 +1064,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			uri, registered, connection = to.uri.String(), to.id(), to.connection
 		}
 		saved := scheduleOf(old)
-		if err := s.checkSchedule(ctx, q, m, app, c.schedule, &saved); err != nil {
+		if err := checkSchedule(ctx, q, m, app, c.schedule, &saved); err != nil {
 			return err
 		}
 		// Only the addresses it didn't have are checked: one saved before
@@ -1073,39 +1073,16 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err := extraaddress.CheckBindingAdditions(ctx, q, m, added); err != nil {
 			return err
 		}
-		from, err := settingsDetails(ctx, q, m, old)
-		if err != nil {
-			return err
-		}
 		entraTenant, keyVaultConnection := connection.Columns()
-		updated, err := q.UpdateBinding(ctx, dbq.UpdateBindingParams{
+		updated, err := saveEdit(ctx, q, m, access, app, old, dbq.UpdateBindingParams{
 			ID: old.ID, VaultUri: uri, RegisteredVaultID: registered, VaultEntraTenantID: entraTenant, VaultKeyVaultConnectionID: keyVaultConnection,
 			KeyVaultSecretName: c.name,
 			LifetimeDays:       int32Of(c.schedule.LifetimeDays), RotationThresholdDays: int32Of(c.schedule.RotationThresholdDays),
 			HeadsUpOffsetDays: int32Of(c.schedule.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Of(c.schedule.DeletionWarningOffsetDays),
 			GracePeriodDays: int32Of(c.schedule.GracePeriodDays),
 			ExtraRecipients: c.recipients, RequestRotation: move,
-		})
-		if isUniqueViolation(err, "rotation_bindings_vault_secret_key") {
-			return ErrVaultSecretTaken
-		}
+		}, nil)
 		if err != nil {
-			return fmt.Errorf("update the Rotation binding: %w", err)
-		}
-		d, err := bindingDetails(ctx, q, m.OrgID, app, updated)
-		if err != nil {
-			return err
-		}
-		d["from"] = from
-		if d["to"], err = settingsDetails(ctx, q, m, updated); err != nil {
-			return err
-		}
-		d["rotationQueued"] = move
-		if err := audit.Record(ctx, q, audit.Entry{
-			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.BindingUpdated,
-			TargetType: audit.TargetRotationBinding, TargetID: old.ID.String(), Details: d,
-			Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
-		}); err != nil {
 			return err
 		}
 		extra, err := extraBinding(ctx, q, m.OrgID, app, updated)
@@ -1124,6 +1101,39 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		return Binding{}, err
 	}
 	return s.Get(ctx, m, appRegistrationID, bindingID)
+}
+
+// saveEdit saves p over old, a binding of app, and audits it as an edit by
+// m, in q's transaction: every edit of a binding's settings is saved here.
+// bulkAction is the bulk action it's a row of, if it's one's.
+func saveEdit(ctx context.Context, q *dbq.Queries, m tenancy.Membership, access tenancy.TeamAccess, app dbq.AppRegistrationView, old dbq.RotationBinding,
+	p dbq.UpdateBindingParams, bulkAction *uuid.UUID,
+) (dbq.RotationBinding, error) {
+	from, err := settingsDetails(ctx, q, m, old)
+	if err != nil {
+		return dbq.RotationBinding{}, err
+	}
+	updated, err := q.UpdateBinding(ctx, p)
+	if isUniqueViolation(err, "rotation_bindings_vault_secret_key") {
+		return dbq.RotationBinding{}, ErrVaultSecretTaken
+	}
+	if err != nil {
+		return dbq.RotationBinding{}, fmt.Errorf("update the Rotation binding: %w", err)
+	}
+	d, err := bindingDetails(ctx, q, m.OrgID, app, updated)
+	if err != nil {
+		return dbq.RotationBinding{}, err
+	}
+	d["from"] = from
+	if d["to"], err = settingsDetails(ctx, q, m, updated); err != nil {
+		return dbq.RotationBinding{}, err
+	}
+	d["rotationQueued"] = p.RequestRotation
+	return updated, audit.Record(ctx, q, audit.Entry{
+		Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.BindingUpdated,
+		TargetType: audit.TargetRotationBinding, TargetID: old.ID.String(), Details: d,
+		Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID), BulkAction: bulkAction,
+	})
 }
 
 // sameID reports whether two IDs, such as of the Registered vaults two
@@ -1407,7 +1417,7 @@ func lockClaimed(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appR
 // the binding has, or nil for a new one, against the defaults of the Team that
 // claims the app registration, the Organization defaults and the Entra
 // tenant's policy, as they are under the Organization's lock.
-func (s *Service) checkSchedule(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView, next rotationpolicy.Schedule, saved *rotationpolicy.Schedule) error {
+func checkSchedule(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView, next rotationpolicy.Schedule, saved *rotationpolicy.Schedule) error {
 	d, err := tenancy.LoadDefaults(ctx, q, m.OrgID)
 	if err != nil {
 		return err

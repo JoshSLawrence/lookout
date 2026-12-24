@@ -217,7 +217,7 @@ func (s *Service) removeMemberIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries,
 		return err
 	}
 	if bulkActionID != nil {
-		return markBulkItemActed(ctx, q, *bulkActionID, accountID)
+		return MarkBulkItemActed(ctx, q, *bulkActionID, accountID)
 	}
 	return nil
 }

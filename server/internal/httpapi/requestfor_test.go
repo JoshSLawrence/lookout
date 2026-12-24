@@ -1248,6 +1248,10 @@ var requestBuilders = map[string]requestBuilder{
 	"GET /api/v1/orgs/{orgSlug}/membership-requests": orgStatic(http.MethodGet, "/membership-requests", nil),
 	"GET /api/v1/orgs/{orgSlug}/requests":            orgStatic(http.MethodGet, "/requests?tab=decided", nil),
 	"GET /api/v1/orgs/{orgSlug}/requests/counts":     orgStatic(http.MethodGet, "/requests/counts", nil),
+
+	"GET /api/v1/orgs/{orgSlug}/rotation-bindings":        orgStatic(http.MethodGet, "/rotation-bindings", nil),
+	"GET /api/v1/orgs/{orgSlug}/rotation-bindings/counts": orgStatic(http.MethodGet, "/rotation-bindings/counts", nil),
+
 	"POST /api/v1/orgs/{orgSlug}/membership-requests/{membershipRequestId}/approve": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/membership-requests/"+tg.o.membersRequest().Id.String()+"/approve", api.DecideMembershipRequestRequest{})
 	},

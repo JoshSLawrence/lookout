@@ -142,6 +142,12 @@ export function organizationSources(): RotationValues {
   };
 }
 
+type DifferingBinding = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/rotation-bindings",
+  "get",
+  200
+>["bindings"][number];
+
 /**
  * A Rotation binding's own values, the built-in defaults but for own, and what
  * a new binding of its Team starts with, those defaults but for defaults.
@@ -804,6 +810,24 @@ export const handlers = {
 
   entraTenants: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 200, body),
+
+  /** The Rotation bindings that differ from the current defaults, all on one page. */
+  differingBindings: (
+    bindings: DifferingBinding[],
+    onRequest: (search: URLSearchParams) => void = () => undefined,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/rotation-bindings"), ({ request }) => {
+      onRequest(new URL(request.url).searchParams);
+      return HttpResponse.json({ bindings, total: bindings.length, closeMatches: false });
+    }),
+
+  /** How many differ, of how many: the Organization's, or teamId's. */
+  differingBindingCounts: (differing: number, total: number, teamId?: string) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/rotation-bindings/counts"), ({ request }) =>
+      new URL(request.url).searchParams.get("teamId") === (teamId ?? null)
+        ? HttpResponse.json({ differing, total })
+        : undefined,
+    ),
 
   /** The signed-in Account's own bulk actions, which an app registration list shows the lines of. */
   myBulkActions: (
@@ -2236,4 +2260,6 @@ export const appShellDefaults = [
   ...handlers.requests(),
   handlers.entraTenants({ entraTenants: [] }),
   handlers.myBulkActions([]),
+  // The Organization's and a Team's defaults, which say nothing at zero.
+  json("get", "/api/v1/orgs/{orgSlug}/rotation-bindings/counts", 200, { differing: 0, total: 0 }),
 ];

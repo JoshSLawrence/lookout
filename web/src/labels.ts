@@ -2311,6 +2311,21 @@ function describeBulkAction(e: AuditEntry): AuditSentence {
         return s`Deleted ${teams(n("done"))}${failed}`;
     }
   }
+  if (bulkAction === "rotation_bindings.update_to_defaults") {
+    const bindings = (k: number) => result(counted(k, "Rotation binding"));
+    const values = Array.isArray(d.values)
+      ? d.values.filter((v) => typeof v === "string").map((v) => rotationValueName(v))
+      : [];
+    const of = values.length > 0 ? ` (${values.join(", ")})` : "";
+    switch (action) {
+      case "bulk_action.started":
+        return s`Started updating ${bindings(n("rows"))} to current defaults${of}${skipping}`;
+      case "bulk_action.stopped":
+        return s`Stopped updating Rotation bindings to current defaults: ${bindings(n("done"))} updated, ${notStarted} not started`;
+      default:
+        return s`Updated ${bindings(n("done"))} to current defaults${failed}`;
+    }
+  }
   const what = cleanup ? "cleaning up expired client secrets" : "a bulk action";
   const rows = (k: number) => result(counted(k, cleanup ? "app registration" : "row"));
   switch (action) {

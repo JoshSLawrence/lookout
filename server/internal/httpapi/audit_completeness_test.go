@@ -269,10 +269,13 @@ var auditRules = map[string]auditRule{
 		"prepares a bulk Remove from the Organization, storing its rows: nothing happens, and nothing is audited, until it starts"),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions (the Invitations)": writesNothing(
 		"prepares a bulk Resend of Invitations, storing its rows: nothing happens, and nothing is audited, until it starts"),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions (a Team's bindings that differ)": writesNothing(
+		"prepares a bulk update of Rotation bindings, storing its rows: nothing happens, and nothing is audited, until it starts"),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own)":                       writes(actsAsMember, audit.BulkActionStarted),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own Claim, for the Team)":   writes(actsAsMember, audit.BulkActionStarted),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own Request, for the Team)": writes(actsAsMember, audit.BulkActionStarted),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own Delete of a Team)":      writes(actsAsMember, audit.BulkActionStarted),
+	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start (own update of a binding)":   writes(actsAsMember, audit.BulkActionStarted),
 	"POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/stop (the Team owner's, running)":  writes(actsAsMember, audit.BulkActionStopped),
 
 	// Approving claims the app registration for the request's Team.

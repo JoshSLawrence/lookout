@@ -278,7 +278,7 @@ func (q *Queries) FinishBulkItem(ctx context.Context, arg FinishBulkItemParams) 
 
 const getBulkAction = `-- name: GetBulkAction :one
 SELECT b.id, b.organization_id, b.account_id, b.action, b.selection, b.status, b.prepared_at, b.started_at,
-    b.stopped_at, b.stopped_by, b.ended_at, b.team_id, b.team_name, b.owners_read_at,
+    b.stopped_at, b.stopped_by, b.ended_at, b.team_id, b.team_name, b.owners_read_at, b.update_values,
     p.display_name AS prepared_by_name, s.display_name AS stopped_by_name
 FROM bulk_actions b
 LEFT JOIN accounts p ON p.id = b.account_id
@@ -306,6 +306,7 @@ type GetBulkActionRow struct {
 	TeamID         *uuid.UUID
 	TeamName       *string
 	OwnersReadAt   *time.Time
+	UpdateValues   []string
 	PreparedByName *string
 	StoppedByName  *string
 }
@@ -330,6 +331,7 @@ func (q *Queries) GetBulkAction(ctx context.Context, arg GetBulkActionParams) (G
 		&i.TeamID,
 		&i.TeamName,
 		&i.OwnersReadAt,
+		&i.UpdateValues,
 		&i.PreparedByName,
 		&i.StoppedByName,
 	)
@@ -337,7 +339,8 @@ func (q *Queries) GetBulkAction(ctx context.Context, arg GetBulkActionParams) (G
 }
 
 const getBulkActionToRun = `-- name: GetBulkActionToRun :one
-SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name, justification, reason
+SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name, justification, reason,
+    update_values
 FROM bulk_actions
 WHERE id = $1
 `
@@ -354,11 +357,13 @@ type GetBulkActionToRunRow struct {
 	TeamName       *string
 	Justification  *string
 	Reason         *string
+	UpdateValues   []string
 }
 
 // What the job needs of a bulk action: its Organization, the Account it
 // runs as, its action and status, the Team a Claim or a Request is for, a
-// Request's justification, and an Approve's or a Deny's reason.
+// Request's justification, an Approve's or a Deny's reason, and the values
+// an update to the defaults updates.
 func (q *Queries) GetBulkActionToRun(ctx context.Context, id uuid.UUID) (GetBulkActionToRunRow, error) {
 	row := q.db.QueryRow(ctx, getBulkActionToRun, id)
 	var i GetBulkActionToRunRow
@@ -374,6 +379,7 @@ func (q *Queries) GetBulkActionToRun(ctx context.Context, id uuid.UUID) (GetBulk
 		&i.TeamName,
 		&i.Justification,
 		&i.Reason,
+		&i.UpdateValues,
 	)
 	return i, err
 }
@@ -466,9 +472,12 @@ func (q *Queries) InsertBulkAction(ctx context.Context, arg InsertBulkActionPara
 
 const listBulkActionItems = `-- name: ListBulkActionItems :many
 SELECT i.position, i.object_id, i.object_kind, i.name, i.entra_tenant_id, i.state, i.reason, i.message, i.writes,
-    i.attempts, i.not_before, i.outcomes, i.finished_at, i.takes, t.display_name AS entra_tenant_name
+    i.attempts, i.not_before, i.outcomes, i.finished_at, i.takes, t.display_name AS entra_tenant_name,
+    rb.app_registration_id AS binding_app_registration_id
 FROM bulk_action_items i
 JOIN bulk_actions b ON b.id = i.bulk_action_id
+LEFT JOIN rotation_bindings rb ON b.action = 'rotation_bindings.update_to_defaults' AND rb.id = i.object_id
+    AND rb.organization_id = b.organization_id
 LEFT JOIN entra_tenants t ON t.tenant_id = i.entra_tenant_id AND t.organization_id = b.organization_id
 WHERE i.bulk_action_id = $1 AND i.position > $2
   AND ($3::text IS NULL OR i.state = $3::text)
@@ -486,27 +495,29 @@ type ListBulkActionItemsParams struct {
 }
 
 type ListBulkActionItemsRow struct {
-	Position        int32
-	ObjectID        uuid.UUID
-	ObjectKind      *string
-	Name            string
-	EntraTenantID   *uuid.UUID
-	State           string
-	Reason          *string
-	Message         *string
-	Writes          int32
-	Attempts        int32
-	NotBefore       *time.Time
-	Outcomes        []byte
-	FinishedAt      *time.Time
-	Takes           []byte
-	EntraTenantName *string
+	Position                 int32
+	ObjectID                 uuid.UUID
+	ObjectKind               *string
+	Name                     string
+	EntraTenantID            *uuid.UUID
+	State                    string
+	Reason                   *string
+	Message                  *string
+	Writes                   int32
+	Attempts                 int32
+	NotBefore                *time.Time
+	Outcomes                 []byte
+	FinishedAt               *time.Time
+	Takes                    []byte
+	EntraTenantName          *string
+	BindingAppRegistrationID *uuid.UUID
 }
 
 // A page of a bulk action's rows, in the list's order, after position
 // after: those in state, unless it's NULL, and with reason, unless it's
 // NULL. Each has its Entra tenant's name, while the Organization still
-// has the tenant.
+// has the tenant, and a Rotation binding's its app registration, while the
+// binding is there.
 func (q *Queries) ListBulkActionItems(ctx context.Context, arg ListBulkActionItemsParams) ([]ListBulkActionItemsRow, error) {
 	rows, err := q.db.Query(ctx, listBulkActionItems,
 		arg.BulkActionID,
@@ -538,6 +549,7 @@ func (q *Queries) ListBulkActionItems(ctx context.Context, arg ListBulkActionIte
 			&i.FinishedAt,
 			&i.Takes,
 			&i.EntraTenantName,
+			&i.BindingAppRegistrationID,
 		); err != nil {
 			return nil, err
 		}
@@ -551,7 +563,7 @@ func (q *Queries) ListBulkActionItems(ctx context.Context, arg ListBulkActionIte
 
 const listBulkActions = `-- name: ListBulkActions :many
 SELECT b.id, b.organization_id, b.account_id, b.action, b.selection, b.status, b.prepared_at, b.started_at,
-    b.stopped_at, b.stopped_by, b.ended_at, b.team_id, b.team_name, b.owners_read_at,
+    b.stopped_at, b.stopped_by, b.ended_at, b.team_id, b.team_name, b.owners_read_at, b.update_values,
     p.display_name AS prepared_by_name, s.display_name AS stopped_by_name
 FROM bulk_actions b
 LEFT JOIN accounts p ON p.id = b.account_id
@@ -585,6 +597,7 @@ type ListBulkActionsRow struct {
 	TeamID         *uuid.UUID
 	TeamName       *string
 	OwnersReadAt   *time.Time
+	UpdateValues   []string
 	PreparedByName *string
 	StoppedByName  *string
 }
@@ -620,6 +633,7 @@ func (q *Queries) ListBulkActions(ctx context.Context, arg ListBulkActionsParams
 			&i.TeamID,
 			&i.TeamName,
 			&i.OwnersReadAt,
+			&i.UpdateValues,
 			&i.PreparedByName,
 			&i.StoppedByName,
 		); err != nil {
@@ -1046,8 +1060,8 @@ func (q *Queries) SetBulkWriteBudget(ctx context.Context, arg SetBulkWriteBudget
 const startBulkAction = `-- name: StartBulkAction :exec
 UPDATE bulk_actions SET status = 'running', started_at = now(),
     team_id = coalesce($1, team_id), team_name = coalesce($2, team_name),
-    justification = $3, reason = $4
-WHERE id = $5 AND status = 'prepared'
+    justification = $3, reason = $4, update_values = $5::text[]
+WHERE id = $6 AND status = 'prepared'
 `
 
 type StartBulkActionParams struct {
@@ -1055,12 +1069,14 @@ type StartBulkActionParams struct {
 	TeamName      *string
 	Justification *string
 	Reason        *string
+	UpdateValues  []string
 	ID            uuid.UUID
 }
 
 // Starts a prepared bulk action, for team_id's Team, named team_name, if
 // its action is for one (a Claim's or a Request's), with a Request's
-// justification, or an Approve's or a Deny's reason, if it was given one. A
+// justification, an Approve's or a Deny's reason, if it was given one, or
+// the values an update to the defaults updates. A
 // team_members.remove keeps the Team it was prepared for (SetBulkActionTeam).
 func (q *Queries) StartBulkAction(ctx context.Context, arg StartBulkActionParams) error {
 	_, err := q.db.Exec(ctx, startBulkAction,
@@ -1068,6 +1084,7 @@ func (q *Queries) StartBulkAction(ctx context.Context, arg StartBulkActionParams
 		arg.TeamName,
 		arg.Justification,
 		arg.Reason,
+		arg.UpdateValues,
 		arg.ID,
 	)
 	return err

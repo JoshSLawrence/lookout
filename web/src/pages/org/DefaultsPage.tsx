@@ -27,6 +27,7 @@ import {
   PolicyCapMessage,
   TeamsSetTheirOwn,
 } from "../../components/DefaultsLists";
+import { DifferingBindingsCount } from "../../components/DifferingBindings";
 import { RotationScheduleFields, type ScheduleRow } from "../../components/RotationScheduleFields";
 import {
   Card,
@@ -452,6 +453,8 @@ function DefaultsForm({
       Promise.all([
         queryClient.invalidateQueries({ queryKey: teamDefaultOverridesQuery(orgSlug).queryKey }),
         queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] }),
+        // Other bindings differ from other defaults.
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "rotation-bindings"] }),
       ]),
   });
   const draft = form.values;
@@ -553,9 +556,12 @@ function DefaultsForm({
             title="Rotation schedule"
             description="The life of one managed client secret."
             footer={
-              <p className="text-sm text-fg-2">
-                Lookout’s own connections always rotate by these values.
-              </p>
+              <div className="flex flex-col gap-1">
+                <p className="text-sm text-fg-2">
+                  Lookout’s own connections always rotate by these values.
+                </p>
+                <DifferingBindingsCount orgSlug={orgSlug} />
+              </div>
             }
             bodyClassName="@container/settings"
           >

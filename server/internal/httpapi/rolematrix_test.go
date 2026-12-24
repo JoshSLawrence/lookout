@@ -397,6 +397,15 @@ var roleMatrix = []matrixRow{
 		expect: inOrg(forbidden, forbidden, forbidden, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions", variant: "the Invitations", build: prepareBulkInvitations,
 		expect: inOrg(forbidden, forbidden, forbidden, allowed)},
+	// The Rotation bindings that differ from the current defaults, and a
+	// bulk action of them, are for those who may edit one
+	// (defaults-grandfathering.md §4). One binding by its ID is anyone's to
+	// prepare, as any object is, and only an editor's to start.
+	{op: "GET /api/v1/orgs/{orgSlug}/rotation-bindings", variant: "the Team's", build: ofTheTeams(""), expect: teamOwners},
+	{op: "GET /api/v1/orgs/{orgSlug}/rotation-bindings/counts", variant: "the Team's", build: ofTheTeams("/counts"), expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions", variant: "a Team's bindings that differ", build: prepareBulkUpdate, expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}/start", variant: "own update of a binding", build: startOwnBulkUpdate,
+		expect: inOrg(nothingToDo, nothingToDo, allowed, allowed)},
 
 	// Members see their own Teams' claim requests; admins every one.
 	{op: "GET /api/v1/orgs/{orgSlug}/claim-requests", expect: anyMember},

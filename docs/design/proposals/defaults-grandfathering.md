@@ -1,7 +1,9 @@
 # Defaults never break bindings
 
-**Status: approved 2026-12-24.** This is the spec builders work from. It replaces
-[ADR-0015](../../adr/0015-team-defaults-are-inherited.md); slice 1 writes ADR-0016 from this page.
+**Status: approved 2026-12-24, and built.** It replaces
+[ADR-0015](../../adr/0015-team-defaults-are-inherited.md) with
+[ADR-0016](../../adr/0016-bindings-keep-their-rotation-schedule.md). Where slice 3 settled something this
+page leaves open, section 10 says so.
 
 **Mockup:** [`defaults-grandfathering/mock.html`](defaults-grandfathering/mock.html). Seven frames, light
 and dark, down to 390px. Code references are `path:line` at `900aec12`.
@@ -188,3 +190,27 @@ Fix on the way, in slice 2 or 3: `web/src/dev/ComponentGallery.tsx:1976` shows a
 `docs/setup/entra-connection.md:124`, `key-vault.md:322` and `mail-connection.md:214` say "rotation
 threshold"; the audit log says "Expiry warning offsets" (`web/src/labels.ts:1800`) where the page says
 "Expiry warning emails".
+
+## 10. As built: slice 3
+
+- **Who sees the list.** An Organization admin, every binding; a Team owner, their own Teams'. Anyone else,
+  or a Team owner asking for another Team's, gets 403.
+- **The API.** `GET /orgs/{slug}/rotation-bindings/counts` (`teamId`) has the footers' numbers. A prepared
+  bulk action has `rotations`: for each choice of values that would make any rotate, how many. The dialog
+  picks the one that's ticked, so it's right for every combination without asking again. A started one has
+  its `values`, so "Try the failed ones again" updates the same ones.
+- **Rotate straight away** is by the scheduler's own rule. It counts a binding whose saved values, or its
+  Entra tenant's limit, had stopped it and which the update lets run, so updating Lifetime alone can count
+  some. It leaves out one that wouldn't fit, and one rotating now. A failing one counts, though Lookout tries
+  it again within the hour rather than at once.
+- **As each row runs** it takes the binding as it is then: its vault, secret name, Extra addresses and
+  unticked values. Someone who may no longer edit it by then makes that row fail.
+- **Left as it is** covers every reason an edit is refused, the Entra tenant's limit among them. It's a
+  skipped row, not a failed one, as trying again would change nothing.
+- **Lifetime over the longest allowed** lists only those that differ. A Locked Lifetime may be longer than
+  the longest, and a binding that has it is as a new one would be.
+- **Filtered to one value**, a row shows that value alone. A Locked Lifetime over the longest allowed says
+  only who Locks it, unless the list is filtered to those over the longest.
+- **Migration `00090`** allows the action and stores its values. No index was needed: at 10,000 differing
+  bindings a page takes under 50 ms, a searched one under 150 ms, the closest matches to a search that
+  nothing matches 190 ms, and the counts under 20 ms *(measured)*. A performance test budgets each at 200 ms.

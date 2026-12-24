@@ -9,14 +9,14 @@ Lookout doesn't record whether a number was chosen or came from a default. What 
 What each save checks:
 
 - **Creating a binding:** the ranges and order of all five; each Locked value equals its Lock; the Lifetime is within the longest and the Entra tenant's limit.
-- **Editing one:** the ranges and order of all five; a Lock, the longest Lifetime and the Entra tenant's limit only for a value this save changes.
+- **Editing one, or updating it to the current defaults:** the ranges and order of all five; a Lock, the longest Lifetime and the Entra tenant's limit only for a value this save changes.
 - **Rotating:** the order of the binding's five, and the Entra tenant's limit. Not a Lock, nor the longest Lifetime.
 
-A new binding of a Team gets, for each value, the first of these that's set: the Organization default, if it's Locked; the Team default; the Organization default; Lookout's built-in one. `rotationpolicy.ForTeam` has that rule in Go and `forTeam` in `web/src/rotationPolicy.ts`, held to one answer by the vectors in `rotationpolicy/testdata/vectors.json`. No SQL resolves a binding's values: queries read its columns.
+A new binding of a Team gets, for each value, the first of these that's set: the Organization default, if it's Locked; the Team default; the Organization default; Lookout's built-in one. `rotationpolicy.ForTeam` has that rule in Go and `forTeam` in `web/src/rotationPolicy.ts`, held to one answer by the vectors in `rotationpolicy/testdata/vectors.json`. No SQL resolves a binding's values: queries read its columns. The one query that compares them with the current defaults, for the list of those that differ, takes `coalesce(Team's, Organization's, built-in)`: it needs no Lock logic, as an Organization Lock clears the Team's value, and a test holds it to `ForTeam`.
 
 ## Consequences
 
-- A changed default doesn't reach the bindings that exist, and a Lock or the longest Lifetime isn't true of every binding, until someone changes them.
+- A changed default doesn't reach the bindings that exist, and a Lock or the longest Lifetime isn't true of every binding, until someone changes them. An Organization admin does that by updating the bindings that differ in that value, in one Bulk action. Each binding takes its own Team's current default for the values chosen, saved by the rules above, and one whose values wouldn't then fit together is left as it is, with the reason.
 - A binding above a lowered longest Lifetime keeps rotating with its own Lifetime, as does one that differs from a Lock.
 - Locking an Organization default still clears each Team's own default of that value, with the Team's Lock of it, and audits each. No Lock clears a binding's value.
 - Saving a lower longest Lifetime lowers each Team default Lifetime above it to the new limit, and audits each.

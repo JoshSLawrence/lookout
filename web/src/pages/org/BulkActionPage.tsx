@@ -27,6 +27,7 @@ import {
   pollEvery,
   rowNoun,
 } from "../../bulkActions";
+import { differsSaid, onBindings } from "../../bulkBindings";
 import { onInvitations, onMembers } from "../../bulkMembers";
 import { BulkConfirmDialog } from "../../components/BulkActions";
 import {
@@ -110,7 +111,7 @@ export function BulkActionPage() {
   const { bulkActionId } = useParams({ strict: false });
   if (bulkActionId === undefined) {
     throw new Error(
-      "BulkActionPage is only for /o/$orgSlug/bulk-actions/$bulkActionId, and those under Requests, Teams, Members and a Team",
+      "BulkActionPage is only for /o/$orgSlug/bulk-actions/$bulkActionId, and those under Requests, Teams, Defaults, Members and a Team",
     );
   }
   const one = useQuery({
@@ -236,6 +237,8 @@ function Result({
           orgSlug={orgSlug}
           action={b.action}
           selection={retry}
+          // The values it updated, whatever its list was filtered to.
+          startingValues={b.values}
           onClose={() => {
             setRetry(undefined);
           }}
@@ -281,7 +284,7 @@ function countOf(b: BulkAction, outcome: OutcomeFilter | undefined): number {
  * 29 Nov 2026, 14:05 · from App registrations · Expired, unmanaged", or
  * "· from Requests · To decide · Claim requests · “payroll”", or "· from
  * Teams · Your Teams · “legacy”", or "· from the Payments Team’s members ·
- * “pat”".
+ * “pat”", or "· from Rotation bindings that differ · Lifetime differs".
  */
 function StartedBy({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
   const query: AppRegistrationFilters = b.selection.query ?? {};
@@ -298,6 +301,8 @@ function StartedBy({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
         <FromTeams orgSlug={orgSlug} b={b} />
       ) : onMembers(b.action) ? (
         <FromMembers orgSlug={orgSlug} b={b} />
+      ) : onBindings(b.action) ? (
+        <FromBindings orgSlug={orgSlug} b={b} />
       ) : (
         <>
           <Link
@@ -424,6 +429,34 @@ function FromMembers({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
   );
 }
 
+/** The list of Rotation bindings that differ an update came from, linked, with its filters: " · Lifetime differs · Payments · “etl”". */
+function FromBindings({ orgSlug, b }: { orgSlug: string; b: BulkAction }) {
+  const query = b.selection.bindingQuery ?? {};
+  const team = useQuery({
+    ...teamQuery(orgSlug, query.teamId ?? ""),
+    enabled: query.teamId !== undefined,
+    retry: false,
+  });
+  const said = [
+    b.selection.kind === "query" && differsSaid(query.differs ?? "any"),
+    query.teamId !== undefined && (team.data?.name ?? "A Team"),
+    query.q !== undefined && `“${query.q}”`,
+  ].filter((x): x is string => typeof x === "string");
+  return (
+    <>
+      <Link
+        to="/o/$orgSlug/defaults/rotation-bindings"
+        params={{ orgSlug }}
+        search={query}
+        className={dataLinkStyles}
+      >
+        Rotation bindings that differ
+      </Link>
+      {said.map((x) => ` · ${x}`).join("")}
+    </>
+  );
+}
+
 /** The rows, a page at a time, in the list's order, with the lists' foot. */
 function Rows({
   orgSlug,
@@ -487,7 +520,10 @@ function Rows({
               item={i}
               narrow={narrow}
               team={onTeams(b.action)}
-              linked={!onMembers(b.action)}
+              // A Rotation binding deleted since has no page, nor its app registration here.
+              linked={
+                !onMembers(b.action) && (!onBindings(b.action) || i.appRegistrationId !== undefined)
+              }
             />
           ))}
         </Table>
@@ -549,6 +585,14 @@ function ItemRow({
       <Link
         to="/o/$orgSlug/teams/$teamId"
         params={{ orgSlug, teamId: item.objectId }}
+        className={cx("font-medium [overflow-wrap:anywhere]", dataLinkStyles)}
+      >
+        {item.name}
+      </Link>
+    ) : item.appRegistrationId !== undefined ? (
+      <Link
+        to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+        params={{ orgSlug, appRegistrationId: item.appRegistrationId, bindingId: item.objectId }}
         className={cx("font-medium [overflow-wrap:anywhere]", dataLinkStyles)}
       >
         {item.name}

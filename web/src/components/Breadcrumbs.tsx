@@ -1,9 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMatches, useParams, type StaticDataRouteOption } from "@tanstack/react-router";
+import {
+  useMatches,
+  useParams,
+  useSearch,
+  type LinkProps,
+  type StaticDataRouteOption,
+} from "@tanstack/react-router";
 import type { ComponentType } from "react";
 
 import {
   appRegistrationQuery,
+  bulkActionQuery,
   entraTenantQuery,
   keyVaultConnectionQuery,
   meQuery,
@@ -24,19 +31,47 @@ import { Breadcrumb, type Crumb } from "./ui";
  */
 export function Breadcrumbs() {
   const matches = useMatches();
+  const defaults = useDefaultsParent();
   const crumbs = matches.flatMap((match) => {
     const { crumb, crumbParent } = match.staticData;
     return [
-      ...parentCrumbs(crumbParent),
+      ...parentCrumbs(crumbParent).filter(({ to }) => to !== defaultsPath || defaults !== null),
       ...(crumb ? [{ id: match.routeId, label: crumb, to: match.fullPath }] : []),
     ].map(({ id, label: Label, to }): Crumb => ({
       id,
       label: typeof Label === "string" ? Label : <Label />,
       // Each route's own path and params, which the router checks itself.
-      link: { to: to as never, params: match.params as never },
+      link:
+        to === defaultsPath && defaults
+          ? defaults
+          : { to: to as never, params: match.params as never },
     }));
   });
   return <Breadcrumb crumbs={crumbs} />;
+}
+
+const defaultsPath = "/o/$orgSlug/defaults";
+
+/**
+ * Where Defaults leads from a page under it, the Rotation bindings that
+ * differ from them or an update of those, for someone who isn't an
+ * Organization admin, whom the Organization's page isn't for: the Defaults
+ * tab of the Team the list is, or was, filtered to; or null, for no crumb,
+ * with no one Team. Undefined, for an Organization admin, is the page itself.
+ */
+function useDefaultsParent(): LinkProps | null | undefined {
+  const { orgSlug = "", bulkActionId = "" } = useParams({ strict: false });
+  const { teamId: filtered } = useSearch({ strict: false });
+  const org = useQuery({ ...orgQuery(orgSlug), enabled: false });
+  const bulk = useQuery({ ...bulkActionQuery(orgSlug, bulkActionId), enabled: false });
+  if (org.data === undefined || org.data.role === "admin") return undefined;
+  const teamId = filtered ?? bulk.data?.selection.bindingQuery?.teamId;
+  if (teamId === undefined) return null;
+  return {
+    to: "/o/$orgSlug/teams/$teamId",
+    params: { orgSlug, teamId },
+    search: { tab: "defaults" },
+  };
 }
 
 /** The crumbs of the page a detail page belongs to, and of its parents before it. */

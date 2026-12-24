@@ -235,6 +235,32 @@ describe("Organization defaults", () => {
     expect(second).toHaveAccessibleDescription(/Enter a whole number of days in each box/);
   });
 
+  it("says how many Rotation bindings differ from the current defaults, and nothing at zero", async () => {
+    useDefaults();
+    server.use(handlers.differingBindingCounts(412, 2318));
+    const { unmount } = renderApp("/o/contoso/defaults");
+    const review = await screen.findByRole("link", { name: "Review them" });
+    expect(review).toHaveAttribute("href", "/o/contoso/defaults/rotation-bindings");
+    expect(review.closest("p")).toHaveTextContent(
+      "412 of 2,318 Rotation bindings differ from the current defaults. Review them",
+    );
+    unmount();
+
+    let counted = false;
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/rotation-bindings/counts", () => {
+        counted = true;
+        return HttpResponse.json({ differing: 0, total: 2318 });
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    await screen.findByText("Lookout’s own connections always rotate by these values.");
+    await waitFor(() => {
+      expect(counted).toBe(true);
+    });
+    expect(screen.queryByText(/differ from the current defaults/)).toBeNull();
+  });
+
   it("sets the longest Lifetime a Team or Rotation binding may choose, unless the Lifetime is Locked", async () => {
     const sent: unknown[] = [];
     useDefaults();

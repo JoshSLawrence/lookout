@@ -47,6 +47,7 @@
   "team-email.spec.ts": 62,
   "teams.spec.ts": 136,
   "theme.spec.ts": 21,
+  "update-bindings.spec.ts": 22,
   "vault-health.spec.ts": 25,
   "visual.spec.ts": 331,
   "xss.spec.ts": 23

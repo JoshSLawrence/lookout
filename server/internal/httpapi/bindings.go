@@ -356,7 +356,7 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 		VaultUri:                  b.VaultUri,
 		KeyVaultSecretName:        b.KeyVaultSecretName,
 		Schedule:                  scheduleJSON(b.Schedule()),
-		Defaults:                  bindingDefaultsJSON(b),
+		Defaults:                  bindingDefaultsJSON(b.Defaults, b.MaxLifetimeDays),
 		InvalidReason:             invalidReason(b.Invalid),
 		ExtraRecipients:           b.ExtraRecipients,
 		State:                     api.BindingState(b.State),
@@ -421,8 +421,9 @@ func invalidReason(v rotationpolicy.Violations) *string {
 	return &reason
 }
 
-// bindingDefaultsJSON are what a new binding of b's Team would start with.
-func bindingDefaultsJSON(b bindings.Binding) api.BindingDefaults {
+// bindingDefaultsJSON are d, what a new binding of a Team would start with,
+// and maxLifetime, the longest Lifetime it may choose.
+func bindingDefaultsJSON(d rotationpolicy.Values, maxLifetime int) api.BindingDefaults {
 	one := func(v rotationpolicy.Value) api.BindingDefault {
 		out := api.BindingDefault{Days: v.Days}
 		if v.LockedBy != rotationpolicy.LockedByNobody {
@@ -431,10 +432,9 @@ func bindingDefaultsJSON(b bindings.Binding) api.BindingDefaults {
 		}
 		return out
 	}
-	d := b.Defaults
 	return api.BindingDefaults{
 		LifetimeDays: one(d.Lifetime), RotationThresholdDays: one(d.RotationThreshold), HeadsUpOffsetDays: one(d.HeadsUpOffset),
-		DeletionWarningOffsetDays: one(d.DeletionWarningOffset), GracePeriodDays: one(d.GracePeriod), MaxLifetimeDays: b.MaxLifetimeDays,
+		DeletionWarningOffsetDays: one(d.DeletionWarningOffset), GracePeriodDays: one(d.GracePeriod), MaxLifetimeDays: maxLifetime,
 	}
 }
 

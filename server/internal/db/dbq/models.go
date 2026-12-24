@@ -145,6 +145,7 @@ type BulkAction struct {
 	OwnersReadAt   *time.Time
 	Justification  *string
 	Reason         *string
+	UpdateValues   []string
 }
 
 type BulkActionItem struct {

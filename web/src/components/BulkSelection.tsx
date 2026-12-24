@@ -1,7 +1,7 @@
 import { hashKey } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
-import type { BulkActionName, BulkSelection } from "../api/client";
+import type { BulkActionName, BulkSelection, RotationValueField } from "../api/client";
 import { selectionWords, type SelectionState } from "../bulkActions";
 import { useSelection, type Selection } from "../useSelection";
 import { BulkConfirmDialog } from "./BulkActions";
@@ -34,6 +34,7 @@ export function useBulkSelection<Row>({
   actions,
   query,
   scope = {},
+  startingValues,
   afterStart,
 }: {
   orgSlug: string;
@@ -56,6 +57,8 @@ export function useBulkSelection<Row>({
   query: (except: string[]) => BulkSelection;
   /** What every selection from the list is of, by IDs or by its query: a Team's members' Team. */
   scope?: Pick<BulkSelection, "teamId">;
+  /** The values an update to the defaults starts with ticked, by the list's filter. */
+  startingValues?: RotationValueField[];
   /** Where focus goes once one has started: the table's heading. */
   afterStart: () => HTMLElement | null | undefined;
 }): {
@@ -109,6 +112,7 @@ export function useBulkSelection<Row>({
       orgSlug={orgSlug}
       action={acting.action}
       selection={acting.sent}
+      startingValues={startingValues}
       onClose={() => {
         setActing(undefined);
       }}

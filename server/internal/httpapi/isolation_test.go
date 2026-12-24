@@ -507,6 +507,12 @@ var isolationEndpoints = []isolationEndpoint{
 				Action: "app_registrations.clean_up_expired", Selection: api.BulkSelection{Ids: &[]uuid.UUID{to.appRegistrationID}},
 			},
 			want: []int{http.StatusNotFound},
+		}, {
+			path: "/api/v1/orgs/" + from.slug + "/bulk-actions",
+			body: api.PrepareBulkActionRequest{
+				Action: "rotation_bindings.update_to_defaults", Selection: api.BulkSelection{Ids: &[]uuid.UUID{to.bindingID}},
+			},
+			want: []int{http.StatusNotFound},
 		}}
 	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/bulk-actions/{bulkActionId}", nil),
@@ -628,6 +634,31 @@ var isolationEndpoints = []isolationEndpoint{
 			return []attack{
 				{path: "/api/v1/orgs/" + to.slug + "/requests/counts", want: []int{http.StatusNotFound}},
 				{path: "/api/v1/orgs/" + from.slug + "/requests/counts?kind=membership&teamId=" + to.joinTeamID.String(), want: []int{http.StatusOK}},
+			}
+		},
+	},
+	{
+		// The Rotation bindings that differ from the current defaults,
+		// filtered by another Organization's Team or searched for its
+		// names, find nothing of it, as do their counts.
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/rotation-bindings",
+		attacks: func(from, to *orgFixture) []attack {
+			mayList := []int{http.StatusOK, http.StatusForbidden}
+			base := "/api/v1/orgs/" + from.slug + "/rotation-bindings?"
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/rotation-bindings", want: []int{http.StatusNotFound}},
+				{path: base, want: mayList},
+				{path: base + "teamId=" + to.teamID.String(), want: mayList},
+				{path: base + "q=" + url.QueryEscape(to.vaultName), want: mayList},
+			}
+		},
+	},
+	{
+		method: http.MethodGet, path: "/api/v1/orgs/{orgSlug}/rotation-bindings/counts",
+		attacks: func(from, to *orgFixture) []attack {
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/rotation-bindings/counts", want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/rotation-bindings/counts?teamId=" + to.teamID.String(), want: []int{http.StatusOK, http.StatusForbidden}},
 			}
 		},
 	},
@@ -1298,6 +1329,9 @@ func TestOrganizationIsolation(t *testing.T) {
 		}
 	}
 	h.deliverAll()
+	// Every binding differs from the current defaults, so the list of those
+	// has something to give away.
+	h.exec(`UPDATE rotation_bindings SET lifetime_days = lifetime_days + 7`)
 
 	// Morgan is in both: an Organization admin of bravo, and a plain member
 	// of alpha who is a Team owner of its Team. She signs in as any
