@@ -432,6 +432,13 @@ func TestBulkUpdateCountsRotations(t *testing.T) {
 		t.Errorf("with the Rotation, the list says %v would rotate straight away", got)
 	}
 
+	// A Broken one's current client secret is gone, whenever it would expire.
+	for _, b := range o.differing(o.avery, "differs=lifetimeDays").Bindings {
+		if gone := b.CurrentEndsAt == nil; gone != (b.Id == repair || b.Id == broken) {
+			t.Errorf("%s's current client secret expires %v", b.KeyVaultSecretName, b.CurrentEndsAt)
+		}
+	}
+
 	// It does what it said: the scheduler finds those due, and those already
 	// due as before, and nothing else but the one rotating, whose job does
 	// nothing while it is.

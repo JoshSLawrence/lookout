@@ -12933,7 +12933,7 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: When its current client secret expires, or null if it has none.
+          description: When its current client secret expires, or null if it has none, or is Broken, whose current client secret is gone.
     DifferingBindingList:
       type: object
       additionalProperties: false

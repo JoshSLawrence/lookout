@@ -40,7 +40,7 @@ import {
   pageWidth,
   type Column,
 } from "../../components/ui";
-import { describeExpiry, plural, rotationValueName } from "../../labels";
+import { describeExpiry, expiresWithin, plural, rotationValueName } from "../../labels";
 import { lockedByText } from "../../rotationValues";
 import { cutToMaxLength } from "../../search";
 import { differingValues, type ValueField } from "../../updateToDefaults";
@@ -468,6 +468,14 @@ function Differs({
     : fields.includes("rotationThresholdDays")
       ? "rotationThresholdDays"
       : fields[0];
+  // Its expiry is why, unless it's that someone asked for a rotation, which
+  // its saved values had stopped.
+  const inside = expiresWithin(
+    b.currentEndsAt,
+    fields.includes("rotationThresholdDays")
+      ? b.defaults.rotationThresholdDays.days
+      : b.schedule.rotationThresholdDays,
+  );
   // A Locked Lifetime has the one it must be, so the longest is beside the
   // point, unless it's what the list is of.
   const overLongest = (field: ValueField) =>
@@ -497,7 +505,9 @@ function Differs({
             {field === rotates && (
               <span className="block text-xs text-warning-soft-fg">
                 Would rotate straight away
-                {b.currentEndsAt !== null && `: it ${lower(describeExpiry(b.currentEndsAt))}`}
+                {b.currentEndsAt !== null &&
+                  inside &&
+                  `: it ${lower(describeExpiry(b.currentEndsAt))}`}
               </span>
             )}
           </li>

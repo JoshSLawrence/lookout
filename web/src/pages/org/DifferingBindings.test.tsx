@@ -150,6 +150,23 @@ describe("the list", () => {
     expect(screen.getByRole("main")).toHaveTextContent("2 Rotation bindings · any value differs");
   });
 
+  it("says when one expires only where that's why it rotates", async () => {
+    // Someone asked for its rotation, which its Lifetime had stopped.
+    show([
+      binding(
+        "asked-for",
+        3,
+        { lifetimeDays: 365 },
+        {
+          rotatesStraightAway: true,
+          currentEndsAt: new Date(Date.now() + 100 * day).toISOString(),
+        },
+      ),
+    ]);
+    const differs = await screen.findByText(/^Would rotate straight away/);
+    expect(differs).toHaveTextContent(/^Would rotate straight away$/);
+  });
+
   it("filters by which value differs, and shows that value alone", async () => {
     const { asked } = show([api]);
     await screen.findByText("Rotation", { selector: "b" });

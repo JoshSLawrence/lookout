@@ -3305,7 +3305,7 @@ type DifferingBinding struct {
 	AppRegistrationId   openapi_types.UUID `json:"appRegistrationId"`
 	AppRegistrationName string             `json:"appRegistrationName"`
 
-	// CurrentEndsAt When its current client secret expires, or null if it has none.
+	// CurrentEndsAt When its current client secret expires, or null if it has none, or is Broken, whose current client secret is gone.
 	CurrentEndsAt *time.Time `json:"currentEndsAt"`
 
 	// Defaults What a new Rotation binding of the same Team would start with now.

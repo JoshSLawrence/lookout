@@ -443,7 +443,7 @@ func (lq *differingQuery) pageSQL(where []string, tier, order string) string {
 		return fmt.Sprintf("CASE WHEN od.%[1]s_locked THEN 'organization' WHEN td.%[1]s_locked AND td.%[1]s_days IS NOT NULL THEN 'team' ELSE '' END", valueColumns[f])
 	}) + ` AS locked_by,
 	` + longestLifetime + ` AS max_lifetime_days,
-	cs.end_at AS current_end_at,
+	CASE WHEN b.broken_at IS NULL THEN cs.end_at END AS current_end_at,
 	` + tier + ` AS tier, lower(` + vaultLabel + `) AS sort_vault, lower(b.key_vault_secret_name) AS sort_secret
 ` + differingFrom + `
 WHERE ` + strings.Join(where, "\n  AND ") + `

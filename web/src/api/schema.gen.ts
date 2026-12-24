@@ -6793,7 +6793,7 @@ export interface components {
             rotatesStraightAway: boolean;
             /**
              * Format: date-time
-             * @description When its current client secret expires, or null if it has none.
+             * @description When its current client secret expires, or null if it has none, or is Broken, whose current client secret is gone.
              */
             currentEndsAt: string | null;
         };
