@@ -281,7 +281,8 @@ describe("creating a Rotation binding", () => {
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
-    const field = (name: string) => within(form).getByLabelText(name);
+    const field = (name: string) =>
+      within(form).getByLabelText(name, { selector: "input, select, textarea" });
 
     // The Team's default Key Vault is where it starts; the name comes from
     // the app registration's, and nothing pre-fills the extra addresses.
@@ -355,7 +356,8 @@ describe("creating a Rotation binding", () => {
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
-    const field = (name: string) => within(form).getByLabelText(name);
+    const field = (name: string) =>
+      within(form).getByLabelText(name, { selector: "input, select, textarea" });
     const team = app.teamName ?? "";
 
     expect(field("Rotation")).toHaveValue("21");
@@ -436,7 +438,7 @@ describe("creating a Rotation binding", () => {
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
-    const threshold = within(form).getByLabelText("Rotation");
+    const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     expect(threshold).toBeDisabled();
     expect(threshold).toHaveValue("21");
     expect(scheduleShapes(form)).toMatchObject({ rotation: "lock" });
@@ -490,7 +492,7 @@ describe("creating a Rotation binding", () => {
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
-    expect(within(form).getByLabelText("Rotation")).toBeDisabled();
+    expect(within(form).getByRole("textbox", { name: "Rotation" })).toBeDisabled();
     expect(form).toHaveTextContent("Locked by the Organization defaults.");
     await userEvent.type(
       within(form).getByLabelText("Vault URI"),
@@ -953,7 +955,8 @@ describe("a Rotation binding", () => {
   it("shows a value Locked while its dialog is open as the Lock's, and what was typed once it's unlocked", async () => {
     useOrg();
     const { form, sent, queryClient } = await openEdit(binding);
-    const field = (name: string) => within(form).getByLabelText(name);
+    const field = (name: string) =>
+      within(form).getByLabelText(name, { selector: "input, select, textarea" });
     const links = () => within(form).queryAllByRole("button", { name: /^Use the/ });
     const point = (key: string) => form.querySelector(`[data-point-name="${key}"]`)?.textContent;
     await userEvent.clear(field("Rotation"));
@@ -1013,7 +1016,7 @@ describe("a Rotation binding", () => {
       violation: ReturnType<typeof refusal>,
     ) => {
       server.use(...handlers.refuseRotationBindingOnce([violation]));
-      const rotation = within(form).getByLabelText("Rotation");
+      const rotation = within(form).getByRole("textbox", { name: "Rotation" });
       const save = within(form).getByRole("button", { name: button });
       await userEvent.clear(rotation);
       await userEvent.type(rotation, "28");

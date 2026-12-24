@@ -1571,7 +1571,7 @@ function BindingForm({
     return {
       value,
       days: typed,
-      inherited: follows,
+      inherited: follows && whose,
       lockedAbove: lockedBy(base),
       errors: errors[field],
       source: (

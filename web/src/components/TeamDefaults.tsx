@@ -517,7 +517,7 @@ function TeamDefaultsForm({
     return {
       value: inOrg.locked ? String(inOrg.days) : values[key],
       days: !own ? inOrg.days : wholeDays.test(text) ? Number(text) : null,
-      inherited: !own,
+      inherited: !own && "Organization default",
       lockedAbove: inOrg.locked
         ? `Locked by the Organization defaults. Every Team uses ${plural(inOrg.days, "day")}.`
         : undefined,

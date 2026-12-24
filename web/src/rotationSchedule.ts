@@ -15,6 +15,34 @@ export function scaleFor(days: readonly number[], lifetime: number): number {
   return Math.min(SCALES.find((s) => s >= wanted) ?? Infinity, lifetime);
 }
 
+/** The three values whose points move, in days before expiry: null while one has no number. */
+export interface ScheduleDays {
+  headsUp: number | null;
+  rotation: number | null;
+  deletionWarning: number | null;
+}
+
+/**
+ * The fewest and most days the point of key can be moved to: a day short of
+ * its neighbours, from 1 to a day under the Lifetime. One already past them,
+ * as after a default changed, is let back from where it is, but no further
+ * out. Where its neighbours leave it no day at all, they don't hold it.
+ */
+export function limitsOf(
+  key: keyof ScheduleDays,
+  days: ScheduleDays,
+  lifetime: number,
+): [least: number, most: number] {
+  const { headsUp, rotation, deletionWarning } = days;
+  const after = { headsUp: rotation, rotation: deletionWarning, deletionWarning: null }[key];
+  const before = { headsUp: null, rotation: headsUp, deletionWarning: rotation }[key];
+  const least = Math.max(1, (after ?? 0) + 1);
+  const most = Math.min(lifetime, before ?? lifetime) - 1;
+  if (least > most) return [1, lifetime - 1];
+  const now = days[key] ?? least;
+  return [Math.min(least, now), Math.max(most, now)];
+}
+
 /** The least space between two names in a row, in pixels. */
 const NAME_GAP = 8;
 

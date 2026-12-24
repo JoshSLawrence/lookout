@@ -110,6 +110,56 @@ test("nothing is sent until Save, which sends every change at once", async ({ pa
   await expect(form.getByRole("region", { name: "Unsaved changes" })).toHaveCount(0);
 });
 
+test("dragging a point of the Rotation schedule changes its number, and Save saves it", async ({
+  page,
+}) => {
+  const { form, threshold, bar, status } = await openDefaults(page);
+  const point = form.getByRole("slider", { name: "Rotation" });
+  const middle = async () => {
+    const box = await point.boundingBox();
+    if (!box) throw new Error("The point isn't shown.");
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+
+  await test.step("a drag stops a day short of the next point, and nothing is sent until Save", async () => {
+    const writes = recordWrites(page);
+    const from = await middle();
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    // Past the Deletion warning, 15 days before expiry.
+    await page.mouse.move(from.x + 400, from.y + 30, { steps: 8 });
+    await expect(threshold).toHaveValue("16");
+    await page.mouse.up();
+    await expect(bar).toContainText("1 unsaved change");
+    expect(writes).toEqual([]);
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(status).toContainText("Saved");
+    await page.reload();
+    await expect(threshold).toHaveValue("16");
+  });
+
+  await test.step("a finger drags it on a phone, and the page doesn't scroll", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await point.scrollIntoViewIfNeeded();
+    const from = await middle();
+    const scrolled = await page.evaluate(() => scrollY);
+    const client = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) =>
+      client.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: type === "touchEnd" ? [] : [{ x: from.x + x, y: from.y + y }],
+      });
+    await touch("touchStart");
+    // Up as well, which would scroll the page from anywhere else.
+    for (const step of [1, 2, 3, 4, 5]) await touch("touchMove", -8 * step, -20 * step);
+    await touch("touchEnd");
+    // 40px is about 9 days here.
+    expect(Number(await threshold.inputValue())).toBeGreaterThan(20);
+    await expect(bar).toContainText("1 unsaved change");
+    expect(await page.evaluate(() => scrollY)).toBe(scrolled);
+  });
+});
+
 test("Discard puts every setting back without asking, and a setting put back isn't a change", async ({
   page,
 }) => {

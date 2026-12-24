@@ -1,6 +1,6 @@
 # The rotation schedule as one line
 
-**Status: approved by the owner on 2026-12-23, with every recommendation, the last three among them (§11). Built: slice 1, the Organization defaults (§13), and slice 2, Teams and Rotation bindings (§14).** Slices 3 to 6 (§10) aren't built yet. [`direction.md` §3](../direction.md#3-component-patterns) (Rotation schedule) is the guide to it as it is.
+**Status: approved by the owner on 2026-12-23, with every recommendation, the last three among them (§11). Built: slice 1, the Organization defaults (§13), slice 2, Teams and Rotation bindings (§14), and slice 3, dragging and keys (§15).** Slices 4 to 6 (§10) aren't built yet. [`direction.md` §3](../direction.md#3-component-patterns) (Rotation schedule) is the guide to it as it is.
 
 **Mockup:** [`rotation-timeline/mock.html`](rotation-timeline/mock.html). Open it in a browser: no server, no network. It starts dark and has a Light control. Everything in it works: drag a point, focus one and use the arrow keys, or type a number. It shows the Organization defaults, a Team's defaults, a Rotation binding's dialog and page, three values a day apart, deletion on the day of expiry and 7 days after, Lifetimes of 27 and 86 days and one over the longest allowed, 390px, and the Unmanaged client secrets card.
 
@@ -138,7 +138,7 @@ Each is one pull request. The line comes first, with its last point fixed, and t
 
 1. **Organization defaults (M).** *Built (§13).* `RotationSchedule`, not yet movable, with all five points; the Lifetime's row is under the line but still a select, so that no server rule changes: the card, the rows renamed and reordered, the Unmanaged client secrets card with its three boxes, the seven messages reworded in Go and `web/src/rotationPolicy.ts`, `direction.md` and `/dev/components`.
 2. **A Team's Defaults tab, the Team member's view and the binding dialogs (M).** *Built (§14).* Hollow, filled and Locked points, and the two links.
-3. **Dragging and keys (M).**
+3. **Dragging and keys (M).** *Built (§15).*
 4. **The Lifetime as a number (M).** §8, a slice of its own: the rules in Go, TypeScript and the vectors, the API, the migration of the list to its largest value, and the box on all three forms. It needs only slice 2, so it can come before the dragging.
 5. **The grace period (L).** §6, with the last point and its box on all three layers. If it's too big to review, it splits into the server with the Organization's setting, then Teams and bindings.
 6. **The binding's page, with dates (S).**
@@ -198,3 +198,12 @@ Where the build differs from the sections above, or settles something they left 
 - **A value Locked while a binding's dialog is open** shows the Lock's number, on the line too, and no link. What was typed comes back if the Lock goes.
 - **A lock is grey only for a value Locked above.** One Locked at this level keeps its point's colour, even with its box empty.
 - **What the API refuses in a binding's dialog** shows under its row until one of the values changes, and doesn't disable Save: a Lock that's been lifted since can be tried again as it is. Once the form has loaded the Lock, its error goes.
+
+## 15. As built (slice 3)
+
+- **A point out of order is let back from where it is**, a day at a time, and no further out: its limits take in the value it has. In the mockup it jumps to the nearest day in order. Where its neighbours leave it no day at all, they don't hold it, as in the mockup.
+- **Points nearer than 44px to each other** share the space between them, so that a press goes to the nearer one, even where they overlap. In the mockup the later one covers its neighbour.
+- **A press without a move changes nothing**, even on a hollow point, or on one whose value is off the scale and so drawn at its start.
+- **The scale can shrink as well as grow** when a drag ends or a key is pressed, as it does when a typed number is finished.
+- **Only the points are sliders**, with the names on the line hidden from screen readers. As a row's box and its point have the same name, tests find the box as a `textbox`.
+- **For the grace period (slice 5):** the last point's days go the other way, so it needs its own limits (`limitsOf`), its own place for the pointer, and Left and Right the other way round.

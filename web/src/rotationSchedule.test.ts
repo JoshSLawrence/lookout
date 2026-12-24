@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { placeNames, scaleFor } from "./rotationSchedule";
+import { limitsOf, placeNames, scaleFor } from "./rotationSchedule";
 
 describe("scaleFor", () => {
   it("is the smallest scale that holds the largest value with a fifth to spare", () => {
@@ -21,6 +21,29 @@ describe("scaleFor", () => {
 
   it("has a scale with no values, as while a box is empty", () => {
     expect(scaleFor([], 180)).toBe(60);
+  });
+});
+
+describe("limitsOf", () => {
+  const defaults = { headsUp: 40, rotation: 30, deletionWarning: 15 };
+
+  it("stops a point a day short of its neighbours, the creation and expiry", () => {
+    expect(limitsOf("headsUp", defaults, 180)).toEqual([31, 179]);
+    expect(limitsOf("rotation", defaults, 180)).toEqual([16, 39]);
+    expect(limitsOf("deletionWarning", defaults, 180)).toEqual([1, 29]);
+    // A neighbour whose box has no number doesn't hold it.
+    expect(limitsOf("rotation", { ...defaults, headsUp: null }, 180)).toEqual([16, 179]);
+  });
+
+  it("lets a point that's out of order back from where it is, and no further out", () => {
+    expect(limitsOf("headsUp", { ...defaults, headsUp: 20 }, 180)).toEqual([20, 179]);
+    expect(limitsOf("deletionWarning", { ...defaults, deletionWarning: 35 }, 180)).toEqual([1, 35]);
+    expect(limitsOf("headsUp", { ...defaults, headsUp: 100 }, 90)).toEqual([31, 100]);
+  });
+
+  it("doesn't trap a point whose neighbours leave it no day", () => {
+    const crossed = { headsUp: 20, rotation: 30, deletionWarning: 35 };
+    expect(limitsOf("rotation", crossed, 180)).toEqual([1, 179]);
   });
 });
 

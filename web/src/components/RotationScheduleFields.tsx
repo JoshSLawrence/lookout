@@ -1,6 +1,7 @@
 import { Lock } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 
+import { plural } from "../labels";
 import { RotationSchedule, type SchedulePoint } from "./RotationSchedule";
 import { DaysSetting, Select, Setting, cx, linkStyles, numberRow, type SettingLock } from "./ui";
 
@@ -10,8 +11,8 @@ export interface ScheduleRow {
   value: string;
   /** The days in force, where its point goes: null while what's typed isn't a number. */
   days: number | null;
-  /** Whether it follows the level above rather than being set here. */
-  inherited?: boolean;
+  /** What it follows, such as "Organization default", if it isn't set here. */
+  inherited?: string | false;
   /** Who Locks it, a sentence, when a level above does: it can't be changed here. */
   lockedAbove?: ReactNode;
   /** This level's own Lock. */
@@ -68,10 +69,31 @@ const names = {
 function pointOf(row: ScheduleRow): SchedulePoint {
   return {
     days: row.days,
-    inherited: row.inherited,
+    inherited: Boolean(row.inherited),
     locked:
       row.lockedAbove !== undefined ? "above" : row.lock?.locked === true ? "here" : undefined,
     invalid: row.invalid ?? (row.errors ?? []).length > 0,
+  };
+}
+
+/** The point of a row whose value is days before expiry: one that moves, unless it's Locked above. */
+function movingPointOf(key: "headsUp" | "threshold" | "deletionWarning", row: ScheduleRow) {
+  const point = pointOf(row);
+  if (row.lockedAbove !== undefined || row.days === null) return point;
+  const text = [
+    `${plural(row.days, "day")} before expiry`,
+    row.lock?.locked && "Locked",
+    row.inherited,
+  ];
+  return {
+    ...point,
+    move: {
+      label: names[key].label,
+      text: text.filter(Boolean).join(", "),
+      onMove: (days: number) => {
+        row.onChange(String(days));
+      },
+    },
   };
 }
 
@@ -140,8 +162,9 @@ function useTyping() {
 /**
  * The rotation schedule as a form sets it, for the Organization, a Team or a
  * Rotation binding: the line, then a row for each value in time order. The
- * line follows the rows. It keeps its scale while a number is typed, and
- * fits it once focus leaves the box, or the form saves (useTyping).
+ * line follows the rows, and moving a point does what typing its number does.
+ * It keeps its scale while a number is typed, and fits it once focus leaves
+ * the box, or the form saves (useTyping).
  */
 export function RotationScheduleFields({
   lifetime,
@@ -215,9 +238,9 @@ export function RotationScheduleFields({
     <div className={className} onInput={onInput} onBlur={onBlur}>
       <RotationSchedule
         lifetime={{ ...pointOf(lifetime), days: lifetime.days }}
-        headsUp={pointOf(headsUp)}
-        rotation={pointOf(threshold)}
-        deletionWarning={pointOf(deletionWarning)}
+        headsUp={movingPointOf("headsUp", headsUp)}
+        rotation={movingPointOf("threshold", threshold)}
+        deletionWarning={movingPointOf("deletionWarning", deletionWarning)}
         typing={typing && !saving}
       />
       <Setting

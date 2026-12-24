@@ -185,7 +185,7 @@ describe("A Team's Defaults tab", () => {
       ),
     );
     const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
-    const threshold = within(form).getByLabelText("Rotation");
+    const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     expect(threshold).toHaveValue("");
     expect(threshold).toHaveAttribute("placeholder", "Organization default: 30");
     expect(within(form).getByLabelText("Lifetime")).toHaveDisplayValue(
@@ -197,7 +197,7 @@ describe("A Team's Defaults tab", () => {
     await userEvent.type(threshold, "45");
     // With the Organization's Heads-up email at 40, that breaks a rule,
     // which the Heads-up email shows, so Save sends nothing, and goes there.
-    const headsUp = within(form).getByLabelText("Heads-up email");
+    const headsUp = within(form).getByRole("textbox", { name: "Heads-up email" });
     expect(headsUp).toHaveAccessibleDescription(
       /Heads-up email must go out before the rotation: more than 45 days before expiry/,
     );
@@ -314,11 +314,11 @@ describe("A Team's Defaults tab", () => {
       ),
     );
     const form = await within(panel).findByRole("form");
-    const headsUp = within(form).getByLabelText("Heads-up email");
+    const headsUp = within(form).getByRole("textbox", { name: "Heads-up email" });
     expect(headsUp).toBeDisabled();
     expect(headsUp).toHaveValue("60");
     expect(form).toHaveTextContent("Locked by the Organization defaults. Every Team uses 60 days.");
-    expect(within(form).getByLabelText("Rotation")).toHaveValue("21");
+    expect(within(form).getByRole("textbox", { name: "Rotation" })).toHaveValue("21");
     expect(form).toHaveTextContent("Last changed by Alex Kim");
 
     await userEvent.selectOptions(within(form).getByLabelText("Lifetime"), "365");
@@ -374,7 +374,7 @@ describe("A Team's Defaults tab", () => {
     expect(within(form).getByRole("checkbox", { name: "Lock the Lifetime" })).not.toBeChecked();
 
     // Locking a blank value Locks the one in force.
-    const threshold = within(form).getByLabelText("Rotation");
+    const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     await userEvent.click(within(form).getByRole("checkbox", { name: "Lock the rotation" }));
     expect(threshold).toHaveValue("30");
     const clears = await within(form).findByRole("list", { name: "Overrides the Lock clears" });
@@ -431,7 +431,7 @@ describe("A Team's Defaults tab", () => {
       handlers.setTeamRotationDefaults((body) => nothingSet({ own: body.own, version: 1 })),
     );
     const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
-    const threshold = within(form).getByLabelText("Rotation");
+    const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     const lockOf = () => within(form).getByRole("checkbox", { name: /^Lock the rotation/ });
 
     await userEvent.click(lockOf());
@@ -465,7 +465,7 @@ describe("A Team's Defaults tab", () => {
   it("forgets what a Lock filled in once nothing is unsaved, so a value saved since isn't taken back", async () => {
     const panel = await openDefaults(payments, nothingSet());
     const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
-    const threshold = within(form).getByLabelText("Rotation");
+    const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     const lockOf = () => within(form).getByRole("checkbox", { name: /^Lock the rotation/ });
     await userEvent.click(lockOf());
     expect(threshold).toHaveValue("30");
@@ -483,7 +483,7 @@ describe("A Team's Defaults tab", () => {
     await userEvent.click(lockOf());
     await userEvent.click(lockOf());
     // Found again, so a form that has gone can't pass.
-    expect(within(theForm()).getByLabelText("Rotation")).toHaveValue("30");
+    expect(within(theForm()).getByRole("textbox", { name: "Rotation" })).toHaveValue("30");
     expect(lockOf()).not.toBeChecked();
     expect(bar()).toBeNull();
   });
@@ -491,7 +491,7 @@ describe("A Team's Defaults tab", () => {
   it("forgets what a Lock filled in when a reload brings a new version, so the value saved since stays (#430)", async () => {
     const panel = await openDefaults(payments, nothingSet());
     const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
-    const threshold = within(form).getByLabelText("Rotation");
+    const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     const lockOf = () => within(form).getByRole("checkbox", { name: /^Lock the rotation/ });
     // The blank threshold, Locked, is filled with the Organization's 30.
     await userEvent.click(lockOf());
@@ -510,7 +510,7 @@ describe("A Team's Defaults tab", () => {
     });
     // Unticked, the Lock leaves their 30, with nothing unsaved.
     await userEvent.click(lockOf());
-    expect(within(theForm()).getByLabelText("Rotation")).toHaveValue("30");
+    expect(within(theForm()).getByRole("textbox", { name: "Rotation" })).toHaveValue("30");
     expect(bar()).toBeNull();
   });
 
@@ -672,7 +672,7 @@ describe("A Team's Defaults tab", () => {
     const writes = recordWrites();
     const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
     const lifetime = within(form).getByLabelText("Lifetime");
-    const deletion = within(form).getByLabelText("Deletion warning email");
+    const deletion = within(form).getByRole("textbox", { name: "Deletion warning email" });
     const lockLifetime = within(form).getByRole("checkbox", { name: "Lock the Lifetime" });
 
     // Three changes, then Discard: nothing is sent, and every setting is back.
@@ -728,7 +728,7 @@ describe("A Team's Defaults tab", () => {
       ),
     );
     const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
-    const threshold = within(form).getByLabelText("Rotation");
+    const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     await userEvent.type(threshold, "25");
     await userEvent.click(saveButton());
     const alert = await within(form).findByRole("alert");
@@ -758,7 +758,7 @@ describe("A Team's Defaults tab", () => {
       }),
     );
     const lifetime = within(form).getByLabelText("Lifetime");
-    const threshold = within(form).getByLabelText("Rotation");
+    const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     await userEvent.selectOptions(lifetime, "365");
     await userEvent.click(saveButton());
 
@@ -835,7 +835,7 @@ describe("A Team's Defaults tab", () => {
 
     it("a further change, then Save, is refused again, until Discard mine and show theirs", async () => {
       const { form, sent } = await overtaken();
-      const deletion = within(form).getByLabelText("Deletion warning email");
+      const deletion = within(form).getByRole("textbox", { name: "Deletion warning email" });
       await userEvent.type(deletion, "10");
       await userEvent.click(saveButton());
       await waitFor(() => {
@@ -859,7 +859,7 @@ describe("A Team's Defaults tab", () => {
   it("keeps the form and its changes when a reload of the Team fails", async () => {
     const panel = await openDefaults(payments, nothingSet());
     const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
-    const threshold = within(form).getByLabelText("Rotation");
+    const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     await userEvent.type(threshold, "25");
     server.use(
       http.get("*/api/v1/orgs/:orgSlug/teams/:teamId", () =>
@@ -922,7 +922,7 @@ describe("A Team's Defaults tab", () => {
   it("keeps the form and its changes when a reload of the defaults fails", async () => {
     const panel = await openDefaults(payments, nothingSet());
     const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
-    const threshold = within(form).getByLabelText("Rotation");
+    const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     await userEvent.type(threshold, "25");
     server.use(
       http.get("*/api/v1/orgs/:orgSlug/teams/:teamId/rotation-defaults", () =>
@@ -951,7 +951,7 @@ describe("A Team's Defaults tab", () => {
     async function changed() {
       const panel = await openDefaults(payments, nothingSet());
       const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
-      const threshold = within(form).getByLabelText("Rotation");
+      const threshold = within(form).getByRole("textbox", { name: "Rotation" });
       await userEvent.type(threshold, "25");
       return { panel, threshold };
     }
@@ -1105,7 +1105,7 @@ describe("A Team's Defaults tab", () => {
         expect(window.location.search).toBe("");
       });
       await userEvent.click(screen.getByRole("tab", { name: "Defaults" }));
-      const threshold = await within(theForm()).findByLabelText("Rotation");
+      const threshold = await within(theForm()).findByRole("textbox", { name: "Rotation" });
       await userEvent.type(threshold, "25");
       act(() => {
         window.history.back();

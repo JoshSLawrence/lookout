@@ -1,7 +1,7 @@
 import { Lock } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import { placeNames, scaleFor } from "../rotationSchedule";
+import { limitsOf, placeNames, scaleFor, type ScheduleDays } from "../rotationSchedule";
 import { useWidth } from "../useWidth";
 import { cx } from "./ui";
 
@@ -15,11 +15,21 @@ export interface SchedulePoint {
   locked?: "here" | "above";
   /** Whether it can't be saved as it is, which its row says: its point and name are red. */
   invalid?: boolean;
+  /** How its point is moved, if it can be: it's then a slider. */
+  move?: {
+    /** Its row's name: "Heads-up email". */
+    label: string;
+    /** Its value in words: "40 days before expiry, Organization default". */
+    text: string;
+    onMove: (days: number) => void;
+  };
 }
+
+type PointKey = "created" | keyof ScheduleDays | "expires";
 
 /** A point as it's drawn: its place on the line, and its name and days under it. */
 interface DrawnPoint extends SchedulePoint {
-  key: string;
+  key: PointKey;
   /** From the line's left, in pixels. */
   at: number;
   name: string;
@@ -36,6 +46,30 @@ const LINE = 10;
 const NAME_ROW = 2.5;
 /** Under this width the names are shorter, and so is the break. */
 const NARROW = 440;
+/** How far to each side of its middle a point that moves can be pressed, in pixels. */
+const REACH = 22;
+
+/** A point held by a pointer. */
+interface Grab {
+  key: PointKey;
+  pointerId: number;
+  /** From the point's middle to the pointer, in pixels. */
+  offset: number;
+  /** The days it was last held over. */
+  days: number;
+}
+
+/** How many days a key adds. Left and Right move the point the way they point. */
+const KEYS: Partial<Record<string, number>> = {
+  ArrowLeft: 1,
+  ArrowUp: 1,
+  ArrowRight: -1,
+  ArrowDown: -1,
+  PageUp: 7,
+  PageDown: -7,
+  Home: Infinity,
+  End: -Infinity,
+};
 
 function inDays(n: number): string {
   return `${String(n)} ${n === 1 ? "day" : "days"}`;
@@ -49,8 +83,9 @@ function inDays(n: number): string {
  * work where the line is in the accent. Where the line can't hold the whole
  * Lifetime, a break after Created says days are left out.
  *
- * It only shows: the values are set, or listed, under it, which says the
- * same to a screen reader, so the line itself is hidden from one.
+ * A point with a `move` is a slider, dragged by itself or moved with keys, a
+ * day short of its neighbours at most. The values are set, or listed, under
+ * the line too, so everything else on it is hidden from screen readers.
  */
 export function RotationSchedule({
   lifetime,
@@ -72,13 +107,17 @@ export function RotationSchedule({
   const width = useWidth(ref);
   const narrow = width < NARROW;
 
+  const [grab, setGrab] = useState<Grab | null>(null);
+
   const fitting = scaleFor(
     [headsUp, rotation, deletionWarning].flatMap(({ days }) => (days === null ? [] : [days])),
     lifetime.days,
   );
   const [kept, setKept] = useState(fitting);
-  if (!typing && kept !== fitting) setKept(fitting);
-  const scale = typing ? Math.min(kept, lifetime.days) : fitting;
+  // Nor does it change under a point that's held.
+  const keeps = typing || grab !== null;
+  if (!keeps && kept !== fitting) setKept(fitting);
+  const scale = keeps ? Math.min(kept, lifetime.days) : fitting;
 
   const whole = scale === lifetime.days;
   const gap = narrow ? 28 : 44;
@@ -98,7 +137,7 @@ export function RotationSchedule({
     },
   ];
   const add = (
-    key: string,
+    key: PointKey,
     name: string,
     colour: string,
     point: SchedulePoint,
@@ -144,7 +183,73 @@ export function RotationSchedule({
   if (drawn.width !== width || drawn.drawing !== drawing) {
     setDrawn({ width, drawing, settle: drawn.width === width });
   }
-  const settle = drawn.settle && "transition-[left,width] duration-[180ms] ease-out";
+  const settle = drawn.settle && !grab && "transition-[left,width] duration-[180ms] ease-out";
+
+  /** What makes a point that moves a slider, which takes a drag only on itself. */
+  const slider = ({ key, at, days, invalid, move }: DrawnPoint) => {
+    if (!move || days === null || key === "created" || key === "expires") {
+      return { "aria-hidden": true };
+    }
+    const [least, most] = limitsOf(
+      key,
+      { headsUp: headsUp.days, rotation: rotation.days, deletionWarning: deletionWarning.days },
+      lifetime.days,
+    );
+    const set = (to: number) => {
+      const within = Math.max(least, Math.min(most, to));
+      if (within !== days) move.onMove(within);
+    };
+    /** How far right of x the pointer is, x being from the line's left. */
+    const offsetFrom = (e: PointerEvent, x: number) =>
+      e.clientX - (ref.current?.getBoundingClientRect().left ?? 0) - x;
+    return {
+      role: "slider",
+      tabIndex: 0,
+      "aria-label": move.label,
+      "aria-valuemin": least,
+      "aria-valuemax": most,
+      "aria-valuenow": days,
+      "aria-valuetext": move.text,
+      "aria-invalid": invalid,
+      onPointerDown: (e: PointerEvent<HTMLElement>) => {
+        if (grab || e.button !== 0) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setGrab({
+          key,
+          pointerId: e.pointerId,
+          offset: offsetFrom(e, at),
+          days: Math.min(days, scale),
+        });
+        // Leaves a box being typed in, which a touch wouldn't.
+        e.currentTarget.focus({ preventScroll: true });
+      },
+      onPointerMove: (e: PointerEvent) => {
+        if (grab?.key !== key || grab.pointerId !== e.pointerId) return;
+        const along = (offsetFrom(e, start) - grab.offset) / (end - start);
+        const to = Math.min(scale, Math.round((1 - along) * scale));
+        if (to === grab.days) return;
+        setGrab({ ...grab, days: to });
+        set(to);
+      },
+      onKeyDown: (e: KeyboardEvent) => {
+        const by = KEYS[e.key];
+        // With one of these it's the browser's, such as Alt and Left, for Back.
+        if (by === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
+        e.preventDefault();
+        set(days + by);
+      },
+    };
+  };
+  // Where each can be pressed: no further than halfway to the next one that
+  // moves, so that where two overlap, a press goes to the nearer.
+  const movable = points.filter(({ move }) => move).sort((a, b) => a.at - b.at);
+  const targetOf = (point: DrawnPoint) => {
+    const i = movable.indexOf(point);
+    const reach = (next?: DrawnPoint) =>
+      Math.min(REACH, next ? Math.abs(next.at - point.at) / 2 : REACH);
+    const before = reach(movable[i - 1]);
+    return { marginLeft: -before, width: before + reach(movable[i + 1]) };
+  };
 
   const overlap = rotation.days;
   const overlaps = overlap !== null && overlap >= 1 && overlap < lifetime.days;
@@ -153,7 +258,6 @@ export function RotationSchedule({
     <div className="pt-1 pb-4">
       <div
         ref={ref}
-        aria-hidden
         className="relative select-none"
         style={{ height: `calc(${String(LINE + 10)}px + ${String(rows * NAME_ROW)}rem)` }}
       >
@@ -179,6 +283,7 @@ export function RotationSchedule({
           <div
             key={key}
             data-point-name={key}
+            aria-hidden
             className={cx(
               "absolute text-xs/[1.0625rem] whitespace-nowrap text-fg-2 tabular-nums",
               // The two ends' names start and end with the line.
@@ -196,28 +301,46 @@ export function RotationSchedule({
             <span className="block">{detail}</span>
           </div>
         ))}
-        {points.map(({ key, at, colour, inherited, locked, invalid }) => (
-          <div
-            key={key}
-            data-point={key}
-            data-shape={locked ? "lock" : inherited ? "hollow" : "filled"}
-            className={cx(
-              "absolute -translate-1/2 rounded-full",
-              invalid ? "text-danger" : locked === "above" ? "text-fg-2" : colour,
-              // In pixels, as its place on the line is, whatever the text size.
-              locked
-                ? "grid size-[18px] place-items-center bg-surface"
-                : cx(
-                    "size-[14px] ring-3 ring-surface",
-                    inherited ? "border-[2.5px] border-current bg-surface" : "bg-current",
-                  ),
-              settle,
-            )}
-            style={{ top: LINE, left: at }}
-          >
-            {locked && <Lock size={16} strokeWidth={2.6} />}
-          </div>
-        ))}
+        {points.map((point) => {
+          const { key, at, colour, inherited, locked, invalid, move } = point;
+          return (
+            <div
+              key={key}
+              {...slider(point)}
+              // On every point, as one that's held may stop being a slider.
+              onLostPointerCapture={(e) => {
+                if (grab?.pointerId === e.pointerId) setGrab(null);
+              }}
+              data-point={key}
+              data-shape={locked ? "lock" : inherited ? "hollow" : "filled"}
+              className={cx(
+                // Its target, inside it, takes the presses.
+                "pointer-events-none absolute -translate-1/2 rounded-full",
+                invalid ? "text-danger" : locked === "above" ? "text-fg-2" : colour,
+                // In pixels, as its place on the line is, whatever the text size.
+                locked
+                  ? "grid size-[18px] place-items-center bg-surface"
+                  : cx(
+                      "size-[14px] ring-3 ring-surface",
+                      inherited ? "border-[2.5px] border-current bg-surface" : "bg-current",
+                    ),
+                move &&
+                  "cursor-grab touch-none hover:shadow-[0_0_0_6px_var(--accent-soft)] active:cursor-grabbing",
+                grab?.key === key && "shadow-[0_0_0_6px_var(--accent-soft)]",
+                settle,
+              )}
+              style={{ top: LINE, left: at }}
+            >
+              {move && (
+                <span
+                  className="pointer-events-auto absolute top-1/2 left-1/2 h-11 -translate-y-1/2"
+                  style={targetOf(point)}
+                />
+              )}
+              {locked && <Lock size={16} strokeWidth={2.6} />}
+            </div>
+          );
+        })}
       </div>
       {/* Kept in place while there's no number to say, so the row being typed in doesn't move. */}
       <p className="mt-3 text-sm text-fg-2" style={overlaps ? undefined : { visibility: "hidden" }}>
