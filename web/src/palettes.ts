@@ -33,6 +33,12 @@ export const palettes = [
     description: "Warm stone and a low sun.",
     favicon: "/favicon-sundown.svg",
   },
+  {
+    id: "abyss",
+    name: "Abyss",
+    description: "Sea foam and fathomless black.",
+    favicon: "/favicon-abyss.svg",
+  },
 ] as const satisfies readonly {
   id: string;
   name: string;

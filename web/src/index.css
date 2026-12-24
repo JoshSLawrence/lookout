@@ -2,6 +2,7 @@
 @import "./palettes/evergreen.css";
 @import "./palettes/dusk.css";
 @import "./palettes/sundown.css";
+@import "./palettes/abyss.css";
 
 /*
  * Design tokens. docs/design/direction.md §2 is the source of truth, and
