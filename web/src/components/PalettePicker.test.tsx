@@ -28,7 +28,10 @@ describe("PalettePicker", () => {
     expect(within(group).getByRole("radio", { name: "Sundown" })).toHaveAccessibleDescription(
       "Warm stone and a low sun.",
     );
-    expect(within(group).getAllByRole("radio")).toHaveLength(4);
+    expect(within(group).getByRole("radio", { name: "Abyss" })).toHaveAccessibleDescription(
+      "Sea foam and fathomless black.",
+    );
+    expect(within(group).getAllByRole("radio")).toHaveLength(5);
   });
 
   it("previews each, its mark too, in its own colours, hidden from assistive technology", () => {
@@ -39,6 +42,7 @@ describe("PalettePicker", () => {
       "evergreen",
       "dusk",
       "sundown",
+      "abyss",
     ]);
     for (const preview of previews) expect(preview).toHaveAttribute("aria-hidden", "true");
     // Each with the mark in its own colours.
@@ -46,7 +50,7 @@ describe("PalettePicker", () => {
       [...container.querySelectorAll("[data-testid='brand-mark']")].map((m) =>
         m.getAttribute("data-palette-mark"),
       ),
-    ).toEqual(["tidewater", "evergreen", "dusk", "sundown"]);
+    ).toEqual(["tidewater", "evergreen", "dusk", "sundown", "abyss"]);
   });
 
   it("shows and stores a choice when it's chosen, with no Save", async () => {
