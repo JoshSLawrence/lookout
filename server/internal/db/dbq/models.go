@@ -144,6 +144,9 @@ type BindingPolicyView struct {
 	DeletionWarningOffsetDays     int32
 	DeletionWarningOffsetSource   string
 	DeletionWarningOffsetLockedBy string
+	GracePeriodDays               int32
+	GracePeriodSource             string
+	GracePeriodLockedBy           string
 }
 
 type BulkAction struct {
@@ -584,6 +587,8 @@ type OrganizationDefault struct {
 	UnmanagedExpiryWarningOffsetDays []int32
 	UpdatedAt                        time.Time
 	MaxLifetimeDays                  int32
+	GracePeriodDays                  int32
+	GracePeriodLocked                bool
 }
 
 type OrganizationDigestExtraAddress struct {
@@ -725,6 +730,7 @@ type RotationBinding struct {
 	RotationWriteNowUsedBy    *uuid.UUID
 	RotationWriteNowForced    bool
 	RotationLeaseSecs         int32
+	GracePeriodDays           *int32
 }
 
 type RotationPendingClientSecret struct {
@@ -847,6 +853,8 @@ type TeamRotationDefault struct {
 	Version                     int32
 	UpdatedBy                   *uuid.UUID
 	UpdatedAt                   time.Time
+	GracePeriodDays             *int32
+	GracePeriodLocked           bool
 }
 
 type TransferRequest struct {

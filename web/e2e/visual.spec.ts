@@ -106,6 +106,7 @@ interface BoundDetail {
       hint: string | null;
       startAt: string | null;
       endAt: string | null;
+      cleanupAt: string | null;
       managed: boolean;
       superseded: boolean;
       orphaned: boolean;
@@ -129,6 +130,7 @@ function managedSecret(
     displayName: s.displayName,
     hint: s.hint,
     endAt: s.endAt,
+    cleanupAt: supersededAt && s.endAt,
     addedAt,
     supersededAt,
     cleanupQueued: false,
@@ -149,6 +151,7 @@ function rotationBinding(overrides: object) {
       rotationThresholdDays: 30,
       headsUpOffsetDays: 40,
       deletionWarningOffsetDays: 15,
+      gracePeriodDays: 0,
     },
     invalidReason: null,
     sources: {
@@ -156,6 +159,7 @@ function rotationBinding(overrides: object) {
       rotationThresholdDays: { days: 30, source: "organization", lockedBy: null },
       headsUpOffsetDays: { days: 40, source: "organization", lockedBy: null },
       deletionWarningOffsetDays: { days: 15, source: "organization", lockedBy: null },
+      gracePeriodDays: { days: 0, source: "organization", lockedBy: null },
     },
     extraRecipients: [],
     blockedExtraRecipients: [],
@@ -265,6 +269,7 @@ function vaultBinding(n: number, name: string, team: string, overrides: object =
       rotationThresholdDays: 30,
       headsUpOffsetDays: 40,
       deletionWarningOffsetDays: 15,
+      gracePeriodDays: 0,
     },
     currentClientSecret: managedSecret(
       {
@@ -804,9 +809,11 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               hint: "Q8x",
               startAt: fromNow(0),
               endAt: fromNow(180),
+              cleanupAt: null,
             };
             prod.managed = true;
             prod.superseded = true;
+            prod.cleanupAt = prod.endAt;
             // Bound, it's Managed: payroll-old, unmanaged, has expired.
             app.management = "managed";
             app.unmanagedClientSecrets = 0;

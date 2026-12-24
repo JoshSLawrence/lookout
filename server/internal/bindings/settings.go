@@ -114,12 +114,13 @@ func cleanRecipients(in []string) ([]string, error) {
 }
 
 // overridesOf reads a binding's overrides from its columns.
-func overridesOf(lifetime, threshold, headsUp, deletion *int32) rotationpolicy.Overrides {
+func overridesOf(lifetime, threshold, headsUp, deletion, gracePeriod *int32) rotationpolicy.Overrides {
 	return rotationpolicy.Overrides{
 		LifetimeDays:              intPtr(lifetime),
 		RotationThresholdDays:     intPtr(threshold),
 		HeadsUpOffsetDays:         intPtr(headsUp),
 		DeletionWarningOffsetDays: intPtr(deletion),
+		GracePeriodDays:           intPtr(gracePeriod),
 	}
 }
 

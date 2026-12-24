@@ -154,7 +154,7 @@ func (s *Service) Delete(ctx context.Context, m tenancy.Membership, appRegistrat
 		d["keyVaultSecretWritten"] = b.VaultVerifiedAt != nil && len(kept.Current) == 1 && kept.Current[0].written
 		// As rotation_binding.updated records them, so it can be set up again.
 		d["settings"] = map[string]any{
-			"overrides":       overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays),
+			"overrides":       overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays, b.GracePeriodDays),
 			"extraRecipients": nonNil(b.ExtraRecipients),
 		}
 		d["noteDeleted"] = hasNote

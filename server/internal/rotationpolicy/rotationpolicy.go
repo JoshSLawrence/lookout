@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -36,6 +37,23 @@ const MinLifetimeDays = 7
 // MaxOffsetDays bounds every notification offset.
 const MaxOffsetDays = MaxLifetimeDays
 
+// MaxGracePeriodDays is the longest Grace period: how many days after a
+// superseded client secret expires Lookout deletes it.
+const MaxGracePeriodDays = 7
+
+// BuiltinGracePeriodDays is the Grace period an Organization starts with,
+// which the queries that read binding_policy_view take for one that never
+// saved its own: Lookout deletes a superseded client secret on the day it
+// expires.
+const BuiltinGracePeriodDays = 0
+
+// CleanupAt is when cleanup deletes a superseded client secret that expires
+// at endAt, with a Grace period of gracePeriodDays: days of 24 hours,
+// whatever the time zone, as the queries count them.
+func CleanupAt(endAt time.Time, gracePeriodDays int) time.Time {
+	return endAt.Add(time.Duration(gracePeriodDays) * 24 * time.Hour)
+}
+
 // Defaults are an Organization's defaults for rotation and notification
 // timing. The JSON form is the API's.
 type Defaults struct {
@@ -43,6 +61,9 @@ type Defaults struct {
 	RotationThreshold     DaysDefault     `json:"rotationThreshold"`
 	HeadsUpOffset         DaysDefault     `json:"headsUpOffset"`
 	DeletionWarningOffset DaysDefault     `json:"deletionWarningOffset"`
+	// GracePeriod is in days after expiry, not before it: 0 to
+	// MaxGracePeriodDays.
+	GracePeriod DaysDefault `json:"gracePeriod"`
 	// UnmanagedExpiryWarningOffsets apply Organization-wide: nothing below
 	// the Organization sets its own, so they have no lock.
 	UnmanagedExpiryWarningOffsets OffsetsDefault `json:"unmanagedExpiryWarningOffsets"`
@@ -78,6 +99,7 @@ func Builtin() Defaults {
 		RotationThreshold:             DaysDefault{Days: 30},
 		HeadsUpOffset:                 DaysDefault{Days: 40},
 		DeletionWarningOffset:         DaysDefault{Days: 15},
+		GracePeriod:                   DaysDefault{Days: BuiltinGracePeriodDays},
 		UnmanagedExpiryWarningOffsets: OffsetsDefault{Days: []int{30, 14, 7}},
 	}
 }
@@ -99,6 +121,7 @@ func (d Defaults) Equal(o Defaults) bool {
 		d.RotationThreshold == o.RotationThreshold &&
 		d.HeadsUpOffset == o.HeadsUpOffset &&
 		d.DeletionWarningOffset == o.DeletionWarningOffset &&
+		d.GracePeriod == o.GracePeriod &&
 		slices.Equal(d.UnmanagedExpiryWarningOffsets.Days, o.UnmanagedExpiryWarningOffsets.Days)
 }
 
@@ -143,6 +166,7 @@ type Overrides struct {
 	RotationThresholdDays     *int `json:"rotationThresholdDays,omitempty"`
 	HeadsUpOffsetDays         *int `json:"headsUpOffsetDays,omitempty"`
 	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
+	GracePeriodDays           *int `json:"gracePeriodDays,omitempty"`
 }
 
 // WithoutLocked returns o without its overrides of the defaults d Locks.
@@ -162,6 +186,7 @@ type Effective struct {
 	RotationThresholdDays     int `json:"rotationThresholdDays"`
 	HeadsUpOffsetDays         int `json:"headsUpOffsetDays"`
 	DeletionWarningOffsetDays int `json:"deletionWarningOffsetDays"`
+	GracePeriodDays           int `json:"gracePeriodDays"`
 }
 
 // Rule names a validation rule. Rules are stable: the API returns them and
@@ -202,6 +227,9 @@ const (
 	// RuleDeletionWarningBelowThreshold: deletion-warning offset < rotation
 	// threshold.
 	RuleDeletionWarningBelowThreshold Rule = "deletion_warning_below_threshold"
+	// RuleGracePeriodRange: the Grace period is 0 to MaxGracePeriodDays.
+	// Nothing ties it to the other values.
+	RuleGracePeriodRange Rule = "grace_period_range"
 	// RuleUnmanagedOffsetRange: each Expiry warning offset is 1 to
 	// MaxOffsetDays.
 	RuleUnmanagedOffsetRange Rule = "unmanaged_offset_range"
@@ -250,11 +278,11 @@ const (
 	UnmanagedOffsetsField = "unmanagedExpiryWarningOffsets.days"
 )
 
-type fieldNames struct{ lifetime, threshold, headsUp, deletionWarning string }
+type fieldNames struct{ lifetime, threshold, headsUp, deletionWarning, gracePeriod string }
 
 var (
-	defaultsFields = fieldNames{"lifetime.days", "rotationThreshold.days", "headsUpOffset.days", "deletionWarningOffset.days"}
-	overrideFields = fieldNames{"lifetimeDays", "rotationThresholdDays", "headsUpOffsetDays", "deletionWarningOffsetDays"}
+	defaultsFields = fieldNames{"lifetime.days", "rotationThreshold.days", "headsUpOffset.days", "deletionWarningOffset.days", "gracePeriod.days"}
+	overrideFields = fieldNames{"lifetimeDays", "rotationThresholdDays", "headsUpOffsetDays", "deletionWarningOffsetDays", "gracePeriodDays"}
 )
 
 // checkContext is what checkValues needs besides the values: the field
@@ -353,6 +381,7 @@ func ResolveTeam(d Defaults, t TeamDefaults, o Overrides, policy TenantPolicy) (
 		{f.threshold, "rotation", values.RotationThreshold, o.RotationThresholdDays},
 		{f.headsUp, "Heads-up email", values.HeadsUpOffset, o.HeadsUpOffsetDays},
 		{f.deletionWarning, "Deletion warning email", values.DeletionWarningOffset, o.DeletionWarningOffsetDays},
+		{f.gracePeriod, "Grace period", values.GracePeriod, o.GracePeriodDays},
 	} {
 		if x.override == nil || x.value.LockedBy == LockedByNobody || *x.override == x.value.Days {
 			continue
@@ -361,12 +390,15 @@ func ResolveTeam(d Defaults, t TeamDefaults, o Overrides, policy TenantPolicy) (
 		if x.value.LockedBy == LockedByTeam {
 			who, ask = teamName(t), "ask a Team owner to unlock it"
 		}
-		before := " before expiry"
-		if x.field == f.lifetime {
-			before = ""
+		when := " before expiry"
+		switch x.field {
+		case f.lifetime:
+			when = ""
+		case f.gracePeriod:
+			when = " after expiry"
 		}
 		v = append(v, Violation{x.field, RuleLocked, fmt.Sprintf(
-			"%s lock the %s to %s%s. Leave it at %s, or %s.", who, x.name, inDays(x.value.Days), before, inDays(x.value.Days), ask)})
+			"%s lock the %s to %s%s. Leave it at %s, or %s.", who, x.name, inDays(x.value.Days), when, inDays(x.value.Days), ask)})
 	}
 
 	ctx := checkContext{
@@ -404,6 +436,7 @@ func (d Defaults) effective() Effective {
 		RotationThresholdDays:     d.RotationThreshold.Days,
 		HeadsUpOffsetDays:         d.HeadsUpOffset.Days,
 		DeletionWarningOffsetDays: d.DeletionWarningOffset.Days,
+		GracePeriodDays:           d.GracePeriod.Days,
 	}
 }
 
@@ -471,7 +504,7 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 		longest = min(longest, *limit)
 	}
 	for _, p := range policies {
-		if l := p.MaxPasswordLifetimeDays; l == nil || lifetime <= *l {
+		if l := p.MaxPasswordLifetimeDays; l == nil || !validLifetime || lifetime <= *l {
 			continue
 		}
 		v = append(v, Violation{f.lifetime, RuleLifetimePolicyCap, fmt.Sprintf(
@@ -492,6 +525,10 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 		if x.days < 1 {
 			v = append(v, Violation{x.field, RuleDaysPositive, "The " + x.name + " must be at least 1 day before expiry."})
 		}
+	}
+	if e.GracePeriodDays < 0 || e.GracePeriodDays > MaxGracePeriodDays {
+		v = append(v, Violation{f.gracePeriod, RuleGracePeriodRange,
+			fmt.Sprintf("The Grace period must be 0 to %d days after expiry.", MaxGracePeriodDays)})
 	}
 
 	// A longer Lifetime is a fix only if one that would do is longer than

@@ -934,8 +934,8 @@ export interface paths {
          * Get a Team's defaults for its Rotation bindings
          * @description The Team's own Team members and Team owners, and Organization
          *     admins; anyone else gets 403 `team_member_required`. The Team's own
-         *     Lifetime, rotation threshold, heads-up offset and deletion-warning
-         *     offset, each null where it follows the Organization default, and in
+         *     Lifetime, rotation threshold, heads-up offset, deletion-warning
+         *     offset and Grace period, each null where it follows the Organization default, and in
          *     `effective` what each of the Team's Rotation bindings uses unless it
          *     sets its own: the value, whether it comes from the Organization or
          *     the Team, and who Locks it. `locked` says which of its own values
@@ -970,6 +970,7 @@ export interface paths {
          *       offset < Lifetime, and deletion-warning offset < rotation
          *       threshold (`threshold_below_lifetime`, `heads_up_above_threshold`,
          *       `heads_up_below_lifetime`, `deletion_warning_below_threshold`).
+         *     - The Grace period is 0 to 7 days (`grace_period_range`).
          *     - If the Lifetime changes, it's no longer than the `passwordLifetime`
          *       policy of the Entra tenant of any app registration the Team claims
          *       (`lifetime_policy_cap`), naming the Entra tenant.
@@ -989,7 +990,7 @@ export interface paths {
          *     A binding already on another vault stays, and may be edited without
          *     moving.
          *
-         *     A Team Lock of one of the four values holds it for every one of the
+         *     A Team Lock of one of the five values holds it for every one of the
          *     Team's Rotation bindings, so Lookout keeps no binding's own value of
          *     it: locking one
          *     clears every override of it from the Team's bindings, which
@@ -1280,6 +1281,7 @@ export interface paths {
          *       (`heads_up_above_threshold`, `heads_up_below_lifetime`).
          *     - deletion-warning offset < rotation threshold
          *       (`deletion_warning_below_threshold`).
+         *     - The Grace period is 0 to 7 days (`grace_period_range`).
          *     - The rotation threshold and offsets are at least 1 day
          *       (`days_positive`).
          *     - Expiry warning offsets are 1 to 730 days, each once
@@ -3356,7 +3358,7 @@ export interface paths {
          * Force a cleanup
          * @description Queues the deletion from Entra of one of the Rotation binding's
          *     superseded client secrets, named by key ID, now rather than once it
-         *     expires, through the same job as a scheduled cleanup, and answers
+         *     has expired and its Grace period has passed, through the same job as a scheduled cleanup, and answers
          *     with the binding: the client secret's `cleanupQueued` is true until
          *     it's done, and `cleanupError` says why if it fails. When it's done,
          *     Deleted goes to the binding's recipients. Team owners of the
@@ -4681,7 +4683,7 @@ export interface components {
          *     Team defaults only.
          * @enum {string}
          */
-        ViolationRule: "lifetime_range" | "lifetime_not_allowed" | "lifetime_policy_cap" | "max_lifetime_range" | "max_lifetime_below_default" | "max_lifetime_policy_cap" | "days_positive" | "threshold_below_lifetime" | "heads_up_above_threshold" | "heads_up_below_lifetime" | "deletion_warning_below_threshold" | "unmanaged_offset_range" | "unmanaged_offset_duplicate" | "locked" | "lock_needs_value";
+        ViolationRule: "lifetime_range" | "lifetime_not_allowed" | "lifetime_policy_cap" | "max_lifetime_range" | "max_lifetime_below_default" | "max_lifetime_policy_cap" | "days_positive" | "threshold_below_lifetime" | "heads_up_above_threshold" | "heads_up_below_lifetime" | "deletion_warning_below_threshold" | "grace_period_range" | "unmanaged_offset_range" | "unmanaged_offset_duplicate" | "locked" | "lock_needs_value";
         /** @description A Lifetime, in days. It's never more than 730 (24 months). */
         LifetimeDays: number;
         /** @description A number of days. */
@@ -5157,7 +5159,8 @@ export interface components {
          *     overrides them. The rotation threshold is how many days before a managed client
          *     secret expires its replacement is created; the Heads-up and the
          *     Deletion warning go out the heads-up offset and the
-         *     deletion-warning offset days before it expires. The sync interval
+         *     deletion-warning offset days before it expires. The Grace period is
+         *     how many days after it expires Lookout deletes it. The sync interval
          *     and the list sync interval are Organization settings, which nothing
          *     overrides either.
          */
@@ -5166,6 +5169,7 @@ export interface components {
             rotationThreshold: components["schemas"]["DaysDefault"];
             headsUpOffset: components["schemas"]["DaysDefault"];
             deletionWarningOffset: components["schemas"]["DaysDefault"];
+            gracePeriod: components["schemas"]["GracePeriodDefault"];
             unmanagedExpiryWarningOffsets: components["schemas"]["OffsetsDefault"];
             /**
              * @description How often, in seconds, the worker runs a delta sync of each of
@@ -5204,6 +5208,15 @@ export interface components {
         /** @description A number of days before a managed client secret expires, and whether it's Locked. */
         DaysDefault: {
             days: components["schemas"]["DefaultDays"];
+            locked: boolean;
+        };
+        /**
+         * @description How many days after a superseded client secret expires Lookout
+         *     deletes it, 0 to start with, and whether it's Locked. Until then
+         *     it's still in Entra, and no longer works.
+         */
+        GracePeriodDefault: {
+            days: number;
             locked: boolean;
         };
         /**
@@ -5968,11 +5981,18 @@ export interface components {
             /**
              * @description Whether it's a superseded client secret: one a Rotation binding,
              *     or a connection's Self-rotation, has replaced. It stays valid
-             *     until it expires and is then cleaned up, so it's expected to
-             *     expire and doesn't count towards `nextExpiryAt` or the master
+             *     until it expires and is then cleaned up (`cleanupAt`), so it's
+             *     expected to expire and doesn't count towards `nextExpiryAt` or the master
              *     list's expiry filters.
              */
             superseded: boolean;
+            /**
+             * Format: date-time
+             * @description When Lookout deletes a superseded client secret from Entra: when
+             *     it expires, plus, for a Rotation binding's, the Grace period in
+             *     force now. Null for any other, and for one with no expiry.
+             */
+            cleanupAt: string | null;
             /**
              * @description Whether it's an orphaned client secret that Lookout found and
              *     left in Entra: one Lookout created but no longer has the value
@@ -6514,7 +6534,7 @@ export interface components {
          */
         TransferValueChange: {
             /** @enum {string} */
-            value: "lifetime" | "rotation_threshold" | "heads_up_offset" | "deletion_warning_offset";
+            value: "lifetime" | "rotation_threshold" | "heads_up_offset" | "deletion_warning_offset" | "grace_period";
             from: components["schemas"]["RotationValue"];
             to: components["schemas"]["RotationValue"];
             /** @description Whether the binding's own value is cleared, because the receiving Team Locks it. */
@@ -6536,7 +6556,7 @@ export interface components {
              *     create another there.
              */
             vaultShared: boolean | null;
-            /** @description Each value that changes, in the order Lifetime, rotation threshold, heads-up offset, deletion-warning offset. Empty if none does. */
+            /** @description Each value that changes, in the order Lifetime, rotation threshold, heads-up offset, deletion-warning offset, Grace period. Empty if none does. */
             changes: components["schemas"]["TransferValueChange"][];
         };
         /** @description A Rotation binding whose values wouldn't resolve under the receiving Team's defaults, and why. */
@@ -6671,7 +6691,7 @@ export interface components {
              * @description The value's field in `TeamDefaultValues`.
              * @enum {string}
              */
-            field: "lifetimeDays" | "rotationThresholdDays" | "headsUpOffsetDays" | "deletionWarningOffsetDays";
+            field: "lifetimeDays" | "rotationThresholdDays" | "headsUpOffsetDays" | "deletionWarningOffsetDays" | "gracePeriodDays";
             days: number;
             /** @description Whether the Team Locks it. */
             locked: boolean;
@@ -6712,7 +6732,7 @@ export interface components {
              * @description The value's field in `BindingOverrides`.
              * @enum {string}
              */
-            field: "lifetimeDays" | "rotationThresholdDays" | "headsUpOffsetDays" | "deletionWarningOffsetDays";
+            field: "lifetimeDays" | "rotationThresholdDays" | "headsUpOffsetDays" | "deletionWarningOffsetDays" | "gracePeriodDays";
             days: number;
         };
         /**
@@ -6729,6 +6749,8 @@ export interface components {
             rotationThresholdDays?: number | null;
             headsUpOffsetDays?: number | null;
             deletionWarningOffsetDays?: number | null;
+            /** @description The Grace period, in days after expiry. */
+            gracePeriodDays?: number | null;
         };
         /** @description A Rotation binding's values once its overrides are resolved against its Team's defaults and the Organization defaults. */
         EffectiveValues: {
@@ -6736,6 +6758,7 @@ export interface components {
             rotationThresholdDays: number;
             headsUpOffsetDays: number;
             deletionWarningOffsetDays: number;
+            gracePeriodDays: number;
         };
         /**
          * @description A Team's own values for its Rotation bindings, in days. Null or
@@ -6747,6 +6770,8 @@ export interface components {
             rotationThresholdDays?: number | null;
             headsUpOffsetDays?: number | null;
             deletionWarningOffsetDays?: number | null;
+            /** @description The Grace period, in days after expiry. */
+            gracePeriodDays?: number | null;
         };
         /**
          * @description Which of its own values a Team Locks. A Locked value is what every
@@ -6757,6 +6782,7 @@ export interface components {
             rotationThresholdDays: boolean;
             headsUpOffsetDays: boolean;
             deletionWarningOffsetDays: boolean;
+            gracePeriodDays: boolean;
         };
         TeamRotationOverrides: {
             /** @description Every value the Team's Rotation bindings set for themselves, one item per value. */
@@ -6832,7 +6858,7 @@ export interface components {
             canManage: boolean;
         };
         /**
-         * @description Each of a Rotation binding's four values, or what a Team's bindings
+         * @description Each of a Rotation binding's five values, or what a Team's bindings
          *     use unless they set their own, with where it comes from.
          */
         RotationValues: {
@@ -6840,6 +6866,7 @@ export interface components {
             rotationThresholdDays: components["schemas"]["RotationValue"];
             headsUpOffsetDays: components["schemas"]["RotationValue"];
             deletionWarningOffsetDays: components["schemas"]["RotationValue"];
+            gracePeriodDays: components["schemas"]["RotationValue"];
         };
         /**
          * @description One of a Rotation binding's values, in days, and where it comes
@@ -6901,6 +6928,14 @@ export interface components {
              * @description When it was superseded. Null for the current client secret.
              */
             supersededAt: string | null;
+            /**
+             * Format: date-time
+             * @description When Lookout deletes a superseded client secret from Entra: when
+             *     it expires, plus the Grace period in force now, so it moves if
+             *     that changes. Null for the current client secret, and for one
+             *     with no expiry, which is never cleaned up on schedule.
+             */
+            cleanupAt: string | null;
             /** @description Whether someone forced its cleanup, which hasn't happened yet. */
             cleanupQueued: boolean;
             /** @description Why its last cleanup failed, and what to do, if it did. */

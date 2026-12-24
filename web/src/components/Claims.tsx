@@ -610,6 +610,7 @@ const transferValueFields: Record<TransferValueChange["value"], keyof RotationVa
   rotation_threshold: "rotationThresholdDays",
   heads_up_offset: "headsUpOffsetDays",
   deletion_warning_offset: "deletionWarningOffsetDays",
+  grace_period: "gracePeriodDays",
 };
 
 /** One value that changes: as it will be and why, then as it was. */

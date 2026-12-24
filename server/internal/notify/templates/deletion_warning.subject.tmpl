@@ -1,1 +1,1 @@
-Deletion warning: a superseded client secret of {{.AppRegistrationName}} is deleted on {{day .ExpiresAt}}
+Deletion warning: a superseded client secret of {{.AppRegistrationName}} {{if .DeletesAt}}expires{{else}}is deleted{{end}} on {{day .ExpiresAt}}

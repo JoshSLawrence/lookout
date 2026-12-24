@@ -139,32 +139,35 @@ SELECT b.organization_id, o.name AS organization_name, o.slug AS organization_sl
     b.extra_recipients,
     c.key_id, s.display_name, s.hint, c.end_at::timestamptz AS end_at,
     e.deletion_warning_days::integer AS offset_days,
-    (c.end_at - make_interval(hours => e.deletion_warning_days * 24))::timestamptz AS due_at
+    (c.end_at - make_interval(hours => e.deletion_warning_days * 24))::timestamptz AS due_at,
+    (c.end_at + make_interval(hours => e.grace_period_days * 24))::timestamptz AS deletes_at
 FROM binding_client_secrets c
 JOIN rotation_bindings b ON b.id = c.binding_id
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
 JOIN LATERAL (SELECT
-    coalesce(p.deletion_warning_offset_days, $1::integer) AS deletion_warning_days
+    coalesce(p.deletion_warning_offset_days, $1::integer) AS deletion_warning_days,
+    coalesce(p.grace_period_days, $2::integer) AS grace_period_days
     FROM binding_policy_view p WHERE p.binding_id = b.id
 ) e ON true
 WHERE c.role = 'superseded' AND c.end_at IS NOT NULL AND c.cleanup_requested_at IS NULL
   AND b.paused_at IS NULL AND b.broken_at IS NULL
-  AND c.end_at <= $2::timestamptz + make_interval(hours => e.deletion_warning_days * 24)
-  AND c.end_at > $2::timestamptz
-  AND c.end_at - make_interval(hours => e.deletion_warning_days * 24) >= c.superseded_at - make_interval(secs => $3::integer)
+  AND c.end_at <= $3::timestamptz + make_interval(hours => e.deletion_warning_days * 24)
+  AND c.end_at > $3::timestamptz
+  AND c.end_at - make_interval(hours => e.deletion_warning_days * 24) >= c.superseded_at - make_interval(secs => $4::integer)
   AND NOT EXISTS (
       SELECT 1 FROM lifecycle_occurrences f
       WHERE f.app_registration_id = c.app_registration_id AND f.key_id = c.key_id
         AND f.kind = 'deletion_warning' AND f.offset_days = e.deletion_warning_days
   )
 ORDER BY due_at, c.key_id
-LIMIT $4::integer
+LIMIT $5::integer
 `
 
 type ListDueDeletionWarningsParams struct {
 	BuiltinDeletionWarningDays int32
+	BuiltinGracePeriodDays     int32
 	Now                        time.Time
 	CatchUpSecs                int32
 	MaxRows                    int32
@@ -188,16 +191,19 @@ type ListDueDeletionWarningsRow struct {
 	EndAt               time.Time
 	OffsetDays          int32
 	DueAt               time.Time
+	DeletesAt           time.Time
 }
 
 // Deletion warning: a binding's superseded client secret, from its
-// deletion-warning offset before it expires until it expires, when cleanup
-// deletes it. Not once someone has forced its cleanup, nor while the
+// deletion-warning offset before it expires until it expires. Cleanup
+// deletes it once its Grace period has passed since (deletes_at), at once
+// if that's 0. Not once someone has forced its cleanup, nor while the
 // binding is paused or broken, since cleanup waits then. Lookout first saw
 // it as superseded when it was superseded.
 func (q *Queries) ListDueDeletionWarnings(ctx context.Context, arg ListDueDeletionWarningsParams) ([]ListDueDeletionWarningsRow, error) {
 	rows, err := q.db.Query(ctx, listDueDeletionWarnings,
 		arg.BuiltinDeletionWarningDays,
+		arg.BuiltinGracePeriodDays,
 		arg.Now,
 		arg.CatchUpSecs,
 		arg.MaxRows,
@@ -227,6 +233,7 @@ func (q *Queries) ListDueDeletionWarnings(ctx context.Context, arg ListDueDeleti
 			&i.EndAt,
 			&i.OffsetDays,
 			&i.DueAt,
+			&i.DeletesAt,
 		); err != nil {
 			return nil, err
 		}
@@ -442,7 +449,8 @@ SELECT b.organization_id, o.name AS organization_name, o.slug AS organization_sl
     c.key_id, s.display_name, s.hint, c.end_at::timestamptz AS end_at,
     e.heads_up_days::integer AS offset_days,
     (c.end_at - make_interval(hours => e.heads_up_days * 24))::timestamptz AS due_at,
-    (c.end_at - make_interval(hours => e.threshold_days * 24))::timestamptz AS rotates_at
+    (c.end_at - make_interval(hours => e.threshold_days * 24))::timestamptz AS rotates_at,
+    (c.end_at + make_interval(hours => e.grace_period_days * 24))::timestamptz AS deletes_at
 FROM rotation_bindings b
 JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 JOIN app_registration_view a ON a.id = b.app_registration_id
@@ -450,29 +458,31 @@ JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
 JOIN LATERAL (SELECT
     coalesce(p.heads_up_offset_days, $1::integer) AS heads_up_days,
-    coalesce(p.rotation_threshold_days, $2::integer) AS threshold_days
+    coalesce(p.rotation_threshold_days, $2::integer) AS threshold_days,
+    coalesce(p.grace_period_days, $3::integer) AS grace_period_days
     FROM binding_policy_view p WHERE p.binding_id = b.id
 ) e ON true
 WHERE c.end_at IS NOT NULL
   AND b.paused_at IS NULL AND b.broken_at IS NULL AND b.rotation_requested_at IS NULL
-  AND c.end_at <= $3::timestamptz + make_interval(hours => e.heads_up_days * 24)
-  AND c.end_at > $3::timestamptz + make_interval(hours => e.threshold_days * 24)
-  AND c.end_at - make_interval(hours => e.heads_up_days * 24) >= c.added_at - make_interval(secs => $4::integer)
+  AND c.end_at <= $4::timestamptz + make_interval(hours => e.heads_up_days * 24)
+  AND c.end_at > $4::timestamptz + make_interval(hours => e.threshold_days * 24)
+  AND c.end_at - make_interval(hours => e.heads_up_days * 24) >= c.added_at - make_interval(secs => $5::integer)
   AND NOT EXISTS (
       SELECT 1 FROM lifecycle_occurrences f
       WHERE f.app_registration_id = c.app_registration_id AND f.key_id = c.key_id
         AND f.kind = 'heads_up' AND f.offset_days = e.heads_up_days
   )
 ORDER BY due_at, c.key_id
-LIMIT $5::integer
+LIMIT $6::integer
 `
 
 type ListDueHeadsUpsParams struct {
-	BuiltinHeadsUpDays   int32
-	BuiltinThresholdDays int32
-	Now                  time.Time
-	CatchUpSecs          int32
-	MaxRows              int32
+	BuiltinHeadsUpDays     int32
+	BuiltinThresholdDays   int32
+	BuiltinGracePeriodDays int32
+	Now                    time.Time
+	CatchUpSecs            int32
+	MaxRows                int32
 }
 
 type ListDueHeadsUpsRow struct {
@@ -494,6 +504,7 @@ type ListDueHeadsUpsRow struct {
 	OffsetDays          int32
 	DueAt               time.Time
 	RotatesAt           time.Time
+	DeletesAt           time.Time
 }
 
 // Scheduled notification events (package lifecycle documents the rules).
@@ -514,6 +525,7 @@ func (q *Queries) ListDueHeadsUps(ctx context.Context, arg ListDueHeadsUpsParams
 	rows, err := q.db.Query(ctx, listDueHeadsUps,
 		arg.BuiltinHeadsUpDays,
 		arg.BuiltinThresholdDays,
+		arg.BuiltinGracePeriodDays,
 		arg.Now,
 		arg.CatchUpSecs,
 		arg.MaxRows,
@@ -544,6 +556,7 @@ func (q *Queries) ListDueHeadsUps(ctx context.Context, arg ListDueHeadsUpsParams
 			&i.OffsetDays,
 			&i.DueAt,
 			&i.RotatesAt,
+			&i.DeletesAt,
 		); err != nil {
 			return nil, err
 		}

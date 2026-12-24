@@ -325,7 +325,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		if err != nil {
 			return err
 		}
-		own := overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays)
+		own := overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays, row.GracePeriodDays)
 		// As ListBindingsDueForRotation finds it, by binding_policy_view.
 		threshold := rotationpolicy.Layer(d.Defaults, team, own).RotationThreshold.Days
 		due := row.RotationRequestedAt != nil || (row.CurrentEndAt != nil && !row.CurrentEndAt.After(now.AddDate(0, 0, threshold)))
@@ -1193,6 +1193,9 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			data.SupersededKeyID = cur.CurrentKeyID.String()
 			data.SupersededExpiresAt = cur.CurrentEndAt
 			data.SupersededExpired = cur.CurrentEndAt != nil && !cur.CurrentEndAt.After(r.Now())
+			if data.SupersededDeletesAt, err = deletesAt(ctx, q, cur.ID, *cur.CurrentKeyID); err != nil {
+				return err
+			}
 		}
 		keys := []uuid.UUID{secret.KeyID}
 		if superseded {

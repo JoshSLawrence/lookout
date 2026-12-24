@@ -83,6 +83,10 @@ func samples() []sample {
 		KeyID: sampleKeyID, DisplayName: "payroll-prod", Hint: "Ab1",
 		ExpiresAt: expiry, AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
 	}
+	// The Rotation binding has a Grace period of 3 days.
+	deletedOn := expiry.Add(3 * 24 * time.Hour)
+	managedGrace := managed
+	managedGrace.DeletesAt = &deletedOn
 	headsUp := managed
 	headsUp.RotatesAt = &rotatesAt
 	headsUpSoon := managed
@@ -136,6 +140,9 @@ func samples() []sample {
 	}
 	deletedForced := deleted
 	deletedForced.Forced, deletedForced.ExpiresAt = true, &expiry
+	expiredEarlier := at(-3, -2)
+	deletedGrace := deleted
+	deletedGrace.ExpiresAt, deletedGrace.AfterExpiry = &expiredEarlier, true
 	alreadyGone := deleted
 	alreadyGone.DisplayName, alreadyGone.Hint, alreadyGone.ExpiresAt, alreadyGone.AlreadyGone = "", "", nil, true
 
@@ -425,6 +432,7 @@ func samples() []sample {
 		{"heads_up", KindHeadsUp, headsUp},
 		{"heads_up_soon", KindHeadsUp, headsUpSoon},
 		{"deletion_warning", KindDeletionWarning, managed},
+		{"deletion_warning_grace_period", KindDeletionWarning, managedGrace},
 		{"rotated", KindRotated, rotated},
 		{"rotated_undated", KindRotated, rotatedUndated},
 		{"rotated_late", KindRotated, rotatedLate},
@@ -442,6 +450,7 @@ func samples() []sample {
 			AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
 		}},
 		{"deleted", KindDeleted, deleted},
+		{"deleted_grace_period", KindDeleted, deletedGrace},
 		{"deleted_forced", KindDeleted, deletedForced},
 		{"deleted_already_gone", KindDeleted, alreadyGone},
 		{"deleted_in_entra", KindDeletedInEntra, DeletedInEntraData{

@@ -268,6 +268,7 @@ describe("claiming an app registration", () => {
       hint: null,
       startAt: null,
       endAt: null,
+      cleanupAt: null,
       managed: false,
       superseded: false,
       orphaned: false,

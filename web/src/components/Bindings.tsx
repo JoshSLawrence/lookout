@@ -44,7 +44,7 @@ import {
 import { bindingLabel } from "../bindingNames";
 import { blockedNote } from "../extraAddresses";
 import { keptUnregistered, keptVault, startingVault, vaultHost, vaultRequest } from "../keyVaults";
-import { describeExpiry, plural } from "../labels";
+import { describeExpiry, inGracePeriod, plural } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import {
   layer,
@@ -732,7 +732,11 @@ export function CleanupDialog({
         </Button>
       }
       title={`${label}?`}
-      description={`It’s deleted from ${app.displayName} in Entra now, before it expires. Anything still signing in with it stops working at once. This can’t be undone.`}
+      description={
+        inGracePeriod(s)
+          ? `It’s deleted from ${app.displayName} in Entra now, without waiting for its grace period. It has expired, so nothing can sign in with it. This can’t be undone.`
+          : `It’s deleted from ${app.displayName} in Entra now, before it expires. Anything still signing in with it stops working at once. This can’t be undone.`
+      }
       form={{
         label,
         onSubmit: () => {
@@ -1037,10 +1041,20 @@ export function DeleteBindingDialog({
   const stay = exemption ? "stay in Entra" : "stay in Entra and become unmanaged";
   const superseded = b.supersededClientSecrets.filter((s) => s.clientSecretId !== null);
   const earliest = superseded
-    .map((s) => s.endAt)
+    .map((s) => s.cleanupAt)
     .filter((at): at is string => at !== null)
     .sort()
     .at(0);
+  // With a grace period, that's days after it expires.
+  const waits = superseded.some((s) => s.cleanupAt !== s.endAt);
+  const one = superseded.length === 1;
+  const when = waits
+    ? one
+      ? "it once its grace period has passed"
+      : "them once their grace period has passed"
+    : one
+      ? "it when it expires"
+      : "them when they expire";
   const inLookout = listOf([
     "settings",
     ...(b.note.body ? ["its Note"] : []),
@@ -1085,17 +1099,15 @@ export function DeleteBindingDialog({
             term: plural(superseded.length, "superseded client secret"),
             detail: (
               <>
-                {superseded.length === 1 ? `It ${stays}.` : `They ${stay}.`} Lookout no longer
-                deletes {superseded.length === 1 ? "it when it expires" : "them when they expire"}
+                {one ? `It ${stays}.` : `They ${stay}.`} Lookout no longer deletes {when}
                 {earliest && (
                   <>
-                    , {superseded.length === 1 ? "on" : "the first on"} <Time at={earliest} />
+                    , {one ? "on" : "the first on"} <Time at={earliest} />
                   </>
                 )}
                 .
                 <small className="block text-xs text-fg-3">
-                  To have Lookout delete {superseded.length === 1 ? "it" : "them"} first, cancel and
-                  use Clean up.
+                  To have Lookout delete {one ? "it" : "them"} first, cancel and use Clean up.
                 </small>
               </>
             ),
@@ -1294,12 +1306,13 @@ export function EditBindingDialog({
   );
 }
 
-/** The four values a binding may override, in days, as people type them. */
+/** The five values a binding may override, in days, as people type them. */
 interface Days {
   lifetime: string;
   threshold: string;
   headsUp: string;
   deletionWarning: string;
+  gracePeriod: string;
 }
 
 const dayFields = [
@@ -1307,6 +1320,7 @@ const dayFields = [
   ["threshold", "rotationThresholdDays"],
   ["headsUp", "headsUpOffsetDays"],
   ["deletionWarning", "deletionWarningOffsetDays"],
+  ["gracePeriod", "gracePeriodDays"],
 ] as const;
 
 const wholeDays = /^\d{1,4}$/;
@@ -1331,6 +1345,7 @@ function inheritedValues(v: RotationValues): Record<keyof Days, Base> {
     threshold: base(v.rotationThresholdDays),
     headsUp: base(v.headsUpOffsetDays),
     deletionWarning: base(v.deletionWarningOffsetDays),
+    gracePeriod: base(v.gracePeriodDays),
   };
 }
 
@@ -1620,6 +1635,7 @@ function BindingForm({
     threshold: start("threshold", "rotationThresholdDays"),
     headsUp: start("headsUp", "headsUpOffsetDays"),
     deletionWarning: start("deletionWarning", "deletionWarningOffsetDays"),
+    gracePeriod: start("gracePeriod", "gracePeriodDays"),
   });
   const [recipients, setRecipients] = useState((binding?.extraRecipients ?? []).join(", "));
   const [note, setNote] = useState("");
@@ -1882,6 +1898,7 @@ function BindingForm({
         headsUp={row("headsUp", "headsUpOffsetDays")}
         threshold={row("threshold", "rotationThresholdDays")}
         deletionWarning={row("deletionWarning", "deletionWarningOffsetDays")}
+        gracePeriod={row("gracePeriod", "gracePeriodDays")}
       />
       <Field
         label="Extra addresses"

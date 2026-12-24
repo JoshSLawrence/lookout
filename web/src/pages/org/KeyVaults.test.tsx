@@ -165,6 +165,7 @@ const binding = (
     rotationThresholdDays: 30,
     headsUpOffsetDays: 40,
     deletionWarningOffsetDays: 15,
+    gracePeriodDays: 0,
   },
   currentClientSecret: {
     keyId: id(300 + n),
@@ -172,6 +173,7 @@ const binding = (
     displayName: `Lookout: ${name}-client-secret`,
     hint: "abc",
     endAt: "2099-04-02T09:00:00Z",
+    cleanupAt: null,
     addedAt: "2026-11-01T09:00:00Z",
     supersededAt: null,
     cleanupQueued: false,

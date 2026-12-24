@@ -380,6 +380,7 @@ func appRegistrationJSON(a entra.AppRegistration, rotation bindings.Counts) api.
 			// Never null: sqlc can't tell that an OR of two EXISTS isn't.
 			Managed:    cs.Managed != nil && *cs.Managed,
 			Superseded: cs.Superseded,
+			CleanupAt:  a.CleanupAt(cs),
 			Orphaned:   cs.Orphaned != nil && *cs.Orphaned,
 		}
 	}

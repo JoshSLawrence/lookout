@@ -5,7 +5,8 @@
 //     heads-up offset from its expiry, so its rotation, at the rotation
 //     threshold, is coming up.
 //   - Deletion warning: a superseded client secret is the binding's
-//     deletion-warning offset from its expiry, when cleanup deletes it.
+//     deletion-warning offset from its expiry. Cleanup deletes it then, or
+//     once its Grace period has passed since.
 //   - Expiry warning: an unmanaged client secret is one of the
 //     Organization's Expiry warning offsets from its expiry.
 //   - Expired: an unmanaged client secret has passed its expiry.
@@ -32,7 +33,7 @@
 //
 // Catch-up rule. An occurrence is due from its due time until the next
 // thing it warns about happens: for a Heads-up, the rotation; for a
-// Deletion warning, the cleanup at expiry; for an Expiry warning, the next
+// Deletion warning, the client secret's expiry; for an Expiry warning, the next
 // smaller offset's warning, or expiry; an Expired stays due. A worker that
 // was down fires what's still due when it's back, and skips a warning whose
 // whole window it missed rather than sending several at once. And nothing
@@ -246,6 +247,7 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]occurrence, error
 	headsUps, err := s.q.ListDueHeadsUps(ctx, dbq.ListDueHeadsUpsParams{
 		Now: now, CatchUpSecs: catchUp, MaxRows: MaxPerRun,
 		BuiltinHeadsUpDays: b.headsUp, BuiltinThresholdDays: b.threshold,
+		BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list due Heads-ups: %w", err)
@@ -256,13 +258,13 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]occurrence, error
 			bindingID: r.BindingID, role: "current", orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
 			appID: r.AppRegistrationID, appName: r.AppRegistrationName, teamID: r.TeamID, teamName: r.TeamName,
 			vault: r.VaultUri, secretName: r.KeyVaultSecretName, extra: r.ExtraRecipients,
-			keyID: r.KeyID, displayName: r.DisplayName, hint: r.Hint, endAt: r.EndAt, rotatesAt: &rotatesAt,
+			keyID: r.KeyID, displayName: r.DisplayName, hint: r.Hint, endAt: r.EndAt, deletesAt: r.DeletesAt, rotatesAt: &rotatesAt,
 		}))
 	}
 
 	warnings, err := s.q.ListDueDeletionWarnings(ctx, dbq.ListDueDeletionWarningsParams{
 		Now: now, CatchUpSecs: catchUp, MaxRows: MaxPerRun,
-		BuiltinDeletionWarningDays: b.deletionWarning,
+		BuiltinDeletionWarningDays: b.deletionWarning, BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list due Deletion warnings: %w", err)
@@ -272,7 +274,7 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]occurrence, error
 			bindingID: r.BindingID, role: "superseded", orgID: r.OrganizationID, orgName: r.OrganizationName, orgSlug: r.OrganizationSlug,
 			appID: r.AppRegistrationID, appName: r.AppRegistrationName, teamID: r.TeamID, teamName: r.TeamName,
 			vault: r.VaultUri, secretName: r.KeyVaultSecretName, extra: r.ExtraRecipients,
-			keyID: r.KeyID, displayName: r.DisplayName, hint: r.Hint, endAt: r.EndAt,
+			keyID: r.KeyID, displayName: r.DisplayName, hint: r.Hint, endAt: r.EndAt, deletesAt: r.DeletesAt,
 		}))
 	}
 
@@ -363,10 +365,17 @@ type managedRow struct {
 	keyID             uuid.UUID
 	displayName, hint *string
 	endAt             time.Time
-	rotatesAt         *time.Time
+	// deletesAt is when cleanup deletes it, once it's superseded: at endAt,
+	// or its Grace period later.
+	deletesAt time.Time
+	rotatesAt *time.Time
 }
 
 func (s *Scheduler) managed(kind notify.Kind, offset int32, dueAt time.Time, r managedRow) occurrence {
+	var deletesAt *time.Time
+	if r.deletesAt.After(r.endAt) {
+		deletesAt = &r.deletesAt
+	}
 	return occurrence{
 		orgID: r.orgID, appID: r.appID, keyID: r.keyID, kind: kind, offsetDays: offset, dueAt: dueAt,
 		binding: &r.bindingID, role: r.role,
@@ -377,7 +386,7 @@ func (s *Scheduler) managed(kind notify.Kind, offset int32, dueAt time.Time, r m
 				OrganizationName: r.orgName, TeamName: deref(r.teamName), AppRegistrationName: r.appName,
 				VaultURI: r.vault, KeyVaultSecretName: r.secretName,
 				KeyID: r.keyID.String(), DisplayName: deref(r.displayName), Hint: deref(r.hint),
-				ExpiresAt: r.endAt, RotatesAt: r.rotatesAt, AppRegistrationURL: s.appRegistrationURL(r.orgSlug, r.appID),
+				ExpiresAt: r.endAt, DeletesAt: deletesAt, RotatesAt: r.rotatesAt, AppRegistrationURL: s.appRegistrationURL(r.orgSlug, r.appID),
 				RotationBindingURL: s.bindingURL(r.orgSlug, r.appID, r.bindingID),
 			},
 		},

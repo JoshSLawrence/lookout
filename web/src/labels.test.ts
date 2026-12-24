@@ -11,6 +11,7 @@ import {
   deliveryReasonLabel,
   describeAgo,
   describeCleanup,
+  inGracePeriod,
   describeDigestSchedule,
   describeExpiry,
   eventKindLabel,
@@ -111,6 +112,13 @@ describe("describeCleanup", () => {
     expect(describeCleanup(at(3 * HOUR), now)).toBe("Cleanup in 3 hours");
     expect(describeCleanup(at(-HOUR), now)).toBe("Cleanup due");
   });
+
+  it("knows one that has expired and waits for its grace period", () => {
+    expect(inGracePeriod({ endAt: at(-DAY), cleanupAt: at(2 * DAY) }, now)).toBe(true);
+    expect(inGracePeriod({ endAt: at(DAY), cleanupAt: at(4 * DAY) }, now)).toBe(false);
+    // With no grace period, it's only due.
+    expect(inGracePeriod({ endAt: at(-HOUR), cleanupAt: at(-HOUR) }, now)).toBe(false);
+  });
 });
 
 describe("clientSecretBadge", () => {
@@ -121,6 +129,7 @@ describe("clientSecretBadge", () => {
     hint: "abc",
     startAt: null,
     endAt: null,
+    cleanupAt: null,
     managed: false,
     superseded: false,
     orphaned: false,

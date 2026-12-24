@@ -168,6 +168,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
         rotationThresholdDays: false,
         headsUpOffsetDays: false,
         deletionWarningOffsetDays: false,
+        gracePeriodDays: false,
       },
       version: 0,
     });

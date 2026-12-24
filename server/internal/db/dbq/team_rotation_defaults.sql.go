@@ -22,14 +22,17 @@ UPDATE team_rotation_defaults SET
     heads_up_offset_locked = heads_up_offset_locked AND NOT $3::boolean,
     deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE deletion_warning_offset_days END,
     deletion_warning_offset_locked = deletion_warning_offset_locked AND NOT $4::boolean,
+    grace_period_days = CASE WHEN $5::boolean THEN NULL ELSE grace_period_days END,
+    grace_period_locked = grace_period_locked AND NOT $5::boolean,
     version = version + 1,
-    updated_by = $5,
+    updated_by = $6,
     updated_at = now()
-WHERE organization_id = $6
+WHERE organization_id = $7
   AND (($1::boolean AND lifetime_days IS NOT NULL)
     OR ($2::boolean AND rotation_threshold_days IS NOT NULL)
     OR ($3::boolean AND heads_up_offset_days IS NOT NULL)
-    OR ($4::boolean AND deletion_warning_offset_days IS NOT NULL))
+    OR ($4::boolean AND deletion_warning_offset_days IS NOT NULL)
+    OR ($5::boolean AND grace_period_days IS NOT NULL))
 `
 
 type ClearLockedTeamDefaultsParams struct {
@@ -37,6 +40,7 @@ type ClearLockedTeamDefaultsParams struct {
 	RotationThresholdLocked     bool
 	HeadsUpOffsetLocked         bool
 	DeletionWarningOffsetLocked bool
+	GracePeriodLocked           bool
 	UpdatedBy                   *uuid.UUID
 	OrganizationID              uuid.UUID
 }
@@ -51,6 +55,7 @@ func (q *Queries) ClearLockedTeamDefaults(ctx context.Context, arg ClearLockedTe
 		arg.RotationThresholdLocked,
 		arg.HeadsUpOffsetLocked,
 		arg.DeletionWarningOffsetLocked,
+		arg.GracePeriodLocked,
 		arg.UpdatedBy,
 		arg.OrganizationID,
 	)
@@ -88,14 +93,16 @@ UPDATE rotation_bindings b SET
     lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE b.lifetime_days END,
     rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE b.rotation_threshold_days END,
     heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE b.heads_up_offset_days END,
-    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE b.deletion_warning_offset_days END
+    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE b.deletion_warning_offset_days END,
+    grace_period_days = CASE WHEN $5::boolean THEN NULL ELSE b.grace_period_days END
 FROM claims c
 WHERE c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
-  AND b.organization_id = $5 AND c.team_id = $6
+  AND b.organization_id = $6 AND c.team_id = $7
   AND (($1::boolean AND b.lifetime_days IS NOT NULL)
     OR ($2::boolean AND b.rotation_threshold_days IS NOT NULL)
     OR ($3::boolean AND b.heads_up_offset_days IS NOT NULL)
-    OR ($4::boolean AND b.deletion_warning_offset_days IS NOT NULL))
+    OR ($4::boolean AND b.deletion_warning_offset_days IS NOT NULL)
+    OR ($5::boolean AND b.grace_period_days IS NOT NULL))
 `
 
 type ClearTeamLockedBindingOverridesParams struct {
@@ -103,6 +110,7 @@ type ClearTeamLockedBindingOverridesParams struct {
 	RotationThresholdLocked     bool
 	HeadsUpOffsetLocked         bool
 	DeletionWarningOffsetLocked bool
+	GracePeriodLocked           bool
 	OrganizationID              uuid.UUID
 	TeamID                      uuid.UUID
 }
@@ -117,6 +125,7 @@ func (q *Queries) ClearTeamLockedBindingOverrides(ctx context.Context, arg Clear
 		arg.RotationThresholdLocked,
 		arg.HeadsUpOffsetLocked,
 		arg.DeletionWarningOffsetLocked,
+		arg.GracePeriodLocked,
 		arg.OrganizationID,
 		arg.TeamID,
 	)
@@ -128,7 +137,7 @@ func (q *Queries) ClearTeamLockedBindingOverrides(ctx context.Context, arg Clear
 
 const getTeamRotationDefaults = `-- name: GetTeamRotationDefaults :one
 
-SELECT r.team_id, r.organization_id, r.lifetime_days, r.lifetime_locked, r.rotation_threshold_days, r.rotation_threshold_locked, r.heads_up_offset_days, r.heads_up_offset_locked, r.deletion_warning_offset_days, r.deletion_warning_offset_locked, r.registered_vault_id, r.vault_uri, r.vault_locked, r.version, r.updated_by, r.updated_at, tm.name AS team_name, a.display_name AS updated_by_name,
+SELECT r.team_id, r.organization_id, r.lifetime_days, r.lifetime_locked, r.rotation_threshold_days, r.rotation_threshold_locked, r.heads_up_offset_days, r.heads_up_offset_locked, r.deletion_warning_offset_days, r.deletion_warning_offset_locked, r.registered_vault_id, r.vault_uri, r.vault_locked, r.version, r.updated_by, r.updated_at, r.grace_period_days, r.grace_period_locked, tm.name AS team_name, a.display_name AS updated_by_name,
     v.name AS registered_vault_name, v.vault_uri AS registered_vault_uri
 FROM team_rotation_defaults r
 JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
@@ -159,6 +168,8 @@ type GetTeamRotationDefaultsRow struct {
 	Version                     int32
 	UpdatedBy                   *uuid.UUID
 	UpdatedAt                   time.Time
+	GracePeriodDays             *int32
+	GracePeriodLocked           bool
 	TeamName                    string
 	UpdatedByName               *string
 	RegisteredVaultName         *string
@@ -191,6 +202,8 @@ func (q *Queries) GetTeamRotationDefaults(ctx context.Context, arg GetTeamRotati
 		&i.Version,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.GracePeriodDays,
+		&i.GracePeriodLocked,
 		&i.TeamName,
 		&i.UpdatedByName,
 		&i.RegisteredVaultName,
@@ -206,6 +219,7 @@ INSERT INTO team_rotation_defaults (
     rotation_threshold_days, rotation_threshold_locked,
     heads_up_offset_days, heads_up_offset_locked,
     deletion_warning_offset_days, deletion_warning_offset_locked,
+    grace_period_days, grace_period_locked,
     registered_vault_id, vault_uri, vault_locked,
     version, updated_by
 ) VALUES (
@@ -214,11 +228,12 @@ INSERT INTO team_rotation_defaults (
     $5::integer, $6,
     $7::integer, $8,
     $9::integer, $10,
-    $11::uuid, $12::text, $13,
-    1, $14
+    $11::integer, $12,
+    $13::uuid, $14::text, $15,
+    1, $16
 )
 ON CONFLICT (team_id) DO NOTHING
-RETURNING team_id, organization_id, lifetime_days, lifetime_locked, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, registered_vault_id, vault_uri, vault_locked, version, updated_by, updated_at
+RETURNING team_id, organization_id, lifetime_days, lifetime_locked, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, registered_vault_id, vault_uri, vault_locked, version, updated_by, updated_at, grace_period_days, grace_period_locked
 `
 
 type InsertTeamRotationDefaultsParams struct {
@@ -232,6 +247,8 @@ type InsertTeamRotationDefaultsParams struct {
 	HeadsUpOffsetLocked         bool
 	DeletionWarningOffsetDays   *int32
 	DeletionWarningOffsetLocked bool
+	GracePeriodDays             *int32
+	GracePeriodLocked           bool
 	RegisteredVaultID           *uuid.UUID
 	VaultUri                    *string
 	VaultLocked                 bool
@@ -252,6 +269,8 @@ func (q *Queries) InsertTeamRotationDefaults(ctx context.Context, arg InsertTeam
 		arg.HeadsUpOffsetLocked,
 		arg.DeletionWarningOffsetDays,
 		arg.DeletionWarningOffsetLocked,
+		arg.GracePeriodDays,
+		arg.GracePeriodLocked,
 		arg.RegisteredVaultID,
 		arg.VaultUri,
 		arg.VaultLocked,
@@ -275,6 +294,8 @@ func (q *Queries) InsertTeamRotationDefaults(ctx context.Context, arg InsertTeam
 		&i.Version,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.GracePeriodDays,
+		&i.GracePeriodLocked,
 	)
 	return i, err
 }
@@ -330,11 +351,12 @@ CROSS JOIN LATERAL (VALUES
     ('lifetimeDays', b.lifetime_days),
     ('rotationThresholdDays', b.rotation_threshold_days),
     ('headsUpOffsetDays', b.heads_up_offset_days),
-    ('deletionWarningOffsetDays', b.deletion_warning_offset_days)
+    ('deletionWarningOffsetDays', b.deletion_warning_offset_days),
+    ('gracePeriodDays', b.grace_period_days)
 ) f (field, days)
 WHERE b.organization_id = $1 AND a.team_id = $2 AND f.days IS NOT NULL
 ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name,
-    array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field)
+    array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays', 'gracePeriodDays'], field)
 `
 
 type ListTeamBindingOverridesParams struct {
@@ -440,10 +462,11 @@ CROSS JOIN LATERAL (VALUES
     ('lifetimeDays', r.lifetime_days, r.lifetime_locked),
     ('rotationThresholdDays', r.rotation_threshold_days, r.rotation_threshold_locked),
     ('headsUpOffsetDays', r.heads_up_offset_days, r.heads_up_offset_locked),
-    ('deletionWarningOffsetDays', r.deletion_warning_offset_days, r.deletion_warning_offset_locked)
+    ('deletionWarningOffsetDays', r.deletion_warning_offset_days, r.deletion_warning_offset_locked),
+    ('gracePeriodDays', r.grace_period_days, r.grace_period_locked)
 ) f (field, days, locked)
 WHERE r.organization_id = $1 AND f.days IS NOT NULL
-ORDER BY lower(tm.name), tm.id, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field)
+ORDER BY lower(tm.name), tm.id, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays', 'gracePeriodDays'], field)
 `
 
 type ListTeamDefaultValuesRow struct {
@@ -686,14 +709,16 @@ UPDATE team_rotation_defaults SET
     heads_up_offset_locked = $6,
     deletion_warning_offset_days = $7::integer,
     deletion_warning_offset_locked = $8,
-    registered_vault_id = $9::uuid,
-    vault_uri = $10::text,
-    vault_locked = $11,
+    grace_period_days = $9::integer,
+    grace_period_locked = $10,
+    registered_vault_id = $11::uuid,
+    vault_uri = $12::text,
+    vault_locked = $13,
     version = version + 1,
-    updated_by = $12,
+    updated_by = $14,
     updated_at = now()
-WHERE organization_id = $13 AND team_id = $14 AND version = $15
-RETURNING team_id, organization_id, lifetime_days, lifetime_locked, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, registered_vault_id, vault_uri, vault_locked, version, updated_by, updated_at
+WHERE organization_id = $15 AND team_id = $16 AND version = $17
+RETURNING team_id, organization_id, lifetime_days, lifetime_locked, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, registered_vault_id, vault_uri, vault_locked, version, updated_by, updated_at, grace_period_days, grace_period_locked
 `
 
 type UpdateTeamRotationDefaultsParams struct {
@@ -705,6 +730,8 @@ type UpdateTeamRotationDefaultsParams struct {
 	HeadsUpOffsetLocked         bool
 	DeletionWarningOffsetDays   *int32
 	DeletionWarningOffsetLocked bool
+	GracePeriodDays             *int32
+	GracePeriodLocked           bool
 	RegisteredVaultID           *uuid.UUID
 	VaultUri                    *string
 	VaultLocked                 bool
@@ -727,6 +754,8 @@ func (q *Queries) UpdateTeamRotationDefaults(ctx context.Context, arg UpdateTeam
 		arg.HeadsUpOffsetLocked,
 		arg.DeletionWarningOffsetDays,
 		arg.DeletionWarningOffsetLocked,
+		arg.GracePeriodDays,
+		arg.GracePeriodLocked,
 		arg.RegisteredVaultID,
 		arg.VaultUri,
 		arg.VaultLocked,
@@ -753,6 +782,8 @@ func (q *Queries) UpdateTeamRotationDefaults(ctx context.Context, arg UpdateTeam
 		&i.Version,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.GracePeriodDays,
+		&i.GracePeriodLocked,
 	)
 	return i, err
 }

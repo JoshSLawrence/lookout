@@ -27,6 +27,7 @@ import {
   AppRegistrationBadges,
   ClientSecretBadge,
   ClientSecretExpiry,
+  ExpiryMoment,
   ExpiryPill,
   OrphanedPill,
 } from "../../components/AppRegistrationParts";
@@ -869,18 +870,15 @@ const clampedError = "mt-0.5 line-clamp-2 text-xs [overflow-wrap:anywhere]";
 
 /**
  * When a client secret expires: its pill, and the moment beneath it. A
- * superseded one says when it's cleaned up, which is when it expires.
+ * superseded one's pill says when it's cleaned up.
  */
 function SecretExpiry({ secret, role }: { secret: ClientSecret; role?: BindingRole }) {
   const superseded = role ? role.superseded : secret.superseded;
+  const cleanupAt = role ? role.secret.cleanupAt : secret.cleanupAt;
   return (
     <>
-      <ClientSecretExpiry secret={{ ...secret, superseded }} className="inline-flex" />
-      {secret.endAt && (
-        <div className="mt-0.5 text-xs whitespace-nowrap text-fg-3">
-          <Time at={secret.endAt} />
-        </div>
-      )}
+      <ClientSecretExpiry secret={{ ...secret, superseded, cleanupAt }} className="inline-flex" />
+      <ExpiryMoment secret={{ ...secret, cleanupAt }} />
     </>
   );
 }

@@ -259,7 +259,10 @@ type AppRegistration struct {
 	// Exempt says so.
 	Exemptions    []dbq.ListExemptionsOfRow
 	ClientSecrets []dbq.ClientSecretView
-	Certificates  []dbq.Certificate
+	// GracePeriods are how many days after each of its Rotation bindings'
+	// superseded client secrets expires cleanup deletes it, by key ID.
+	GracePeriods map[uuid.UUID]int
+	Certificates []dbq.Certificate
 }
 
 // AppRegistrationPage is one page of the master list.
@@ -1048,6 +1051,18 @@ func (s *Service) AppRegistrationIn(ctx context.Context, db dbq.DBTX, m tenancy.
 	return a, nil
 }
 
+// CleanupAt is when cleanup deletes one of the app registration's client
+// secrets, if it's superseded: when it expires, or, for a Rotation
+// binding's, its Grace period later. Nil for any other, and for one with no
+// expiry.
+func (a AppRegistration) CleanupAt(cs dbq.ClientSecretView) *time.Time {
+	if !cs.Superseded || cs.EndAt == nil {
+		return nil
+	}
+	at := rotationpolicy.CleanupAt(*cs.EndAt, a.GracePeriods[cs.KeyID])
+	return &at
+}
+
 // withCredentials adds each app registration's client secrets and
 // certificates, read through q, and its status as of now.
 func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistrationView, now time.Time) ([]AppRegistration, error) {
@@ -1058,6 +1073,12 @@ func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistra
 	secrets, err := q.ListClientSecretsOf(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list client secrets: %w", err)
+	}
+	gracePeriods, err := q.ListGracePeriodsOf(ctx, dbq.ListGracePeriodsOfParams{
+		AppRegistrationIds: ids, BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the Grace periods of superseded client secrets: %w", err)
 	}
 	exemptions, err := q.ListExemptionsOf(ctx, ids)
 	if err != nil {
@@ -1083,6 +1104,13 @@ func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistra
 	for _, cs := range secrets {
 		bySecret[cs.AppRegistrationID] = append(bySecret[cs.AppRegistrationID], cs)
 	}
+	byGracePeriod := map[uuid.UUID]map[uuid.UUID]int{}
+	for _, g := range gracePeriods {
+		if byGracePeriod[g.AppRegistrationID] == nil {
+			byGracePeriod[g.AppRegistrationID] = map[uuid.UUID]int{}
+		}
+		byGracePeriod[g.AppRegistrationID][g.KeyID] = int(g.GracePeriodDays)
+	}
 	byCert := map[uuid.UUID][]dbq.Certificate{}
 	for _, c := range certs {
 		byCert[c.AppRegistrationID] = append(byCert[c.AppRegistrationID], c)
@@ -1090,7 +1118,7 @@ func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistra
 	out := make([]AppRegistration, len(rows))
 	for i, r := range rows {
 		out[i] = AppRegistration{
-			AppRegistrationView: r, ClientSecrets: bySecret[r.ID], Certificates: byCert[r.ID], Exemptions: byExemption[r.ID],
+			AppRegistrationView: r, ClientSecrets: bySecret[r.ID], GracePeriods: byGracePeriod[r.ID], Certificates: byCert[r.ID], Exemptions: byExemption[r.ID],
 		}
 		own := len(out[i].Exemptions) > 0 && out[i].Exemptions[0].KeyID == nil
 		var n ManagementCounts

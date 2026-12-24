@@ -29,6 +29,9 @@ export const MIN_LIFETIME_DAYS = 7;
 /** Bounds every notification offset. */
 export const MAX_OFFSET_DAYS = MAX_LIFETIME_DAYS;
 
+/** The longest Grace period: how many days after a superseded client secret expires Lookout deletes it. */
+export const MAX_GRACE_PERIOD_DAYS = 7;
+
 /**
  * The Organization defaults these rules check: all of them but the sync
  * intervals, which aren't about rotation.
@@ -45,6 +48,7 @@ export function builtinDefaults(): OrganizationDefaults {
     rotationThreshold: { days: 30, locked: false },
     headsUpOffset: { days: 40, locked: false },
     deletionWarningOffset: { days: 15, locked: false },
+    gracePeriod: { days: 0, locked: false },
     unmanagedExpiryWarningOffsets: { days: [30, 14, 7] },
     syncIntervalSeconds: 60,
     listSyncIntervalSeconds: 300,
@@ -106,11 +110,12 @@ export interface Overrides {
   rotationThresholdDays?: number;
   headsUpOffsetDays?: number;
   deletionWarningOffsetDays?: number;
+  gracePeriodDays?: number;
 }
 
 /**
  * A Team's defaults for its Rotation bindings: its own value of each of the
- * four, missing to follow the Organization default, and which of them it
+ * five, missing to follow the Organization default, and which of them it
  * Locks. A Lock holds only a value the Team sets.
  */
 export interface TeamDefaults extends Overrides {
@@ -121,6 +126,7 @@ export interface TeamDefaults extends Overrides {
     rotationThresholdDays?: boolean;
     headsUpOffsetDays?: boolean;
     deletionWarningOffsetDays?: boolean;
+    gracePeriodDays?: boolean;
   };
 }
 
@@ -130,6 +136,7 @@ export interface Effective {
   rotationThresholdDays: number;
   headsUpOffsetDays: number;
   deletionWarningOffsetDays: number;
+  gracePeriodDays: number;
 }
 
 interface FieldNames {
@@ -137,6 +144,7 @@ interface FieldNames {
   threshold: string;
   headsUp: string;
   deletionWarning: string;
+  gracePeriod: string;
 }
 
 const defaultsFields: FieldNames = {
@@ -144,6 +152,7 @@ const defaultsFields: FieldNames = {
   threshold: "rotationThreshold.days",
   headsUp: "headsUpOffset.days",
   deletionWarning: "deletionWarningOffset.days",
+  gracePeriod: "gracePeriod.days",
 };
 
 const overrideFields: FieldNames = {
@@ -151,6 +160,7 @@ const overrideFields: FieldNames = {
   threshold: "rotationThresholdDays",
   headsUp: "headsUpOffsetDays",
   deletionWarning: "deletionWarningOffsetDays",
+  gracePeriod: "gracePeriodDays",
 };
 
 export const MAX_LIFETIME_FIELD = "lifetime.maxDays";
@@ -336,7 +346,7 @@ export function policyCaps(d: RotationDefaults, policies: readonly TenantPolicy[
   const limitsInOrder = [...byLimit.entries()].sort(([a], [b]) => a - b);
   const lifetime = d.lifetime.days;
   for (const [limit, ps] of limitsInOrder) {
-    if (lifetime <= limit) continue;
+    if (!inLifetimeRange(lifetime) || lifetime <= limit) continue;
     const days = `a Lifetime of ${String(lifetime)} days`;
     caps.push(
       capOf(
@@ -371,7 +381,7 @@ export function policyCaps(d: RotationDefaults, policies: readonly TenantPolicy[
 }
 
 /**
- * The rule for which value a Rotation binding uses, for one of the four:
+ * The rule for which value a Rotation binding uses, for one of the five:
  * the first that applies of the Organization default, Locked; the Team
  * default, Locked; the binding's own value; the Team default; the
  * Organization default. binding_policy_view and rotationpolicy.Layer give
@@ -416,6 +426,12 @@ export function layer(d: RotationDefaults, t: TeamDefaults, o: Overrides): Rotat
       t.locked?.deletionWarningOffsetDays === true,
       o.deletionWarningOffsetDays,
     ),
+    gracePeriodDays: pick(
+      d.gracePeriod,
+      t.gracePeriodDays,
+      t.locked?.gracePeriodDays === true,
+      o.gracePeriodDays,
+    ),
   };
 }
 
@@ -426,6 +442,7 @@ export function effectiveOfValues(v: RotationValues): Effective {
     rotationThresholdDays: v.rotationThresholdDays.days,
     headsUpOffsetDays: v.headsUpOffsetDays.days,
     deletionWarningOffsetDays: v.deletionWarningOffsetDays.days,
+    gracePeriodDays: v.gracePeriodDays.days,
   };
 }
 
@@ -473,11 +490,13 @@ export function resolveTeam(
       values.deletionWarningOffsetDays,
       o.deletionWarningOffsetDays,
     ],
+    [f.gracePeriod, "Grace period", values.gracePeriodDays, o.gracePeriodDays],
   ];
   for (const [field, name, value, override] of settings) {
     if (override === undefined || value.lockedBy === null || override === value.days) continue;
     const days = plural(value.days, "day");
-    const before = field === f.lifetime ? "" : " before expiry";
+    const when =
+      field === f.lifetime ? "" : field === f.gracePeriod ? " after expiry" : " before expiry";
     const [who, ask] =
       value.lockedBy === "team"
         ? [teamName(t), "ask a Team owner to unlock it"]
@@ -485,7 +504,7 @@ export function resolveTeam(
     v.push({
       field,
       rule: "locked",
-      message: `${who} lock the ${name} to ${days}${before}. Leave it at ${days}, or ${ask}.`,
+      message: `${who} lock the ${name} to ${days}${when}. Leave it at ${days}, or ${ask}.`,
     });
   }
 
@@ -525,6 +544,7 @@ export function validateTeamDefaults(
       [f.threshold, d.rotationThreshold, t.rotationThresholdDays],
       [f.headsUp, d.headsUpOffset, t.headsUpOffsetDays],
       [f.deletionWarning, d.deletionWarningOffset, t.deletionWarningOffsetDays],
+      [f.gracePeriod, d.gracePeriod, t.gracePeriodDays],
     ] as const
   ).flatMap(([field, org, own]) =>
     org.locked && own !== undefined && own !== org.days ? [field] : [],
@@ -569,6 +589,13 @@ export function validateTeamDefaults(
       d.deletionWarningOffset.locked,
       t.deletionWarningOffsetDays,
     ],
+    [
+      f.gracePeriod,
+      "Grace period",
+      t.locked?.gracePeriodDays,
+      d.gracePeriod.locked,
+      t.gracePeriodDays,
+    ],
   ] as const;
   for (const [field, name, locked, orgLocked, own] of locks) {
     if (locked === true && !orgLocked && own === undefined) {
@@ -605,6 +632,7 @@ function effectiveOf(d: RotationDefaults): Effective {
     rotationThresholdDays: d.rotationThreshold.days,
     headsUpOffsetDays: d.headsUpOffset.days,
     deletionWarningOffsetDays: d.deletionWarningOffset.days,
+    gracePeriodDays: d.gracePeriod.days,
   };
 }
 
@@ -673,7 +701,7 @@ function checkValues(
   const longest = Math.min(c.maxLifetime, strictest(policies) ?? c.maxLifetime);
   for (const p of policies) {
     const limit = p.maxPasswordLifetimeDays;
-    if (limit === undefined || lifetime <= limit) continue;
+    if (limit === undefined || !validLifetime || lifetime <= limit) continue;
     v.push({
       field: f.lifetime,
       rule: "lifetime_policy_cap",
@@ -700,6 +728,13 @@ function checkValues(
         rule: "days_positive",
         message: `The ${name} must be at least 1 day before expiry.`,
       });
+  }
+  if (e.gracePeriodDays < 0 || e.gracePeriodDays > MAX_GRACE_PERIOD_DAYS) {
+    v.push({
+      field: f.gracePeriod,
+      rule: "grace_period_range",
+      message: `The Grace period must be 0 to ${n(MAX_GRACE_PERIOD_DAYS)} days after expiry.`,
+    });
   }
 
   // A longer Lifetime is a fix only if one that would do is longer than

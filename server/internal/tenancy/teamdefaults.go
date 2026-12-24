@@ -316,10 +316,12 @@ func teamDefaultsOf(r dbq.GetTeamRotationDefaultsRow) rotationpolicy.TeamDefault
 		Overrides: rotationpolicy.Overrides{
 			LifetimeDays: intPtr(r.LifetimeDays), RotationThresholdDays: intPtr(r.RotationThresholdDays),
 			HeadsUpOffsetDays: intPtr(r.HeadsUpOffsetDays), DeletionWarningOffsetDays: intPtr(r.DeletionWarningOffsetDays),
+			GracePeriodDays: intPtr(r.GracePeriodDays),
 		},
 		Locked: rotationpolicy.TeamLocks{
 			LifetimeDays: r.LifetimeLocked, RotationThresholdDays: r.RotationThresholdLocked,
 			HeadsUpOffsetDays: r.HeadsUpOffsetLocked, DeletionWarningOffsetDays: r.DeletionWarningOffsetLocked,
+			GracePeriodDays: r.GracePeriodLocked,
 		},
 	}
 }
@@ -328,7 +330,7 @@ func teamDefaultsOf(r dbq.GetTeamRotationDefaultsRow) rotationpolicy.TeamDefault
 // fails with ErrTeamDefaultsChanged if that's no longer the current one.
 func saveTeamDefaults(ctx context.Context, q *dbq.Queries, m Membership, teamID uuid.UUID, t rotationpolicy.TeamDefaults,
 	vault *TeamVault, vaultLocked bool, version int) error {
-	days, err := int32Ptrs(t.LifetimeDays, t.RotationThresholdDays, t.HeadsUpOffsetDays, t.DeletionWarningOffsetDays)
+	days, err := int32Ptrs(t.LifetimeDays, t.RotationThresholdDays, t.HeadsUpOffsetDays, t.DeletionWarningOffsetDays, t.GracePeriodDays)
 	if err != nil {
 		return err
 	}
@@ -348,6 +350,7 @@ func saveTeamDefaults(ctx context.Context, q *dbq.Queries, m Membership, teamID 
 			RotationThresholdDays: days[1], RotationThresholdLocked: t.Locked.RotationThresholdDays,
 			HeadsUpOffsetDays: days[2], HeadsUpOffsetLocked: t.Locked.HeadsUpOffsetDays,
 			DeletionWarningOffsetDays: days[3], DeletionWarningOffsetLocked: t.Locked.DeletionWarningOffsetDays,
+			GracePeriodDays: days[4], GracePeriodLocked: t.Locked.GracePeriodDays,
 			RegisteredVaultID: registered, VaultUri: uri, VaultLocked: vaultLocked,
 			UpdatedBy: &m.AccountID,
 		})
@@ -362,6 +365,7 @@ func saveTeamDefaults(ctx context.Context, q *dbq.Queries, m Membership, teamID 
 			RotationThresholdDays: days[1], RotationThresholdLocked: t.Locked.RotationThresholdDays,
 			HeadsUpOffsetDays: days[2], HeadsUpOffsetLocked: t.Locked.HeadsUpOffsetDays,
 			DeletionWarningOffsetDays: days[3], DeletionWarningOffsetLocked: t.Locked.DeletionWarningOffsetDays,
+			GracePeriodDays: days[4], GracePeriodLocked: t.Locked.GracePeriodDays,
 			RegisteredVaultID: registered, VaultUri: uri, VaultLocked: vaultLocked,
 			UpdatedBy: &m.AccountID,
 		})
@@ -490,6 +494,7 @@ func clearTeamLockedOverrides(ctx context.Context, q *dbq.Queries, orgID, teamID
 		OrganizationID: orgID, TeamID: teamID,
 		LifetimeLocked: l.LifetimeDays, RotationThresholdLocked: l.RotationThresholdDays,
 		HeadsUpOffsetLocked: l.HeadsUpOffsetDays, DeletionWarningOffsetLocked: l.DeletionWarningOffsetDays,
+		GracePeriodLocked: l.GracePeriodDays,
 	}); err != nil {
 		return nil, fmt.Errorf("clear the Team's Rotation bindings' overrides of its Locked defaults: %w", err)
 	}
@@ -507,6 +512,8 @@ func teamLocks(l rotationpolicy.TeamLocks, field string) bool {
 		return l.HeadsUpOffsetDays
 	case FieldDeletionWarning:
 		return l.DeletionWarningOffsetDays
+	case FieldGracePeriod:
+		return l.GracePeriodDays
 	}
 	return false
 }
@@ -520,6 +527,7 @@ type teamValues struct {
 	RotationThresholdDays     *int                     `json:"rotationThresholdDays"`
 	HeadsUpOffsetDays         *int                     `json:"headsUpOffsetDays"`
 	DeletionWarningOffsetDays *int                     `json:"deletionWarningOffsetDays"`
+	GracePeriodDays           *int                     `json:"gracePeriodDays"`
 	Locked                    rotationpolicy.TeamLocks `json:"locked"`
 	Vault                     *teamVaultValue          `json:"vault,omitempty"`
 	VaultLocked               bool                     `json:"vaultLocked,omitempty"`
@@ -547,14 +555,16 @@ func teamValuesJSON(t rotationpolicy.TeamDefaults, vault *TeamVault, vaultLocked
 	return teamValues{
 		LifetimeDays: t.LifetimeDays, RotationThresholdDays: t.RotationThresholdDays,
 		HeadsUpOffsetDays: t.HeadsUpOffsetDays, DeletionWarningOffsetDays: t.DeletionWarningOffsetDays,
-		Locked: t.Locked, Vault: teamVaultJSON(vault), VaultLocked: vaultLocked,
+		GracePeriodDays: t.GracePeriodDays,
+		Locked:          t.Locked, Vault: teamVaultJSON(vault), VaultLocked: vaultLocked,
 	}
 }
 
 // sameOverrides reports whether a and b set the same values.
 func sameOverrides(a, b rotationpolicy.Overrides) bool {
 	return samePtr(a.LifetimeDays, b.LifetimeDays) && samePtr(a.RotationThresholdDays, b.RotationThresholdDays) &&
-		samePtr(a.HeadsUpOffsetDays, b.HeadsUpOffsetDays) && samePtr(a.DeletionWarningOffsetDays, b.DeletionWarningOffsetDays)
+		samePtr(a.HeadsUpOffsetDays, b.HeadsUpOffsetDays) && samePtr(a.DeletionWarningOffsetDays, b.DeletionWarningOffsetDays) &&
+		samePtr(a.GracePeriodDays, b.GracePeriodDays)
 }
 
 func samePtr(a, b *int) bool {

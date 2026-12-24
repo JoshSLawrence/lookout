@@ -1616,14 +1616,24 @@ export function describeExpiry(endAt: string | null | undefined, now = Date.now(
 }
 
 /**
- * When a superseded client secret is cleaned up, which is when it expires:
- * "Cleanup in 12 days", or "Cleanup due" once it has expired. It's
- * expected, so it isn't a warning.
+ * When a superseded client secret is cleaned up, once it has expired and its
+ * grace period has passed: "Cleanup in 12 days", or "Cleanup due" from then.
+ * It's expected, so it isn't a warning.
  */
-export function describeCleanup(endAt: string | null | undefined, now = Date.now()): string {
-  if (!endAt) return "No expiry, so no cleanup";
-  const ms = new Date(endAt).getTime() - now;
+export function describeCleanup(cleanupAt: string | null | undefined, now = Date.now()): string {
+  if (!cleanupAt) return "No expiry, so no cleanup";
+  const ms = new Date(cleanupAt).getTime() - now;
   return ms <= 0 ? "Cleanup due" : `Cleanup in ${describeSpan(ms)}`;
+}
+
+/** Whether a superseded client secret has expired and has a grace period, so it's still in Entra. */
+export function inGracePeriod(
+  s: { endAt: string | null; cleanupAt: string | null },
+  now = Date.now(),
+): boolean {
+  if (!s.endAt || !s.cleanupAt) return false;
+  const endAt = new Date(s.endAt).getTime();
+  return endAt <= now && new Date(s.cleanupAt).getTime() > endAt;
 }
 
 /**
@@ -1767,6 +1777,7 @@ const defaultNames: Record<string, string> = {
   rotationThreshold: "rotation threshold",
   headsUpOffset: "heads-up offset",
   deletionWarningOffset: "deletion-warning offset",
+  gracePeriod: "grace period",
   unmanagedExpiryWarningOffsets: "Expiry warning offsets",
   syncIntervalSeconds: "sync interval",
   listSyncIntervalSeconds: "list sync interval",
@@ -1848,8 +1859,7 @@ function describeTeamDefaultsChange(e: AuditEntry): AuditSentence {
   const to = record(d.to);
   const fromLocked = record(from.locked);
   const toLocked = record(to.locked);
-  const days = (v: unknown) =>
-    typeof v === "number" ? `${String(v)} days` : "Organization default";
+  const days = (v: unknown) => (typeof v === "number" ? plural(v, "day") : "Organization default");
   const changed: AuditSentence[] = Object.keys(overrideFieldNames).flatMap((k) => {
     const name = overrideFieldNames[k] ?? k;
     const valueChanged = JSON.stringify(from[k] ?? null) !== JSON.stringify(to[k] ?? null);
@@ -1982,7 +1992,7 @@ function describeClearedTeamDefaults(v: unknown): string {
       if (typeof x !== "object" || x === null) return [];
       const t = x as Record<string, unknown>;
       const field = text(t, "field");
-      const old = typeof t.old === "number" ? `${String(t.old)} days` : "";
+      const old = typeof t.old === "number" ? plural(t.old, "day") : "";
       return [
         `${overrideFieldNames[field] ?? field}, ${old}${t.locked === true ? ", Locked" : ""}`,
       ];
@@ -1995,6 +2005,7 @@ const overrideFieldNames: Record<string, string> = {
   rotationThresholdDays: "rotation threshold",
   headsUpOffsetDays: "heads-up offset",
   deletionWarningOffsetDays: "deletion-warning offset",
+  gracePeriodDays: "grace period",
 };
 
 /** The name of the default an override's field sets, in a sentence: "rotation threshold". */
@@ -2033,7 +2044,7 @@ export function describeOverride(o: OverrideOf, days: number): string {
     o.kind === "rotation_binding"
       ? `the Rotation binding ${named} of ${o.appRegistration}`
       : `the app registration default of ${o.appRegistration}`;
-  return `${overrideFieldNames[o.field] ?? o.field} ${String(days)} days on ${where}`;
+  return `${overrideFieldNames[o.field] ?? o.field} ${plural(days, "day")} on ${where}`;
 }
 
 /**
@@ -2043,7 +2054,7 @@ export function describeOverride(o: OverrideOf, days: number): string {
 export function describeTeamDefault(
   t: Pick<TeamDefaultOverride, "team" | "field" | "days" | "locked">,
 ): string {
-  return `${overrideFieldNames[t.field] ?? t.field} ${String(t.days)} days, the Team default of ${t.team}${t.locked ? ", Locked" : ""}`;
+  return `${overrideFieldNames[t.field] ?? t.field} ${plural(t.days, "day")}, the Team default of ${t.team}${t.locked ? ", Locked" : ""}`;
 }
 
 /**

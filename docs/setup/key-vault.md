@@ -438,7 +438,9 @@ This is for whoever owns the application whose client secret Lookout rotates.
 - **Read the latest version** of the Key Vault secret, by name alone, and read
   it again often enough to see a new one well before the old client secret
   expires, or when a sign-in fails. The superseded client secret stays valid
-  until it expires, so there's no moment when neither works.
+  until it expires, so there's no moment when neither works. It never works
+  after that, whatever its grace period: that's only how long Lookout leaves it
+  listed in Entra before deleting it.
 - **Lookout waits before it writes a new version.** Entra accepts a new client
   secret at some of its sign-in nodes minutes before others: on an app
   registration that's signing in, it has been seen to refuse one at random for

@@ -115,8 +115,13 @@ function PanelSkeleton() {
 
 /** For a Team member: what's in force, and where each value comes from. */
 function TeamDefaultsSummary({ defaults }: { defaults: TeamRotationDefaults }) {
-  const { lifetimeDays, headsUpOffsetDays, rotationThresholdDays, deletionWarningOffsetDays } =
-    defaults.effective;
+  const {
+    lifetimeDays,
+    headsUpOffsetDays,
+    rotationThresholdDays,
+    deletionWarningOffsetDays,
+    gracePeriodDays,
+  } = defaults.effective;
   const point = (v: RotationValue): SchedulePoint => ({
     days: v.days,
     inherited: v.source !== "team",
@@ -135,6 +140,7 @@ function TeamDefaultsSummary({ defaults }: { defaults: TeamRotationDefaults }) {
         headsUp={point(headsUpOffsetDays)}
         rotation={point(rotationThresholdDays)}
         deletionWarning={point(deletionWarningOffsetDays)}
+        gracePeriod={point(gracePeriodDays)}
       />
       <RotationValueList
         values={defaults.effective}
@@ -183,10 +189,12 @@ type Values = {
   threshold: string;
   headsUp: string;
   deletionWarning: string;
+  gracePeriod: string;
   lifetimeLocked: boolean;
   thresholdLocked: boolean;
   headsUpLocked: boolean;
   deletionWarningLocked: boolean;
+  gracePeriodLocked: boolean;
   vault: VaultValue;
   vaultLocked: boolean;
 };
@@ -196,6 +204,7 @@ const fields = [
   { key: "threshold", field: "rotationThresholdDays", lock: "thresholdLocked" },
   { key: "headsUp", field: "headsUpOffsetDays", lock: "headsUpLocked" },
   { key: "deletionWarning", field: "deletionWarningOffsetDays", lock: "deletionWarningLocked" },
+  { key: "gracePeriod", field: "gracePeriodDays", lock: "gracePeriodLocked" },
 ] as const;
 
 type Value = (typeof fields)[number];
@@ -217,10 +226,12 @@ function valuesOf(
     threshold: text(d.own.rotationThresholdDays),
     headsUp: text(d.own.headsUpOffsetDays),
     deletionWarning: text(d.own.deletionWarningOffsetDays),
+    gracePeriod: text(d.own.gracePeriodDays),
     lifetimeLocked: d.locked.lifetimeDays,
     thresholdLocked: d.locked.rotationThresholdDays,
     headsUpLocked: d.locked.headsUpOffsetDays,
     deletionWarningLocked: d.locked.deletionWarningOffsetDays,
+    gracePeriodLocked: d.locked.gracePeriodDays,
     vault: {
       choice: r ? { kind: "registered", id: r.id } : d.vault ? { kind: "uri" } : null,
       uri: d.vault && !r ? d.vault.vaultUri : "",
@@ -236,6 +247,7 @@ function orgValues(d: OrganizationDefaults) {
     threshold: d.rotationThreshold,
     headsUp: d.headsUpOffset,
     deletionWarning: d.deletionWarningOffset,
+    gracePeriod: d.gracePeriod,
   };
 }
 
@@ -415,6 +427,7 @@ function TeamDefaultsForm({
       threshold: sameDays,
       headsUp: sameDays,
       deletionWarning: sameDays,
+      gracePeriod: sameDays,
       vault: sameVault,
     },
     // Once, after the save: every binding of the Team that follows a value
@@ -543,7 +556,7 @@ function TeamDefaultsForm({
       },
     } satisfies ScheduleRow;
   };
-  const [lifetime, threshold, headsUp, deletionWarning] = fields;
+  const [lifetime, threshold, headsUp, deletionWarning, gracePeriod] = fields;
 
   return (
     <SettingsForm
@@ -625,6 +638,7 @@ function TeamDefaultsForm({
           headsUp={row(headsUp)}
           threshold={row(threshold)}
           deletionWarning={row(deletionWarning)}
+          gracePeriod={row(gracePeriod)}
         />
         {clearing.length > 0 && (
           <Callout
@@ -687,7 +701,7 @@ function FormStatus({ changed, defaults }: { changed: boolean; defaults: TeamRot
           <Time at={defaults.updatedAt} />.
         </>
       ) : (
-        "Every value follows the Organization default."
+        "Saved: every value follows the Organization default."
       )}
       {changed && (
         <>

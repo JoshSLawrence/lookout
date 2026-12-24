@@ -1129,6 +1129,7 @@ func (e Role) Valid() bool {
 // Defines values for RotationOverrideField.
 const (
 	OverrideFieldDeletionWarningOffset RotationOverrideField = "deletionWarningOffsetDays"
+	OverrideFieldGracePeriod           RotationOverrideField = "gracePeriodDays"
 	OverrideFieldHeadsUpOffset         RotationOverrideField = "headsUpOffsetDays"
 	OverrideFieldLifetime              RotationOverrideField = "lifetimeDays"
 	OverrideFieldRotationThreshold     RotationOverrideField = "rotationThresholdDays"
@@ -1138,6 +1139,8 @@ const (
 func (e RotationOverrideField) Valid() bool {
 	switch e {
 	case OverrideFieldDeletionWarningOffset:
+		return true
+	case OverrideFieldGracePeriod:
 		return true
 	case OverrideFieldHeadsUpOffset:
 		return true
@@ -1360,6 +1363,7 @@ func (e TeamMyRole) Valid() bool {
 // Defines values for TeamDefaultOverrideField.
 const (
 	TeamDefaultFieldDeletionWarningOffset TeamDefaultOverrideField = "deletionWarningOffsetDays"
+	TeamDefaultFieldGracePeriod           TeamDefaultOverrideField = "gracePeriodDays"
 	TeamDefaultFieldHeadsUpOffset         TeamDefaultOverrideField = "headsUpOffsetDays"
 	TeamDefaultFieldLifetime              TeamDefaultOverrideField = "lifetimeDays"
 	TeamDefaultFieldRotationThreshold     TeamDefaultOverrideField = "rotationThresholdDays"
@@ -1369,6 +1373,8 @@ const (
 func (e TeamDefaultOverrideField) Valid() bool {
 	switch e {
 	case TeamDefaultFieldDeletionWarningOffset:
+		return true
+	case TeamDefaultFieldGracePeriod:
 		return true
 	case TeamDefaultFieldHeadsUpOffset:
 		return true
@@ -1462,6 +1468,7 @@ func (e TransferResultOutcome) Valid() bool {
 // Defines values for TransferValueChangeValue.
 const (
 	TransferValueDeletionWarningOffset TransferValueChangeValue = "deletion_warning_offset"
+	TransferValueGracePeriod           TransferValueChangeValue = "grace_period"
 	TransferValueHeadsUpOffset         TransferValueChangeValue = "heads_up_offset"
 	TransferValueLifetime              TransferValueChangeValue = "lifetime"
 	TransferValueRotationThreshold     TransferValueChangeValue = "rotation_threshold"
@@ -1471,6 +1478,8 @@ const (
 func (e TransferValueChangeValue) Valid() bool {
 	switch e {
 	case TransferValueDeletionWarningOffset:
+		return true
+	case TransferValueGracePeriod:
 		return true
 	case TransferValueHeadsUpOffset:
 		return true
@@ -1550,6 +1559,7 @@ func (e VaultHealth) Valid() bool {
 const (
 	DaysPositive                  ViolationRule = "days_positive"
 	DeletionWarningBelowThreshold ViolationRule = "deletion_warning_below_threshold"
+	GracePeriodRange              ViolationRule = "grace_period_range"
 	HeadsUpAboveThreshold         ViolationRule = "heads_up_above_threshold"
 	HeadsUpBelowLifetime          ViolationRule = "heads_up_below_lifetime"
 	LifetimeNotAllowed            ViolationRule = "lifetime_not_allowed"
@@ -1571,6 +1581,8 @@ func (e ViolationRule) Valid() bool {
 	case DaysPositive:
 		return true
 	case DeletionWarningBelowThreshold:
+		return true
+	case GracePeriodRange:
 		return true
 	case HeadsUpAboveThreshold:
 		return true
@@ -2298,7 +2310,10 @@ type AuditTarget struct {
 // Locked value never comes back here.
 type BindingOverrides struct {
 	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
-	HeadsUpOffsetDays         *int `json:"headsUpOffsetDays,omitempty"`
+
+	// GracePeriodDays The Grace period, in days after expiry.
+	GracePeriodDays   *int `json:"gracePeriodDays,omitempty"`
+	HeadsUpOffsetDays *int `json:"headsUpOffsetDays,omitempty"`
 
 	// LifetimeDays The Lifetime, no longer than the Organization allows (`lifetime.maxDays` of its defaults).
 	LifetimeDays          *int `json:"lifetimeDays,omitempty"`
@@ -2787,6 +2802,10 @@ type CleanUpExpiredRequest struct {
 
 // ClientSecret A client secret on an app registration, as Entra describes it. Lookout never sees its value.
 type ClientSecret struct {
+	// CleanupAt When Lookout deletes a superseded client secret from Entra: when
+	// it expires, plus, for a Rotation binding's, the Grace period in
+	// force now. Null for any other, and for one with no expiry.
+	CleanupAt   *time.Time `json:"cleanupAt"`
 	DisplayName *string    `json:"displayName"`
 	EndAt       *time.Time `json:"endAt"`
 
@@ -2812,8 +2831,8 @@ type ClientSecret struct {
 
 	// Superseded Whether it's a superseded client secret: one a Rotation binding,
 	// or a connection's Self-rotation, has replaced. It stays valid
-	// until it expires and is then cleaned up, so it's expected to
-	// expire and doesn't count towards `nextExpiryAt` or the master
+	// until it expires and is then cleaned up (`cleanupAt`), so it's
+	// expected to expire and doesn't count towards `nextExpiryAt` or the master
 	// list's expiry filters.
 	Superseded bool `json:"superseded"`
 }
@@ -3241,6 +3260,7 @@ type DigestWeekday string
 // EffectiveValues A Rotation binding's values once its overrides are resolved against its Team's defaults and the Organization defaults.
 type EffectiveValues struct {
 	DeletionWarningOffsetDays int `json:"deletionWarningOffsetDays"`
+	GracePeriodDays           int `json:"gracePeriodDays"`
 	HeadsUpOffsetDays         int `json:"headsUpOffsetDays"`
 	LifetimeDays              int `json:"lifetimeDays"`
 	RotationThresholdDays     int `json:"rotationThresholdDays"`
@@ -3558,6 +3578,14 @@ type ForceRotationRequest struct {
 	WriteNow *bool `json:"writeNow,omitempty"`
 }
 
+// GracePeriodDefault How many days after a superseded client secret expires Lookout
+// deletes it, 0 to start with, and whether it's Locked. Until then
+// it's still in Entra, and no longer works.
+type GracePeriodDefault struct {
+	Days   int  `json:"days"`
+	Locked bool `json:"locked"`
+}
+
 // GrantPlatformOperatorRequest defines model for GrantPlatformOperatorRequest.
 type GrantPlatformOperatorRequest struct {
 	// Upn The UPN of the Account to grant the role to, ignoring case.
@@ -3788,6 +3816,12 @@ type MailConnection struct {
 type ManagedClientSecret struct {
 	// AddedAt When the binding began to manage it.
 	AddedAt time.Time `json:"addedAt"`
+
+	// CleanupAt When Lookout deletes a superseded client secret from Entra: when
+	// it expires, plus the Grace period in force now, so it moves if
+	// that changes. Null for the current client secret, and for one
+	// with no expiry, which is never cleaned up on schedule.
+	CleanupAt *time.Time `json:"cleanupAt"`
 
 	// CleanupError Why its last cleanup failed, and what to do, if it did.
 	CleanupError *string `json:"cleanupError"`
@@ -4310,12 +4344,18 @@ type OrganizationAdminExtraAddressAdded struct {
 // overrides them. The rotation threshold is how many days before a managed client
 // secret expires its replacement is created; the Heads-up and the
 // Deletion warning go out the heads-up offset and the
-// deletion-warning offset days before it expires. The sync interval
+// deletion-warning offset days before it expires. The Grace period is
+// how many days after it expires Lookout deletes it. The sync interval
 // and the list sync interval are Organization settings, which nothing
 // overrides either.
 type OrganizationDefaults struct {
 	// DeletionWarningOffset A number of days before a managed client secret expires, and whether it's Locked.
 	DeletionWarningOffset DaysDefault `json:"deletionWarningOffset"`
+
+	// GracePeriod How many days after a superseded client secret expires Lookout
+	// deletes it, 0 to start with, and whether it's Locked. Until then
+	// it's still in Entra, and no longer works.
+	GracePeriod GracePeriodDefault `json:"gracePeriod"`
 
 	// HeadsUpOffset A number of days before a managed client secret expires, and whether it's Locked.
 	HeadsUpOffset DaysDefault `json:"headsUpOffset"`
@@ -5113,7 +5153,7 @@ type RotationBinding struct {
 	// RotationQueued Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
 	RotationQueued bool `json:"rotationQueued"`
 
-	// Sources Each of a Rotation binding's four values, or what a Team's bindings
+	// Sources Each of a Rotation binding's five values, or what a Team's bindings
 	// use unless they set their own, with where it comes from.
 	Sources RotationValues `json:"sources"`
 
@@ -5254,7 +5294,7 @@ type RotationValueLockedBy string
 // `binding`: the binding's own value.
 type RotationValueSource string
 
-// RotationValues Each of a Rotation binding's four values, or what a Team's bindings
+// RotationValues Each of a Rotation binding's five values, or what a Team's bindings
 // use unless they set their own, with where it comes from.
 type RotationValues struct {
 	// DeletionWarningOffsetDays One of a Rotation binding's values, in days, and where it comes
@@ -5262,6 +5302,12 @@ type RotationValues struct {
 	// Locked Team default, the binding's own value, the Team default and
 	// the Organization default.
 	DeletionWarningOffsetDays RotationValue `json:"deletionWarningOffsetDays"`
+
+	// GracePeriodDays One of a Rotation binding's values, in days, and where it comes
+	// from: the first that applies of a Locked Organization default, a
+	// Locked Team default, the binding's own value, the Team default and
+	// the Organization default.
+	GracePeriodDays RotationValue `json:"gracePeriodDays"`
 
 	// HeadsUpOffsetDays One of a Rotation binding's values, in days, and where it comes
 	// from: the first that applies of a Locked Organization default, a
@@ -5766,6 +5812,7 @@ type TeamBindingVault struct {
 // Rotation binding of the Team uses, unless the Organization Locks it.
 type TeamDefaultLocks struct {
 	DeletionWarningOffsetDays bool `json:"deletionWarningOffsetDays"`
+	GracePeriodDays           bool `json:"gracePeriodDays"`
 	HeadsUpOffsetDays         bool `json:"headsUpOffsetDays"`
 	LifetimeDays              bool `json:"lifetimeDays"`
 	RotationThresholdDays     bool `json:"rotationThresholdDays"`
@@ -5803,7 +5850,10 @@ type TeamDefaultRegisteredVault struct {
 // missing follows the Organization default.
 type TeamDefaultValues struct {
 	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
-	HeadsUpOffsetDays         *int `json:"headsUpOffsetDays,omitempty"`
+
+	// GracePeriodDays The Grace period, in days after expiry.
+	GracePeriodDays   *int `json:"gracePeriodDays,omitempty"`
+	HeadsUpOffsetDays *int `json:"headsUpOffsetDays,omitempty"`
 
 	// LifetimeDays The Lifetime, no longer than the Organization allows (`lifetime.maxDays` of its defaults).
 	LifetimeDays          *int `json:"lifetimeDays,omitempty"`
@@ -6100,7 +6150,7 @@ type TeamRotationDefaults struct {
 	// CanManage Whether you may change them, as a Team owner of the Team or an Organization admin.
 	CanManage bool `json:"canManage"`
 
-	// Effective Each of a Rotation binding's four values, or what a Team's bindings
+	// Effective Each of a Rotation binding's five values, or what a Team's bindings
 	// use unless they set their own, with where it comes from.
 	Effective RotationValues `json:"effective"`
 
@@ -6163,7 +6213,7 @@ type TransferAppRegistrationRequest struct {
 
 // TransferBinding A Rotation binding that moves with its app registration.
 type TransferBinding struct {
-	// Changes Each value that changes, in the order Lifetime, rotation threshold, heads-up offset, deletion-warning offset. Empty if none does.
+	// Changes Each value that changes, in the order Lifetime, rotation threshold, heads-up offset, deletion-warning offset, Grace period. Empty if none does.
 	Changes            []TransferValueChange `json:"changes"`
 	Id                 openapi_types.UUID    `json:"id"`
 	KeyVaultSecretName string                `json:"keyVaultSecretName"`

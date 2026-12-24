@@ -95,9 +95,9 @@ func (s *Service) ForceCleanup(ctx context.Context, m tenancy.Membership, appReg
 		}
 		d["keyId"] = keyID.String()
 		d["expiresAt"] = tracked.EndAt
-		superseded, err := q.ListSupersededClientSecrets(ctx, b.ID)
+		superseded, err := listSuperseded(ctx, q, b.ID)
 		if err != nil {
-			return fmt.Errorf("list superseded client secrets: %w", err)
+			return err
 		}
 		for _, cs := range superseded {
 			if cs.KeyID == keyID && cs.DisplayName != nil {

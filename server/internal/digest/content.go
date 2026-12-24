@@ -18,6 +18,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
@@ -664,7 +665,7 @@ func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, now 
 		counts[0] = found{int(rotations[0].Total), rotations[0].LatestEndAt}
 	}
 	cleanups, err := q.ListUpcomingCleanups(ctx, dbq.ListUpcomingCleanupsParams{
-		OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt, MaxRows: 1,
+		OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt, BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays, MaxRows: 1,
 	})
 	if err != nil {
 		return notify.DigestSection{}, fmt.Errorf("list upcoming cleanups: %w", err)

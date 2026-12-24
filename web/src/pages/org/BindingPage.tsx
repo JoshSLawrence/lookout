@@ -31,7 +31,7 @@ import {
   whyNotRotatable,
 } from "../../bindings";
 import { bindingLabel } from "../../bindingNames";
-import { ExpiryPill } from "../../components/AppRegistrationParts";
+import { ExpiryMoment, ExpiryPill } from "../../components/AppRegistrationParts";
 import { BindingStatePills } from "../../components/BindingState";
 import {
   BindingProblems,
@@ -633,21 +633,17 @@ function SecretRole({ secret: s, superseded, gone }: SecretProps) {
   );
 }
 
-/** When it expires, which for a superseded one is when it's cleaned up. */
+/** When it expires. A superseded one's pill says when it's cleaned up. */
 function SecretExpiry({ secret: s, superseded, gone }: SecretProps) {
   if (gone) return <span className="text-fg-3">—</span>;
   return (
     <>
       {superseded ? (
-        <Pill tone="outline">{describeCleanup(s.endAt)}</Pill>
+        <Pill tone="outline">{describeCleanup(s.cleanupAt)}</Pill>
       ) : (
         <ExpiryPill endAt={s.endAt} />
       )}
-      {s.endAt && (
-        <div className="mt-0.5 text-xs whitespace-nowrap text-fg-3">
-          <Time at={s.endAt} />
-        </div>
-      )}
+      <ExpiryMoment secret={s} />
     </>
   );
 }

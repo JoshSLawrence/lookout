@@ -144,6 +144,7 @@ export function organizationSources(): RotationValues {
     rotationThresholdDays: org(30),
     headsUpOffsetDays: org(40),
     deletionWarningOffsetDays: org(15),
+    gracePeriodDays: org(0),
   };
 }
 
@@ -154,6 +155,7 @@ export function noLocks(): TeamDefaultLocks {
     rotationThresholdDays: false,
     headsUpOffsetDays: false,
     deletionWarningOffsetDays: false,
+    gracePeriodDays: false,
   };
 }
 

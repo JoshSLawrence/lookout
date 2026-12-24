@@ -102,7 +102,7 @@ func (e *TransferBlockedError) Error() string {
 	return fmt.Sprintf("%d Rotation bindings wouldn't be able to rotate under the %s Team's defaults", len(e.Bindings), e.Team)
 }
 
-// TransferValue names one of a Rotation binding's four values.
+// TransferValue names one of a Rotation binding's five values.
 type TransferValue string
 
 // The values.
@@ -111,6 +111,7 @@ const (
 	ValueRotationThreshold     TransferValue = "rotation_threshold"
 	ValueHeadsUpOffset         TransferValue = "heads_up_offset"
 	ValueDeletionWarningOffset TransferValue = "deletion_warning_offset"
+	ValueGracePeriod           TransferValue = "grace_period"
 )
 
 // TransferChange is one of a binding's values that a transfer changes: as
@@ -485,6 +486,7 @@ func planBindings(d rotationpolicy.Defaults, from, to rotationpolicy.TeamDefault
 		own := rotationpolicy.Overrides{
 			LifetimeDays: intOf(r.LifetimeDays), RotationThresholdDays: intOf(r.RotationThresholdDays),
 			HeadsUpOffsetDays: intOf(r.HeadsUpOffsetDays), DeletionWarningOffsetDays: intOf(r.DeletionWarningOffsetDays),
+			GracePeriodDays: intOf(r.GracePeriodDays),
 		}
 		kept := own.WithoutLockedBy(d, to)
 		was, will := rotationpolicy.Layer(d, from, own), rotationpolicy.Layer(d, to, kept)
@@ -502,6 +504,7 @@ func planBindings(d rotationpolicy.Defaults, from, to rotationpolicy.TeamDefault
 			{ValueRotationThreshold, was.RotationThreshold, will.RotationThreshold, own.RotationThresholdDays, kept.RotationThresholdDays},
 			{ValueHeadsUpOffset, was.HeadsUpOffset, will.HeadsUpOffset, own.HeadsUpOffsetDays, kept.HeadsUpOffsetDays},
 			{ValueDeletionWarningOffset, was.DeletionWarningOffset, will.DeletionWarningOffset, own.DeletionWarningOffsetDays, kept.DeletionWarningOffsetDays},
+			{ValueGracePeriod, was.GracePeriod, will.GracePeriod, own.GracePeriodDays, kept.GracePeriodDays},
 		} {
 			cleared := x.own != nil && x.after == nil
 			if x.from.Days != x.to.Days || cleared {
@@ -574,6 +577,8 @@ func (s *Service) clearLockedOwnValues(ctx context.Context, q *dbq.Queries, orgI
 				clear.HeadsUpOffset = true
 			case ValueDeletionWarningOffset:
 				clear.DeletionWarningOffset = true
+			case ValueGracePeriod:
+				clear.GracePeriod = true
 			}
 		}
 	}

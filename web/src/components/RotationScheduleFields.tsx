@@ -42,6 +42,10 @@ export interface LifetimeRow extends ScheduleRow {
   nested?: ReactNode;
 }
 
+/** A value that has a point to move, and what its days count from. */
+type MovingKey = Exclude<keyof typeof names, "lifetime">;
+const unitOf = (key: MovingKey) => (key === "gracePeriod" ? "after expiry" : "before expiry");
+
 /** The Lifetimes offered beside the box, to press rather than type. */
 const COMMON_LIFETIMES = [90, 180, 365, 730];
 
@@ -67,6 +71,11 @@ const names = {
     inSentence: "the Deletion warning email",
     help: "Says the superseded client secret is about to expire and be deleted.",
   },
+  gracePeriod: {
+    label: "Grace period",
+    inSentence: "the Grace period",
+    help: "How long Lookout leaves the superseded client secret in Entra after it expires: 0 to 7 days. It no longer works, but anyone looking for it can see that it expired.",
+  },
 } as const;
 
 /** A row's point on the line. */
@@ -80,12 +89,12 @@ function pointOf(row: ScheduleRow): SchedulePoint {
   };
 }
 
-/** The point of a row whose value is days before expiry: one that moves, unless it's Locked above. */
-function movingPointOf(key: "headsUp" | "threshold" | "deletionWarning", row: ScheduleRow) {
+/** The point of a row whose value is days before or after expiry: one that moves, unless it's Locked above. */
+function movingPointOf(key: MovingKey, row: ScheduleRow) {
   const point = pointOf(row);
   if (row.lockedAbove !== undefined || row.days === null) return point;
   const text = [
-    `${plural(row.days, "day")} before expiry`,
+    `${plural(row.days, "day")} ${unitOf(key)}`,
     row.lock?.locked && "Locked",
     row.inherited,
   ];
@@ -175,6 +184,7 @@ export function RotationScheduleFields({
   headsUp,
   threshold,
   deletionWarning,
+  gracePeriod,
   saving,
   lockColumn = true,
   className,
@@ -183,6 +193,7 @@ export function RotationScheduleFields({
   headsUp: ScheduleRow;
   threshold: ScheduleRow;
   deletionWarning: ScheduleRow;
+  gracePeriod: ScheduleRow;
   /** Whether the form is saving: a save from the keyboard finishes a number too. */
   saving: boolean;
   /** Whether the rows keep a column for a Lock: not on a Rotation binding, which has none. */
@@ -226,6 +237,7 @@ export function RotationScheduleFields({
         {row.follow.text}
       </button>
     );
+  const commonLifetimes = COMMON_LIFETIMES.filter((d) => d <= lifetime.longest);
   /** What a row's box takes. */
   const box = (row: ScheduleRow) => ({
     value: row.value,
@@ -234,11 +246,11 @@ export function RotationScheduleFields({
     width: row.width,
     onChange: row.onChange,
   });
-  const days = (key: "headsUp" | "threshold" | "deletionWarning", row: ScheduleRow) => (
+  const days = (key: MovingKey, row: ScheduleRow) => (
     <DaysSetting
       {...setting(key, row)}
       {...box(row)}
-      unit="days before expiry"
+      unit={`days ${unitOf(key)}`}
       beside={(id) => follow(key, row, id)}
     />
   );
@@ -249,6 +261,7 @@ export function RotationScheduleFields({
         headsUp={movingPointOf("headsUp", headsUp)}
         rotation={movingPointOf("threshold", threshold)}
         deletionWarning={movingPointOf("deletionWarning", deletionWarning)}
+        gracePeriod={movingPointOf("gracePeriod", gracePeriod)}
         typing={typing && !saving}
       />
       <DaysSetting
@@ -262,9 +275,9 @@ export function RotationScheduleFields({
         nested={lifetime.nested}
         beside={(id) => (
           <>
-            {lifetime.lockedAbove === undefined && (
+            {lifetime.lockedAbove === undefined && commonLifetimes.length > 0 && (
               <span role="group" aria-label="Common Lifetimes" className="inline-flex gap-1">
-                {COMMON_LIFETIMES.filter((d) => d <= lifetime.longest).map((d) => (
+                {commonLifetimes.map((d) => (
                   <Button
                     key={d}
                     size="xs"
@@ -286,6 +299,7 @@ export function RotationScheduleFields({
       {days("headsUp", headsUp)}
       {days("threshold", threshold)}
       {days("deletionWarning", deletionWarning)}
+      {days("gracePeriod", gracePeriod)}
     </div>
   );
 }

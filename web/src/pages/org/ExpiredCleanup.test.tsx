@@ -71,6 +71,7 @@ function secret(
     hint: `h${i}`,
     startAt: null,
     endAt,
+    cleanupAt: null,
     managed: false,
     superseded: false,
     orphaned: false,

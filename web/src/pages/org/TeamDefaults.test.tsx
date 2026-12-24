@@ -220,7 +220,12 @@ describe("A Team's Defaults tab", () => {
     await userEvent.type(threshold, "21");
     expect(form).toHaveTextContent("Not saved yet.");
     expect(threshold).toHaveAccessibleName("Rotation not saved");
-    await saveAll("1 change");
+    const grace = within(form).getByRole("textbox", { name: "Grace period" });
+    await userEvent.type(grace, "8");
+    expect(grace).toHaveAccessibleDescription(/must be 0 to 7 days after expiry\./);
+    await userEvent.clear(grace);
+    await userEvent.type(grace, "3");
+    await saveAll("2 changes");
     expect(sent).toEqual([
       {
         own: {
@@ -228,6 +233,7 @@ describe("A Team's Defaults tab", () => {
           rotationThresholdDays: 21,
           headsUpOffsetDays: null,
           deletionWarningOffsetDays: null,
+          gracePeriodDays: 3,
         },
         locked: noLocks(),
         vault: null,
@@ -270,7 +276,7 @@ describe("A Team's Defaults tab", () => {
       headsUp: "lock",
       rotation: "filled",
       deletionWarning: "lock",
-      expires: "filled",
+      gracePeriod: "hollow",
     });
 
     // Only the Team's own, unlocked, has a link: a Lock needs a value to hold.
@@ -339,6 +345,7 @@ describe("A Team's Defaults tab", () => {
       rotationThresholdDays: 21,
       headsUpOffsetDays: null,
       deletionWarningOffsetDays: null,
+      gracePeriodDays: null,
     });
   });
 
@@ -422,6 +429,7 @@ describe("A Team's Defaults tab", () => {
           rotationThresholdDays: 21,
           headsUpOffsetDays: null,
           deletionWarningOffsetDays: null,
+          gracePeriodDays: null,
         },
         locked: { ...noLocks(), rotationThresholdDays: true },
         vault: null,
@@ -715,6 +723,7 @@ describe("A Team's Defaults tab", () => {
           rotationThresholdDays: null,
           headsUpOffsetDays: null,
           deletionWarningOffsetDays: 10,
+          gracePeriodDays: null,
         },
         locked: { ...noLocks(), lifetimeDays: true },
         vault: null,
@@ -1195,6 +1204,7 @@ describe("A Team's Defaults tab", () => {
       "Heads-up email": "60 days before expiryLocked by the Organization",
       Rotation: "30 days before expiry· Organization default",
       "Deletion warning email": "15 days before expiry· Organization default",
+      "Grace period": "0 days after expiry· Organization default",
     });
     // In time order, as the line above it is.
     expect(terms.map((dt) => dt.textContent)).toEqual([
@@ -1203,13 +1213,14 @@ describe("A Team's Defaults tab", () => {
       "Heads-up email",
       "Rotation",
       "Deletion warning email",
+      "Grace period",
     ]);
     expect(scheduleShapes(panel)).toEqual({
       created: "filled",
       headsUp: "lock",
       rotation: "hollow",
       deletionWarning: "hollow",
-      expires: "filled",
+      gracePeriod: "hollow",
     });
     expect(panel).toHaveTextContent("Team owners and Organization admins change these.");
   });
