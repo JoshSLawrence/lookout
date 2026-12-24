@@ -2346,7 +2346,7 @@ type BindingDefaults struct {
 
 // BindingDiffers How a Rotation binding differs from the current defaults: in `any`
 // value, in one of the five, or `lifetimeOverLongest`, its Lifetime
-// being over the longest the Organization allows.
+// differing and being over the longest the Organization allows.
 type BindingDiffers string
 
 // BindingRegisteredVault The Registered vault a Rotation binding writes to. It says nothing of its connection.
@@ -3360,7 +3360,7 @@ type DifferingBindingList struct {
 type DifferingBindingListQuery struct {
 	// Differs How a Rotation binding differs from the current defaults: in `any`
 	// value, in one of the five, or `lifetimeOverLongest`, its Lifetime
-	// being over the longest the Organization allows.
+	// differing and being over the longest the Organization allows.
 	Differs *BindingDiffers     `json:"differs,omitempty"`
 	Q       *string             `json:"q,omitempty"`
 	TeamId  *openapi_types.UUID `json:"teamId,omitempty"`

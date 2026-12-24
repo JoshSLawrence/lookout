@@ -240,6 +240,20 @@ func TestListDifferingBindings(t *testing.T) {
 		wantError(t, h.get(gale.Client, path+"?"+payments), http.StatusForbidden, "forbidden")
 		wantError(t, h.get(o.blake.Client, path+"?"+ops), http.StatusForbidden, "forbidden")
 	}
+
+	// A Locked Lifetime may be over the longest allowed: a binding that has
+	// it is as a new one would be, so it isn't over the longest here.
+	d := builtinDefaults()
+	d.Lifetime = api.LifetimeDefault{Days: 300, MaxDays: 200, Locked: true}
+	d.HeadsUpOffset.Days, d.RotationThreshold.Days = 60, 45
+	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
+	o.bind(o.hr, "j-locked", schedule5{300, 60, 45, 15, 0}, 80)
+	if got := secretNames(o.differing(o.avery, "differs=lifetimeOverLongest")); !slices.Equal(got, []string{"c-over-longest"}) {
+		t.Errorf("over the longest allowed, with a longer Lifetime Locked: %v, want c-over-longest alone", got)
+	}
+	if got := o.differingCounts(o.avery, ""); got != (api.DifferingBindingCounts{Differing: 9, Total: 10}) {
+		t.Errorf("counts with the Lifetime Locked: %+v, want 9 of 10", got)
+	}
 }
 
 // TestDifferingDefaultsAreForTeams holds the SQL that finds a new binding's

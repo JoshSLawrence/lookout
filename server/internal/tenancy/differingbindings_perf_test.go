@@ -149,6 +149,8 @@ func TestDifferingBindingsPerformance(t *testing.T) {
 		{name: "a Team owner's", m: owner, most: 3 * ofTeam},
 		{name: "a search", m: admin, f: DifferingFilter{Query: "payments"}, most: everyBinding},
 		{name: "a search for a vault", m: admin, f: DifferingFilter{Query: "vault-12"}, most: everyBinding},
+		{name: "a search every one matches", m: admin, f: DifferingFilter{Query: "vault"}, most: everyBinding},
+		{name: "a search of two words nearly every one matches", m: admin, f: DifferingFilter{Query: "secret vault"}, most: everyBinding},
 		{name: "close matches", m: admin, f: DifferingFilter{Query: "paymentss"}, most: everyBinding, close: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -6762,7 +6762,7 @@ export interface components {
         /**
          * @description How a Rotation binding differs from the current defaults: in `any`
          *     value, in one of the five, or `lifetimeOverLongest`, its Lifetime
-         *     being over the longest the Organization allows.
+         *     differing and being over the longest the Organization allows.
          * @enum {string}
          */
         BindingDiffers: "any" | "lifetimeDays" | "lifetimeOverLongest" | "headsUpOffsetDays" | "rotationThresholdDays" | "deletionWarningOffsetDays" | "gracePeriodDays";

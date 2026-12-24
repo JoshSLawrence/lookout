@@ -47,6 +47,7 @@ import { differingValues, type ValueField } from "../../updateToDefaults";
 import { usePagedList } from "../../usePagedList";
 import { useSearchBox } from "../../useSearchBox";
 import { useSearchedList } from "../../useSearchedList";
+import { useOrg } from "../../useOrg";
 import { type Selection } from "../../useSelection";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { trimmedSearch } from "../../useUrlSearchBox";
@@ -71,6 +72,7 @@ const title = "Rotation bindings that differ from the current defaults";
  */
 export function DifferingBindingsPage() {
   const orgSlug = useOrgSlug();
+  const org = useOrg();
   const search = validateDifferingBindingsSearch(useSearch({ strict: false }));
   const replaceSearch = useReplaceSearch();
   const setSearch = (next: DifferingBindingsSearch) => {
@@ -210,6 +212,13 @@ export function DifferingBindingsPage() {
             !shown.narrowed && (
               <NoneDiffer
                 search={search}
+                whose={
+                  teamId !== undefined
+                    ? "this Team"
+                    : org.role === "admin"
+                      ? undefined
+                      : "your Teams"
+                }
                 onClearSearch={() => {
                   // Its button goes with the message: focus goes back to the box, as from the ✕.
                   box.clear();
@@ -298,11 +307,14 @@ function TeamFilter({
 
 /** The list with nothing in it: nothing matches the search, or no value differs. */
 function NoneDiffer({
-  search: { q, teamId, differs = "any" },
+  search: { q, differs = "any" },
+  whose,
   onClearSearch,
   onAnyValue,
 }: {
   search: DifferingBindingsSearch;
+  /** Whose the list is of, or undefined for the whole Organization's. */
+  whose: "this Team" | "your Teams" | undefined;
   onClearSearch: () => void;
   onAnyValue: () => void;
 }) {
@@ -322,19 +334,14 @@ function NoneDiffer({
       </EmptyState>
     );
   }
-  const whose = teamId === undefined ? "Rotation binding" : "Rotation binding of this Team";
+  const binding = whose === undefined ? "Rotation binding" : `Rotation binding of ${whose}`;
+  const bindings =
+    whose && `${whose === "this Team" ? "this Team’s" : "your Teams’"} Rotation bindings`;
   const only = filteredValue(differs);
   if (only === undefined) {
     return (
-      <EmptyState
-        icon={CircleCheck}
-        title={
-          teamId === undefined
-            ? "No Rotation binding differs from the current defaults"
-            : "No Rotation binding of this Team differs from the current defaults"
-        }
-      >
-        Every {whose} has the values a new one would get.
+      <EmptyState icon={CircleCheck} title={`No ${binding} differs from the current defaults`}>
+        Every {binding} has the values a new one would get.
       </EmptyState>
     );
   }
@@ -349,13 +356,13 @@ function NoneDiffer({
       <EmptyState
         icon={CircleCheck}
         title={
-          teamId === undefined
+          bindings === undefined
             ? "No Rotation binding’s Lifetime is over the longest allowed"
-            : "No Lifetime of this Team’s Rotation bindings is over the longest allowed"
+            : `No Lifetime of ${bindings} is over the longest allowed`
         }
         action={anyValue}
       >
-        Every {whose} has a Lifetime a new one could have.
+        Every {binding} has a Lifetime a new one could have.
       </EmptyState>
     );
   }
@@ -363,13 +370,13 @@ function NoneDiffer({
     <EmptyState
       icon={CircleCheck}
       title={
-        teamId === undefined
+        bindings === undefined
           ? `No Rotation binding’s ${name} differs from the current defaults`
-          : `No ${name} of this Team’s Rotation bindings differs from the current defaults`
+          : `No ${name} of ${bindings} differs from the current defaults`
       }
       action={anyValue}
     >
-      Every {whose} has the {name} a new one would get.
+      Every {binding} has the {name} a new one would get.
     </EmptyState>
   );
 }

@@ -207,8 +207,10 @@ threshold"; the audit log says "Expiry warning offsets" (`web/src/labels.ts:1800
   unticked values. Someone who may no longer edit it by then makes that row fail.
 - **Left as it is** covers every reason an edit is refused, the Entra tenant's limit among them. It's a
   skipped row, not a failed one, as trying again would change nothing.
+- **Lifetime over the longest allowed** lists only those that differ. A Locked Lifetime may be longer than
+  the longest, and a binding that has it is as a new one would be.
 - **Filtered to one value**, a row shows that value alone. A Locked Lifetime over the longest allowed says
   only who Locks it, unless the list is filtered to those over the longest.
 - **Migration `00090`** allows the action and stores its values. No index was needed: at 10,000 differing
-  bindings a page takes under 50 ms, a searched one up to 190 ms and the counts under 20 ms *(measured)*. A
-  performance test budgets each at 200 ms.
+  bindings a page takes under 50 ms, a searched one under 150 ms, the closest matches to a search that
+  nothing matches 190 ms, and the counts under 20 ms *(measured)*. A performance test budgets each at 200 ms.

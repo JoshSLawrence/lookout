@@ -102,6 +102,28 @@ function show(bindings: DifferingBinding[], search = "") {
   return { asked, ...renderApp(`${path}${search}`) };
 }
 
+/** The Team the filter names, and the crumb leads to. */
+const paymentsTeam = () =>
+  handlers.team({
+    ...payments,
+    createdAt: "2026-11-15T12:00:00Z",
+    memberCount: 1,
+    owners: [],
+    myRole: null,
+    canManage: true,
+    myMembershipRequest: null,
+  });
+
+/** Someone in Fabrikam who isn't an Organization admin, and the bindings of the Teams they own. */
+function asTeamOwner(bindings: DifferingBinding[] = []) {
+  server.use(
+    handlers.getMe(testMeWithOrgs),
+    handlers.getOrganization(fabrikam),
+    handlers.differingBindings(bindings),
+    paymentsTeam(),
+  );
+}
+
 /** Prepares and starts prepared, and answers started from then on, with the bodies sent. */
 function serveBulk(prepared: BulkAction, started: BulkAction) {
   const sent: { prepare: unknown[]; start: unknown[] } = { prepare: [], start: [] };
@@ -184,17 +206,7 @@ describe("the list", () => {
   });
 
   it("opens filtered to a link's Team, by name, and drops a filter the API wouldn't take", async () => {
-    server.use(
-      handlers.team({
-        ...payments,
-        createdAt: "2026-11-15T12:00:00Z",
-        memberCount: 1,
-        owners: [],
-        myRole: null,
-        canManage: true,
-        myMembershipRequest: null,
-      }),
-    );
+    server.use(paymentsTeam());
     const { asked } = show([api], `?teamId=${payments.id}&differs=everything`);
     await screen.findByRole("link", { name: "payments-api, contoso-prod" });
     await waitFor(() => {
@@ -219,6 +231,27 @@ describe("the list", () => {
     expect(screen.getByRole("combobox", { name: "Differs in" })).toHaveFocus();
   });
 
+  it("says whose they are to a Team owner, who sees only their own Teams'", async () => {
+    asTeamOwner();
+    renderApp("/o/fabrikam/defaults/rotation-bindings?differs=lifetimeDays");
+    expect(
+      await screen.findByText(
+        "No Lifetime of your Teams’ Rotation bindings differs from the current defaults",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Every Rotation binding of your Teams has the Lifetime a new one would get.",
+      ),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Show any value" }));
+    expect(
+      await screen.findByText(
+        "No Rotation binding of your Teams differs from the current defaults",
+      ),
+    ).toBeVisible();
+  });
+
   it("tells someone who may edit none, in the API's words", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
@@ -234,6 +267,70 @@ describe("the list", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Only Team owners and Organization admins can.",
     );
+  });
+});
+
+describe("the Defaults breadcrumb", () => {
+  const crumbs = () => screen.getByRole("navigation", { name: "Breadcrumb" });
+
+  it("leads an Organization admin to the Organization's, whichever Team it's filtered to", async () => {
+    server.use(paymentsTeam());
+    show([api], `?teamId=${payments.id}`);
+    await screen.findByRole("link", { name: "payments-api, contoso-prod" });
+    expect(within(crumbs()).getByRole("link", { name: "Defaults" })).toHaveAttribute(
+      "href",
+      "/o/contoso/defaults",
+    );
+  });
+
+  it("leads a Team owner to the Defaults tab of the Team it's filtered to", async () => {
+    asTeamOwner([api]);
+    renderApp(`/o/fabrikam/defaults/rotation-bindings?teamId=${payments.id}`);
+    await screen.findByRole("link", { name: "payments-api, contoso-prod" });
+    expect(within(crumbs()).getByRole("link", { name: "Defaults" })).toHaveAttribute(
+      "href",
+      `/o/fabrikam/teams/${payments.id}?tab=defaults`,
+    );
+  });
+
+  it("isn't there for a Team owner with no Team chosen", async () => {
+    asTeamOwner([api]);
+    renderApp("/o/fabrikam/defaults/rotation-bindings");
+    await screen.findByRole("link", { name: "payments-api, contoso-prod" });
+    expect(within(crumbs()).queryByText("Defaults")).toBeNull();
+    expect(within(crumbs()).getByRole("link", { name: "Fabrikam" })).toBeVisible();
+    expect(within(crumbs()).getByText("Rotation bindings that differ")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it.each([
+    ["the Team its list was filtered to", payments.id],
+    ["none, with no Team chosen", undefined],
+  ])("on a result page, leads a Team owner to %s", async (_, teamId) => {
+    const bindingQuery = teamId === undefined ? {} : { teamId };
+    const done = bulk({
+      status: "finished",
+      selection: { kind: "query", bindingQuery, except: 0 },
+    });
+    asTeamOwner();
+    serveBulk(done, done);
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/bulk-actions/:id/items", () =>
+        HttpResponse.json({ items: [] }),
+      ),
+    );
+    renderApp(`/o/fabrikam/defaults/rotation-bindings/bulk-actions/${bulkId}`);
+    await screen.findByRole("heading", { name: /^Update Rotation bindings to current defaults/ });
+    expect(
+      within(crumbs()).getByRole("link", { name: "Rotation bindings that differ" }),
+    ).toHaveAttribute("href", "/o/fabrikam/defaults/rotation-bindings");
+    const defaults = within(crumbs()).queryByRole("link", { name: "Defaults" });
+    if (teamId === undefined) expect(defaults).toBeNull();
+    else {
+      expect(defaults).toHaveAttribute("href", `/o/fabrikam/teams/${teamId}?tab=defaults`);
+    }
   });
 });
 

@@ -50,8 +50,9 @@ type Differs string
 const (
 	// DiffersAny keeps a binding any of whose values differs.
 	DiffersAny Differs = "any"
-	// DiffersOverLongest keeps one whose Lifetime is over the longest the
-	// Organization allows. It always differs, as no default is over it.
+	// DiffersOverLongest keeps one whose Lifetime differs and is over the
+	// longest the Organization allows. A Locked Lifetime may be over it too,
+	// and a binding that has that one is as a new one would be.
 	DiffersOverLongest Differs = "lifetimeOverLongest"
 )
 
@@ -335,7 +336,7 @@ func (d Differs) fields() []rotationpolicy.Field {
 func (d Differs) condition() string {
 	switch d {
 	case DiffersOverLongest:
-		return "b.lifetime_days > " + longestLifetime
+		return "(b.lifetime_days > " + longestLifetime + " AND " + differs(rotationpolicy.FieldLifetime) + ")"
 	case DiffersAny:
 		each := make([]string, len(rotationpolicy.Fields))
 		for i, f := range rotationpolicy.Fields {
@@ -374,14 +375,24 @@ const (
 	// unregistered vault.
 	vaultHost = "split_part(b.vault_uri, '/', 3)"
 	// vaultLabel is its Registered vault's name, or else its host.
-	vaultLabel = "coalesce(v.name, " + vaultHost + ")"
-	// differingSearch is what a search looks in, folded.
-	differingSearch = "concat_ws(' ', search_fold(b.key_vault_secret_name), search_fold(v.name), search_fold(" + vaultHost + "), a.search_text)"
-	differingOrder  = "lower(" + vaultLabel + "), lower(b.key_vault_secret_name), b.id"
+	vaultLabel     = "coalesce(v.name, " + vaultHost + ")"
+	differingOrder = "lower(" + vaultLabel + "), lower(b.key_vault_secret_name), b.id"
 )
 
-// differingQuery is a list's conditions and its tier, with their arguments.
+// differingSearchFrom is differingFrom for a search: what each binding is
+// searched by, and its Key Vault secret's name, are each folded once a row,
+// in the lateral subquery, whose OFFSET 0 keeps it a subquery.
+const differingSearchFrom = differingFrom + `
+CROSS JOIN LATERAL (
+	SELECT search_fold(b.key_vault_secret_name) AS name,
+		concat_ws(' ', search_fold(concat_ws(' ', b.key_vault_secret_name, v.name, ` + vaultHost + `)), a.search_text) AS search_text
+	OFFSET 0
+) f`
+
+// differingQuery is a list's FROM and conditions, and its tier, with their
+// arguments.
 type differingQuery struct {
+	from string
 	// scope is the bindings the person may edit, of the Team asked for;
 	// filter adds what differs, and where the search.
 	scope, filter, where []string
@@ -401,7 +412,7 @@ func differingArgs(org uuid.UUID) pgx.NamedArgs {
 }
 
 func buildDiffering(e bindingEditor, q search.Query, f DifferingFilter) *differingQuery {
-	lq := &differingQuery{args: differingArgs(e.org)}
+	lq := &differingQuery{from: differingFrom, args: differingArgs(e.org)}
 	lq.scope = []string{"b.organization_id = @org"}
 	if !e.admin {
 		lq.args["owned_teams"] = e.owned
@@ -417,20 +428,21 @@ func buildDiffering(e bindingEditor, q search.Query, f DifferingFilter) *differi
 		return lq
 	}
 	lq.ranked = true
-	lq.where = append(lq.where, q.Match(differingSearch, "word", lq.args))
-	lq.tier = q.Tier("search_fold(b.key_vault_secret_name)", "typed", lq.args)
+	lq.from = differingSearchFrom
+	lq.where = append(lq.where, q.Match("f.search_text", "word", lq.args))
+	lq.tier = q.Tier("f.name", "typed", lq.args)
 	return lq
 }
 
 func (lq *differingQuery) namedArgs() pgx.NamedArgs { return lq.args }
 
 func (lq *differingQuery) countSQL() string {
-	return "SELECT count(*)\n" + differingFrom + "\nWHERE " + strings.Join(lq.where, "\n  AND ")
+	return "SELECT count(*)\n" + lq.from + "\nWHERE " + strings.Join(lq.where, "\n  AND ")
 }
 
 // bothCountsSQL counts the bindings of the filter, and all of the scope.
 func (lq *differingQuery) bothCountsSQL() string {
-	return "SELECT count(*) FILTER (WHERE " + lq.filter[len(lq.filter)-1] + "), count(*)\n" + differingFrom +
+	return "SELECT count(*) FILTER (WHERE " + lq.filter[len(lq.filter)-1] + "), count(*)\n" + lq.from +
 		"\nWHERE " + strings.Join(lq.scope, "\n  AND ")
 }
 
@@ -445,7 +457,7 @@ func (lq *differingQuery) pageSQL(where []string, tier, order string) string {
 	` + longestLifetime + ` AS max_lifetime_days,
 	CASE WHEN b.broken_at IS NULL THEN cs.end_at END AS current_end_at,
 	` + tier + ` AS tier, lower(` + vaultLabel + `) AS sort_vault, lower(b.key_vault_secret_name) AS sort_secret
-` + differingFrom + `
+` + lq.from + `
 WHERE ` + strings.Join(where, "\n  AND ") + `
 ORDER BY ` + order + `
 LIMIT @limit`
@@ -470,7 +482,7 @@ func (lq *differingQuery) pageQuery(after *differingCursor, limit int) string {
 }
 
 func (lq *differingQuery) closeQuery(ctx context.Context, tx pgx.Tx, q search.Query) (string, error) {
-	cond, near, err := q.CloseMatch(ctx, tx, differingSearch, "close", lq.args)
+	cond, near, err := q.CloseMatch(ctx, tx, "f.search_text", "close", lq.args)
 	if err != nil {
 		return "", err
 	}
@@ -530,6 +542,6 @@ func DifferingMatchingSQL(ctx context.Context, q *dbq.Queries, m Membership, sel
 	return `SELECT row_number() OVER (ORDER BY ` + order + `)::integer AS position, b.id,
 	` + vaultHost + ` || ' / ' || b.key_vault_secret_name AS name, t.name AS team_name,
 	` + editable + ` AS editable, ` + DiffersAny.condition() + ` AS differs
-` + differingFrom + `
+` + lq.from + `
 WHERE ` + strings.Join(where, "\n  AND "), lq.args, nil
 }
