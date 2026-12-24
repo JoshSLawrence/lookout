@@ -1175,10 +1175,18 @@ describe("A Team's Defaults tab", () => {
     expect(rows).toEqual({
       "Key Vault for new bindings": "None: whoever creates a binding chooses.",
       Lifetime: "365 days· Team default",
-      "Rotation threshold": "30 days· Organization default",
-      "Heads-up offset": "60 daysLocked by the Organization",
-      "Deletion-warning offset": "15 days· Organization default",
+      "Heads-up email": "60 days before expiryLocked by the Organization",
+      Rotation: "30 days before expiry· Organization default",
+      "Deletion warning email": "15 days before expiry· Organization default",
     });
+    // In time order, as the line above it is.
+    expect(terms.map((dt) => dt.textContent)).toEqual([
+      "Key Vault for new bindings",
+      "Lifetime",
+      "Heads-up email",
+      "Rotation",
+      "Deletion warning email",
+    ]);
     expect(scheduleShapes(panel)).toEqual({
       created: "filled",
       headsUp: "lock",

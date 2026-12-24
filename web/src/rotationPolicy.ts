@@ -489,11 +489,11 @@ export function resolveTeam(
   const v: Violation[] = [];
   const settings: [string, string, RotationValue, number | undefined][] = [
     [f.lifetime, "Lifetime", values.lifetimeDays, o.lifetimeDays],
-    [f.threshold, "rotation threshold", values.rotationThresholdDays, o.rotationThresholdDays],
-    [f.headsUp, "heads-up offset", values.headsUpOffsetDays, o.headsUpOffsetDays],
+    [f.threshold, "rotation", values.rotationThresholdDays, o.rotationThresholdDays],
+    [f.headsUp, "Heads-up email", values.headsUpOffsetDays, o.headsUpOffsetDays],
     [
       f.deletionWarning,
-      "deletion-warning offset",
+      "Deletion warning email",
       values.deletionWarningOffsetDays,
       o.deletionWarningOffsetDays,
     ],
@@ -501,6 +501,7 @@ export function resolveTeam(
   for (const [field, name, value, override] of settings) {
     if (override === undefined || value.lockedBy === null || override === value.days) continue;
     const days = String(value.days);
+    const before = field === f.lifetime ? "" : " before expiry";
     const [who, ask] =
       value.lockedBy === "team"
         ? [teamName(t), "ask a Team owner to unlock it"]
@@ -508,7 +509,7 @@ export function resolveTeam(
     v.push({
       field,
       rule: "locked",
-      message: `${who} lock the ${name} to ${days} days. Leave it at ${days} days, or ${ask}.`,
+      message: `${who} lock the ${name} to ${days} days${before}. Leave it at ${days} days, or ${ask}.`,
     });
   }
 

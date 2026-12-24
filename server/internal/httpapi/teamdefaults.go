@@ -114,12 +114,13 @@ func isTeamVaultError(err error) bool {
 		errors.Is(err, bindings.ErrInvalidVault) || errors.Is(err, bindings.ErrInvalidVaultURI)
 }
 
-// valueNames are how messages name each Team default, by its field.
+// valueNames are how messages name each Team default, by its field: as the
+// Defaults tab does.
 var valueNames = map[string]string{
 	"lifetimeDays":              "Lifetime",
-	"rotationThresholdDays":     "rotation threshold",
-	"headsUpOffsetDays":         "heads-up offset",
-	"deletionWarningOffsetDays": "deletion-warning offset",
+	"rotationThresholdDays":     "rotation",
+	"headsUpOffsetDays":         "Heads-up email",
+	"deletionWarningOffsetDays": "Deletion warning email",
 }
 
 func lockedByOrganizationMessage(fields []string) string {

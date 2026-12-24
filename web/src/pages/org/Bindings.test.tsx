@@ -748,10 +748,12 @@ describe("a Rotation binding", () => {
     const details = within(main).getByRole("heading", { name: "Details" }).closest("section");
     if (!details) throw new Error("no Details card");
     expect(said(details, "Lifetime")).toHaveTextContent("365 days· Team default");
-    expect(said(details, "Rotation threshold")).toHaveTextContent("45 daysLocked by Payments");
-    expect(said(details, "Heads-up offset")).toHaveTextContent("60 daysLocked by the Organization");
-    expect(said(details, "Deletion-warning offset")).toHaveTextContent(
-      "10 days· this binding’s own",
+    expect(said(details, "Rotation")).toHaveTextContent("45 days before expiryLocked by Payments");
+    expect(said(details, "Heads-up email")).toHaveTextContent(
+      "60 days before expiryLocked by the Organization",
+    );
+    expect(said(details, "Deletion warning email")).toHaveTextContent(
+      "10 days before expiry· this binding’s own",
     );
   });
 

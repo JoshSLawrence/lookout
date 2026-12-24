@@ -1,22 +1,32 @@
 import { Lock } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { RotationValue, RotationValues } from "../api/client";
-import { lockedByText, rotationValueNames, sourceText } from "../rotationValues";
+import type { RotationValues } from "../api/client";
+import { lockedByText, rotationValueNames, sourceText, valueText } from "../rotationValues";
 import { DefinitionList } from "./ui";
 
 /**
  * One of a Rotation binding's values, or a Team's, and where it comes
- * from: "365 days · Team default", or the days and who Locks them.
+ * from: "30 days before expiry · Team default", or the days and who Locks
+ * them.
  */
-export function ValueSource({ value, teamName }: { value: RotationValue; teamName?: string }) {
+export function ValueSource({
+  values,
+  field,
+  teamName,
+}: {
+  values: RotationValues;
+  field: keyof RotationValues;
+  teamName?: string;
+}) {
+  const value = values[field];
   const locked = lockedByText(value, teamName);
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2">
-      <span className="text-fg tabular-nums">{value.days} days</span>
+      <span className="text-fg tabular-nums">{valueText(field, value.days)}</span>
       {locked ? (
         <span className="inline-flex items-center gap-1 text-fg-3">
-          <Lock aria-hidden size={12} />
+          <Lock aria-hidden size={12} className="shrink-0" />
           {locked}
         </span>
       ) : (
@@ -26,7 +36,10 @@ export function ValueSource({ value, teamName }: { value: RotationValue; teamNam
   );
 }
 
-/** The four values, each with where it comes from, as a definition list. */
+/**
+ * The four values, each with where it comes from, as a definition list. Each
+ * goes under its name where it's narrow, as on a phone.
+ */
 export function RotationValueList({
   values,
   teamName,
@@ -39,14 +52,17 @@ export function RotationValueList({
   first?: { term: string; detail: ReactNode }[];
 }) {
   return (
-    <DefinitionList
-      items={[
-        ...first,
-        ...rotationValueNames.map(([key, name]) => ({
-          term: name,
-          detail: <ValueSource value={values[key]} teamName={teamName} />,
-        })),
-      ]}
-    />
+    <div className="@container">
+      <DefinitionList
+        className="@max-[520px]:grid-cols-1 @max-[520px]:gap-y-0.5 @max-[520px]:[&>dd]:mb-2"
+        items={[
+          ...first,
+          ...rotationValueNames.map(([field, name]) => ({
+            term: name,
+            detail: <ValueSource values={values} field={field} teamName={teamName} />,
+          })),
+        ]}
+      />
+    </div>
   );
 }

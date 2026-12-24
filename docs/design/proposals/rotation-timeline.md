@@ -178,19 +178,20 @@ Where the build differs from the sections above, or settles something they left 
 - **The line ends at expiry**, with no room or dotted tail after it, until the grace period (slice 5). So the last name ends with the line, as the first starts with it.
 - **The Lifetime's help** doesn't give a range while it's a select: "How long a new client secret stays valid, from the day it's created."
 - **The link from Notifications** still goes to `#notification-timing`, now the Rotation schedule card, and reads "Defaults' Rotation schedule", as no card is called Notification timing any more.
-- **The audit log and the lists of what a Lock clears** name the values as the glossary does ("Rotation threshold"). So did a Team's and a binding's forms, until slice 2.
+- **The audit log and the lists of what a Lock clears** name the values as the glossary does ("Rotation threshold"). So did a Team's and a binding's forms, and the lists of their values, until slice 2.
 - **A number being typed keeps the line's scale**; it's refitted on leaving the box or on saving.
 
 ## 14. As built (slice 2)
 
 - **One set of rows.** The line and its four rows are `RotationScheduleFields`, which all three forms use, so their names and help can't drift apart. Each form says only where a value comes from and what a change does.
 - **A Team's tab stays one card**, "Rotation bindings": the Key Vault first, then the line and its rows.
-- **A Team member's list of values** is unchanged under the line: it keeps the glossary's names and its order (Rotation threshold, Heads-up offset, Deletion-warning offset), as a binding's Details do.
+- **The list of values** a Team member sees under the line, and a binding's Details, use the page's names and the line's order too, with what the days count: "Heads-up email: 45 days before expiry · Team default". The Lifetime stays "180 days".
 - **On a binding with no Team default for a value**, the link is "Use the Organization default".
 - **A link is only on a value set here and not Locked.** A Team that Locks a value has to hold one, so going back would only lead to an error: it unticks Locked first.
 - **A binding's rows say what each value does and, on a line of its own, where it comes from.** The mockup has only the second.
 - **A hollow point with an error stays hollow**, in red: the value is still the level above's.
 - **Expires is filled at every level** until the grace period (slice 5): nobody sets it yet.
 - **A binding's Lifetime no longer allowed is still an option in its select**, so the box and the line agree. Saving it is refused, as before.
-- **The message for a Lock with no value** uses the page's names: "A Lock holds the value every Rotation binding of the Team uses, so set the Heads-up email to Lock it, or leave it unlocked to follow the Organization default."
+- **The messages for a value Locked above** use the page's names too: "The Payments Team's defaults lock the rotation to 21 days before expiry. Leave it at 21 days, or ask a Team owner to unlock it.", and "The Organization defaults lock the rotation, so no Team can set its own."
+- **The message for a Lock with no value** does as well: "A Lock holds the value every Rotation binding of the Team uses, so set the Heads-up email to Lock it, or leave it unlocked to follow the Organization default."
 - **Values a day apart:** their names never overlap, but their points partly cover each other, as at 14px they're wider than a day on the 60-day scale.

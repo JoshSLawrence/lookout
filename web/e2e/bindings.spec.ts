@@ -1656,7 +1656,7 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
   const details = page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "Details", exact: true }) });
-  await expect(details).toContainText("Rotation threshold30 days· Organization default");
+  await expect(details).toContainText("Rotation30 days before expiry· Organization default");
 
   await test.step("a Team owner sets the Team's rotation threshold", async () => {
     await orgTab(page, "Teams").click();
@@ -1688,7 +1688,7 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
 
   await test.step("the binding follows it, and its dialog says where it comes from", async () => {
     await page.goto(bindingPath);
-    await expect(details).toContainText("Rotation threshold21 days· Team default");
+    await expect(details).toContainText("Rotation21 days before expiry· Team default");
     await page.getByRole("button", { name: `Edit ${named}` }).click();
     const form = page.getByRole("form", { name: `Edit ${named}` });
     await expect(form.getByRole("textbox", { name: "Rotation" })).toHaveValue("21");
@@ -1715,13 +1715,13 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
     await edit.click();
     await rotation.fill("25");
     await form.getByRole("button", { name: "Save" }).click();
-    await expect(details).toContainText("Rotation threshold25 days· this binding’s own");
+    await expect(details).toContainText("Rotation25 days before expiry· this binding’s own");
     await edit.click();
     await form.getByRole("button", { name: `Use the ${team} Team default` }).click();
     await expect(rotation).toHaveValue("21");
     await expect(rotation).toBeFocused();
     await form.getByRole("button", { name: "Save" }).click();
-    await expect(details).toContainText("Rotation threshold21 days· Team default");
+    await expect(details).toContainText("Rotation21 days before expiry· Team default");
   });
 
   await test.step("and one on the Team's Defaults tab, to the Organization default", async () => {
@@ -1737,7 +1737,7 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
       .click();
     await expect(form.getByRole("status")).toHaveText("Saved 1 change.");
     await page.goto(bindingPath);
-    await expect(details).toContainText("Rotation threshold30 days· Organization default");
+    await expect(details).toContainText("Rotation30 days before expiry· Organization default");
   });
 });
 
@@ -1758,7 +1758,7 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
     await form.getByRole("textbox", { name: "Rotation" }).fill("25");
     await form.getByRole("button", { name: "Save" }).click();
     await expect(page.getByRole("status").filter({ hasText: `Saved ${named}.` })).toBeVisible();
-    await expect(details).toContainText("Rotation threshold25 days· this binding’s own");
+    await expect(details).toContainText("Rotation25 days before expiry· this binding’s own");
   });
 
   await test.step("a Team owner Locks the Team's, seeing what that clears first", async () => {
@@ -1790,7 +1790,7 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
 
   await test.step("the binding uses it, and its dialog can't set another", async () => {
     await page.goto(bindingPath);
-    await expect(details).toContainText("Rotation threshold21 daysLocked by");
+    await expect(details).toContainText("Rotation21 days before expiryLocked by");
     await page.getByRole("button", { name: `Edit ${named}` }).click();
     const form = page.getByRole("form", { name: `Edit ${named}` });
     await expect(form.getByRole("textbox", { name: "Rotation" })).toBeDisabled();
@@ -1914,7 +1914,7 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   await form.getByRole("textbox", { name: "Rotation" }).fill("21");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status").filter({ hasText: `Saved ${named}.` })).toBeVisible();
-  await expect(details).toContainText("Rotation threshold21 days· this binding’s own");
+  await expect(details).toContainText("Rotation21 days before expiry· this binding’s own");
 
   // ...then Locks the Organization's at 30. The page says what that clears
   // before she saves.
@@ -1933,7 +1933,7 @@ test("an Organization Lock clears a binding's own value after listing it, and th
 
   // The binding uses the Locked value now.
   await page.goto(bindingPath);
-  await expect(details).toContainText("Rotation threshold30 daysLocked by the Organization");
+  await expect(details).toContainText("Rotation30 days before expiryLocked by the Organization");
 
   // The audit log keeps what it cleared, with its old value.
   await orgTab(page, "Audit log").click();
@@ -1955,6 +1955,6 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   await form.getByRole("textbox", { name: "Heads-up email" }).fill("45");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status").filter({ hasText: `Saved ${named}.` })).toBeVisible();
-  await expect(details).toContainText("Heads-up offset45 days· this binding’s own");
-  await expect(details).toContainText("Rotation threshold30 daysLocked by the Organization");
+  await expect(details).toContainText("Heads-up email45 days before expiry· this binding’s own");
+  await expect(details).toContainText("Rotation30 days before expiryLocked by the Organization");
 });

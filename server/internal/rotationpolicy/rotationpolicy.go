@@ -375,9 +375,9 @@ func ResolveTeam(d Defaults, t TeamDefaults, o Overrides, policy TenantPolicy) (
 		override    *int
 	}{
 		{f.lifetime, "Lifetime", values.Lifetime, o.LifetimeDays},
-		{f.threshold, "rotation threshold", values.RotationThreshold, o.RotationThresholdDays},
-		{f.headsUp, "heads-up offset", values.HeadsUpOffset, o.HeadsUpOffsetDays},
-		{f.deletionWarning, "deletion-warning offset", values.DeletionWarningOffset, o.DeletionWarningOffsetDays},
+		{f.threshold, "rotation", values.RotationThreshold, o.RotationThresholdDays},
+		{f.headsUp, "Heads-up email", values.HeadsUpOffset, o.HeadsUpOffsetDays},
+		{f.deletionWarning, "Deletion warning email", values.DeletionWarningOffset, o.DeletionWarningOffsetDays},
 	} {
 		if x.override == nil || x.value.LockedBy == LockedByNobody || *x.override == x.value.Days {
 			continue
@@ -386,8 +386,12 @@ func ResolveTeam(d Defaults, t TeamDefaults, o Overrides, policy TenantPolicy) (
 		if x.value.LockedBy == LockedByTeam {
 			who, ask = teamName(t), "ask a Team owner to unlock it"
 		}
+		before := " before expiry"
+		if x.field == f.lifetime {
+			before = ""
+		}
 		v = append(v, Violation{x.field, RuleLocked, fmt.Sprintf(
-			"%s lock the %s to %d days. Leave it at %d days, or %s.", who, x.name, x.value.Days, x.value.Days, ask)})
+			"%s lock the %s to %d days%s. Leave it at %d days, or %s.", who, x.name, x.value.Days, before, x.value.Days, ask)})
 	}
 
 	ctx := checkContext{
