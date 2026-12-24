@@ -81,10 +81,10 @@ WHERE t.organization_id = @organization_id
 ORDER BY t.display_name, t.tenant_id;
 
 -- name: ListTeamDefaultValues :many
--- Every value the Organization's Teams set for their Rotation bindings, one
--- row per value, and whether the Team Locks it: what locking an
--- Organization default would clear. By Team name, then in the order of
--- BindingOverrides.
+-- Every value the Organization's Teams set for their new Rotation bindings,
+-- one row per value, and whether the Team Locks it: what locking an
+-- Organization default would clear, and what lowering the longest Lifetime
+-- would lower. By Team name, then in the order of TeamDefaultValues.
 SELECT r.team_id, tm.name AS team_name, f.field::text AS field, f.days::integer AS days, f.locked::boolean AS locked
 FROM team_rotation_defaults r
 JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
@@ -124,57 +124,16 @@ WHERE organization_id = @organization_id
     OR (@deletion_warning_offset_locked::boolean AND deletion_warning_offset_days IS NOT NULL)
     OR (@grace_period_locked::boolean AND grace_period_days IS NOT NULL));
 
--- name: ListTeamBindingOverrides :many
--- Every value the Rotation bindings of a Team's claimed app registrations
--- set for themselves, one row per value: what a Team Lock would clear. In
--- the order of ListRotationOverrides, with each binding's vault as it gives it.
-SELECT b.id, b.app_registration_id, a.display_name AS app_registration_name, a.entra_tenant_id,
-    b.key_vault_secret_name::text AS key_vault_secret_name, f.field::text AS field, f.days::integer AS days,
-    b.vault_uri, b.registered_vault_id, v.name AS registered_vault_name
-FROM rotation_bindings b
-JOIN app_registration_view a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
-LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
-CROSS JOIN LATERAL (VALUES
-    ('lifetimeDays', b.lifetime_days),
-    ('rotationThresholdDays', b.rotation_threshold_days),
-    ('headsUpOffsetDays', b.heads_up_offset_days),
-    ('deletionWarningOffsetDays', b.deletion_warning_offset_days),
-    ('gracePeriodDays', b.grace_period_days)
-) f (field, days)
-WHERE b.organization_id = @organization_id AND a.team_id = @team_id AND f.days IS NOT NULL
-ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name,
-    array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays', 'gracePeriodDays'], field);
-
--- name: ClearTeamLockedBindingOverrides :execrows
--- Clears the overrides of the values a Team Locks from the Rotation
--- bindings of its claimed app registrations, as ClearLockedBindingOverrides
--- does for the Organization's Locks: a Locked value is what every binding
--- of the Team uses, so Lookout keeps no override of one.
-UPDATE rotation_bindings b SET
-    lifetime_days = CASE WHEN @lifetime_locked::boolean THEN NULL ELSE b.lifetime_days END,
-    rotation_threshold_days = CASE WHEN @rotation_threshold_locked::boolean THEN NULL ELSE b.rotation_threshold_days END,
-    heads_up_offset_days = CASE WHEN @heads_up_offset_locked::boolean THEN NULL ELSE b.heads_up_offset_days END,
-    deletion_warning_offset_days = CASE WHEN @deletion_warning_offset_locked::boolean THEN NULL ELSE b.deletion_warning_offset_days END,
-    grace_period_days = CASE WHEN @grace_period_locked::boolean THEN NULL ELSE b.grace_period_days END
-FROM claims c
-WHERE c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
-  AND b.organization_id = @organization_id AND c.team_id = @team_id
-  AND ((@lifetime_locked::boolean AND b.lifetime_days IS NOT NULL)
-    OR (@rotation_threshold_locked::boolean AND b.rotation_threshold_days IS NOT NULL)
-    OR (@heads_up_offset_locked::boolean AND b.heads_up_offset_days IS NOT NULL)
-    OR (@deletion_warning_offset_locked::boolean AND b.deletion_warning_offset_days IS NOT NULL)
-    OR (@grace_period_locked::boolean AND b.grace_period_days IS NOT NULL));
-
--- name: ListTeamBindingVaults :many
--- The vaults the Rotation bindings of a Team's claimed app registrations
--- are on, each with how many: what a Lock of its default Key Vault leaves
--- where they are.
-SELECT b.registered_vault_id, b.vault_uri, count(*)::integer AS bindings
-FROM rotation_bindings b
-JOIN claims c ON c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
-WHERE b.organization_id = @organization_id AND c.team_id = @team_id
-GROUP BY b.registered_vault_id, b.vault_uri
-ORDER BY count(*) DESC, b.vault_uri;
+-- name: LowerTeamLifetimes :execrows
+-- Lowers the Organization's Teams' own Lifetime to the longest it allows
+-- now, where it's longer; a Team's Lock of it holds the lower one. Each Team
+-- changed gets a new version, so a save from before fails.
+UPDATE team_rotation_defaults SET
+    lifetime_days = @max_lifetime_days::integer,
+    version = version + 1,
+    updated_by = @updated_by,
+    updated_at = now()
+WHERE organization_id = @organization_id AND lifetime_days > @max_lifetime_days::integer;
 
 -- name: ListTeamDefaultVaults :many
 -- Every Team default Key Vault of the Organization, with what each is now:

@@ -160,13 +160,14 @@ const binding = (
   consecutiveFailures: 0,
   rotationQueued: false,
   rotation: null,
-  effective: {
+  schedule: {
     lifetimeDays: 180,
     rotationThresholdDays: 30,
     headsUpOffsetDays: 40,
     deletionWarningOffsetDays: 15,
     gracePeriodDays: 0,
   },
+  invalidReason: null,
   currentClientSecret: {
     keyId: id(300 + n),
     clientSecretId: id(400 + n),
@@ -864,13 +865,17 @@ describe("A Registered vault", () => {
             binding(6, "creating", { rotation: { ...atOnce, createdAt: null } }),
             binding(7, "writing", { rotation: atOnce }),
             binding(8, "queued", { rotationQueued: true }),
-            binding(9, "invalid", { effective: null }),
+            binding(9, "invalid", { invalidReason: "Its values don’t fit." }),
             // Its retry is what matters now.
             binding(10, "retrying", { state: "failing", consecutiveFailures: 1, rotation }),
             // Not failing yet.
             binding(11, "failed", { consecutiveFailures: 1 }),
             binding(12, "failed-again", { consecutiveFailures: 3, rotationQueued: true }),
-            binding(13, "stuck", { consecutiveFailures: 2, effective: null, rotationQueued: true }),
+            binding(13, "stuck", {
+              consecutiveFailures: 2,
+              invalidReason: "Its values don’t fit.",
+              rotationQueued: true,
+            }),
           ],
         }),
       ),

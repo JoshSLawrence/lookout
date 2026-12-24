@@ -281,26 +281,21 @@ ORDER BY created_at, id;
 -- threshold by a time (until, inclusive, as for ListUpcomingExpiries),
 -- soonest first, up to max_rows, with how many there are in all and the
 -- latest expiry among them. Not paused or Broken
--- bindings, which don't rotate on schedule. The threshold resolves as
--- rotation does.
+-- bindings, which don't rotate on schedule.
 SELECT b.app_registration_id, a.display_name AS app_registration_name, a.team_name,
     b.vault_uri, b.key_vault_secret_name,
     c.key_id, s.display_name, c.end_at::timestamptz AS end_at,
-    (c.end_at - make_interval(hours => e.threshold_days * 24))::timestamptz AS due_at,
+    (c.end_at - make_interval(hours => b.rotation_threshold_days * 24))::timestamptz AS due_at,
     count(*) OVER ()::integer AS total,
     max(c.end_at) OVER ()::timestamptz AS latest_end_at
 FROM rotation_bindings b
 JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 JOIN app_registration_view a ON a.id = b.app_registration_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-JOIN LATERAL (SELECT
-    coalesce(p.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer) AS threshold_days
-    FROM binding_policy_view p WHERE p.binding_id = b.id
-) e ON true
 WHERE b.organization_id = @organization_id AND a.organization_id = @organization_id
   AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
   AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
-  AND c.end_at - make_interval(hours => e.threshold_days * 24) <= sqlc.arg(until)::timestamptz
+  AND c.end_at - make_interval(hours => b.rotation_threshold_days * 24) <= sqlc.arg(until)::timestamptz
 ORDER BY due_at, c.key_id
 LIMIT sqlc.arg(max_rows)::integer;
 
@@ -312,22 +307,18 @@ LIMIT sqlc.arg(max_rows)::integer;
 SELECT b.app_registration_id, a.display_name AS app_registration_name, a.team_name,
     b.vault_uri, b.key_vault_secret_name,
     c.key_id, s.display_name, c.end_at::timestamptz AS end_at,
-    (c.end_at + make_interval(hours => e.grace_period_days * 24))::timestamptz AS cleanup_at,
+    (c.end_at + make_interval(hours => b.grace_period_days * 24))::timestamptz AS cleanup_at,
     count(*) OVER ()::integer AS total,
     max(c.end_at) OVER ()::timestamptz AS latest_end_at
 FROM binding_client_secrets c
 JOIN rotation_bindings b ON b.id = c.binding_id
 JOIN app_registration_view a ON a.id = b.app_registration_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-JOIN LATERAL (SELECT
-    coalesce(p.grace_period_days, sqlc.arg(builtin_grace_period_days)::integer) AS grace_period_days
-    FROM binding_policy_view p WHERE p.binding_id = b.id
-) e ON true
 WHERE b.organization_id = @organization_id AND a.organization_id = @organization_id
   AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
   AND c.role = 'superseded' AND c.end_at IS NOT NULL
   AND b.paused_at IS NULL AND b.broken_at IS NULL
-  AND c.end_at + make_interval(hours => e.grace_period_days * 24) <= sqlc.arg(until)::timestamptz
+  AND c.end_at + make_interval(hours => b.grace_period_days * 24) <= sqlc.arg(until)::timestamptz
 ORDER BY cleanup_at, c.key_id
 LIMIT sqlc.arg(max_rows)::integer;
 

@@ -51,6 +51,7 @@ func newAuditFixture(t *testing.T) *auditFixture {
 	h.allowUnregisteredVaults(f.avery, "contoso")
 	res := h.call(f.avery, http.MethodPost, base+"/bindings", api.CreateRotationBindingRequest{
 		ClientSecretId: new(app.ClientSecrets[0].Id), VaultUri: new("https://contoso-audit.vault.azure.net/"), KeyVaultSecretName: "payroll-api",
+		Schedule: builtinSchedule(),
 	})
 	wantStatus(t, res, http.StatusCreated)
 	for id, err := range h.rotateAll() {

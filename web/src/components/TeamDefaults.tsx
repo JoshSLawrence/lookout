@@ -17,32 +17,22 @@ import {
   setTeamRotationDefaults,
   teamKeyVaultsQuery,
   teamRotationDefaultsQuery,
-  teamRotationOverridesQuery,
 } from "../api/queries";
 import { vaultUriProblem } from "../bindings";
 import { keptVault, vaultHost, type VaultChoice } from "../keyVaults";
-import { describeOverride, plural } from "../labels";
+import { plural } from "../labels";
 import { validateTeamDefaults, type RotationValue } from "../rotationPolicy";
 import { useOrg } from "../useOrg";
 import { VaultPicker } from "./KeyVaults";
 import { RotationSchedule, type SchedulePoint } from "./RotationSchedule";
 import { RotationScheduleFields, type ScheduleRow } from "./RotationScheduleFields";
 import { RotationValueList } from "./RotationValues";
-import {
-  Callout,
-  Card,
-  ErrorAlert,
-  Setting,
-  SettingsForm,
-  Skeleton,
-  Time,
-  useSettingsForm,
-} from "./ui";
+import { Card, ErrorAlert, Setting, SettingsForm, Skeleton, Time, useSettingsForm } from "./ui";
 
 /**
- * A Team's Defaults tab: what its Rotation bindings use unless one sets
- * its own. Its Team owners and Organization admins change them; its Team
- * members see what's in force and where each value comes from.
+ * A Team's Defaults tab: what a new Rotation binding of it starts with. Its
+ * Team owners and Organization admins change them; its Team members see each
+ * value and whose default it is.
  */
 export function TeamDefaultsPanel({
   orgSlug,
@@ -97,7 +87,7 @@ export function TeamDefaultsPanel({
 
 const title = "Rotation bindings";
 const intro =
-  "What this Team’s Rotation bindings use unless one sets its own. A blank value follows the Organization default.";
+  "What a new Rotation binding of this Team starts with. One that exists keeps its values.";
 
 function PanelSkeleton() {
   return (
@@ -130,7 +120,7 @@ function TeamDefaultsSummary({ defaults }: { defaults: TeamRotationDefaults }) {
   return (
     <Card
       title={title}
-      description="What this Team’s Rotation bindings use unless one sets its own."
+      description={intro}
       footer={
         <p className="text-sm text-fg-3">Team owners and Organization admins change these.</p>
       }
@@ -365,9 +355,6 @@ function TeamDefaultsForm({
   vaults: TeamKeyVaultList;
 }) {
   const queryClient = useQueryClient();
-  // What locking a value would clear. If it doesn't load, the tab can't
-  // say, but saving still works.
-  const overrides = useQuery(teamRotationOverridesQuery(orgSlug, teamId));
   const orgName = useOrg().name;
   const savedValues = valuesOf(saved);
   // The version the person's changes started from, from their first change
@@ -430,14 +417,11 @@ function TeamDefaultsForm({
       gracePeriod: sameDays,
       vault: sameVault,
     },
-    // Once, after the save: every binding of the Team that follows a value
-    // changed with it, and a Lock cleared the overrides of it.
+    // Once, after the save: each binding of the Team says what a new one
+    // starts with.
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
-        queryClient.invalidateQueries({
-          queryKey: teamRotationOverridesQuery(orgSlug, teamId).queryKey,
-        }),
         queryClient.invalidateQueries({ queryKey: teamKeyVaultsQuery(orgSlug, teamId).queryKey }),
       ]),
   });
@@ -453,7 +437,7 @@ function TeamDefaultsForm({
   const changed = form.isChanged;
 
   const o = orgValues(org);
-  const { locked, vault, errors } = check(values, org);
+  const { errors } = check(values, org);
   // The API has the last word, in case it knows a rule this page doesn't,
   // such as the passwordLifetime policies of the Team's Entra tenants.
   const refused = form.errorOf(PART);
@@ -469,29 +453,7 @@ function TeamDefaultsForm({
     const list = (errors[values.vault.choice?.kind === "uri" ? "vaultUri" : "vault"] ??= []);
     if (!list.includes(refused.message)) list.push(refused.message);
   }
-  // What the Locks ticked since the last save clear.
-  const locking = new Set<string>(
-    fields.flatMap(({ field }) => (locked[field] && !saved.locked[field] ? [field] : [])),
-  );
-  const clearing = (overrides.data?.overrides ?? []).filter((x) => locking.has(x.field));
-  // What a Lock of the default Key Vault leaves where it is: the bindings
-  // on other vaults.
   const { choice, uri } = values.vault;
-  const chosenId = choice?.kind === "registered" ? choice.id : undefined;
-  const chosen = vaults.vaults.find((v) => v.id === chosenId);
-  const onChosen = (v: { registeredVaultId: string | null; vaultUri: string }) =>
-    chosenId !== undefined
-      ? v.registeredVaultId === chosenId
-      : vaultHost(v.vaultUri) === vaultHost(uri.trim().toLowerCase());
-  const lockingVault =
-    values.vaultLocked &&
-    choice !== null &&
-    (!saved.vaultLocked || JSON.stringify(vault) !== JSON.stringify(parse(savedValues, org).vault));
-  const elsewhere = lockingVault
-    ? (overrides.data?.bindingVaults ?? [])
-        .filter((v) => !onChosen(v))
-        .reduce((n, v) => n + v.bindings, 0)
-    : 0;
 
   /**
    * A value's Lock, unless the Organization Locks it. Ticking it on a blank
@@ -622,21 +584,7 @@ function TeamDefaultsForm({
               describedBy={props["aria-describedby"]}
             />
           )}
-        >
-          {elsewhere > 0 && (
-            <Callout
-              tone="info"
-              className="mt-2"
-              title={`${plural(elsewhere, "Rotation binding")} ${elsewhere === 1 ? "writes" : "write"} to another vault.`}
-            >
-              <p>
-                A Lock on the Key Vault leaves{" "}
-                {elsewhere === 1 ? "it where it is" : "them where they are"}. Moving one will need{" "}
-                {chosen?.name ?? vaultHost(uri.trim().toLowerCase())}.
-              </p>
-            </Callout>
-          )}
-        </Setting>
+        />
         <RotationScheduleFields
           className="border-t border-border pt-4"
           saving={form.saving}
@@ -646,23 +594,6 @@ function TeamDefaultsForm({
           deletionWarning={row(deletionWarning)}
           gracePeriod={row(gracePeriod)}
         />
-        {clearing.length > 0 && (
-          <Callout
-            tone="warning"
-            className="mt-4"
-            title={`Locking clears ${plural(clearing.length, "override")}:`}
-          >
-            <ul aria-label="Overrides the Lock clears" className="list-disc pl-4">
-              {clearing.map((x) => (
-                <li key={`${x.id} ${x.field}`}>{describeOverride(x, x.days)}</li>
-              ))}
-            </ul>
-            <p className="mt-1">
-              Every Rotation binding of {teamName} then uses the Locked value. The audit log records
-              each override, so it can be set again after unlocking.
-            </p>
-          </Callout>
-        )}
       </Card>
     </SettingsForm>
   );
@@ -696,7 +627,7 @@ function TheirChange({
 
 /**
  * The card's footer: what's saved, who last changed it and when, and while
- * the form differs from it, that it's not saved yet, and what follows.
+ * the form differs from it, that it's not saved yet.
  */
 function FormStatus({ changed, defaults }: { changed: boolean; defaults: TeamRotationDefaults }) {
   return (
@@ -712,8 +643,7 @@ function FormStatus({ changed, defaults }: { changed: boolean; defaults: TeamRot
       {changed && (
         <>
           {" "}
-          <span className="font-medium text-fg">Not saved yet.</span> Rotation bindings that follow
-          a value change with it.
+          <span className="font-medium text-fg">Not saved yet.</span>
         </>
       )}
     </p>

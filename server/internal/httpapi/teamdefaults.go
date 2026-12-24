@@ -37,7 +37,7 @@ func (s *Server) SetTeamRotationDefaults(ctx context.Context, req api.SetTeamRot
 		return nil, err
 	}
 	b := req.Body
-	own := rotationpolicy.Overrides{
+	own := rotationpolicy.TeamValues{
 		LifetimeDays: b.Own.LifetimeDays, RotationThresholdDays: b.Own.RotationThresholdDays,
 		HeadsUpOffsetDays: b.Own.HeadsUpOffsetDays, DeletionWarningOffsetDays: b.Own.DeletionWarningOffsetDays,
 		GracePeriodDays: b.Own.GracePeriodDays,
@@ -78,33 +78,6 @@ func (s *Server) SetTeamRotationDefaults(ctx context.Context, req api.SetTeamRot
 		return failure(err, orgNotFoundMessage)
 	}
 	return api.SetTeamRotationDefaults200JSONResponse(teamRotationDefaultsJSON(d)), nil
-}
-
-// ListTeamRotationOverrides implements GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides.
-func (s *Server) ListTeamRotationOverrides(ctx context.Context, req api.ListTeamRotationOverridesRequestObject) (api.ListTeamRotationOverridesResponseObject, error) {
-	m, err := membershipFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	os, err := s.Tenancy.TeamOverrides(ctx, m, req.TeamId)
-	if errors.Is(err, tenancy.ErrForbidden) {
-		return apiError{status: http.StatusForbidden, code: "forbidden",
-			message: "Only this Team's Team owners and Organization admins can see what its Locks would clear. Ask one of them."}, nil
-	}
-	if err != nil {
-		return failure(err, orgNotFoundMessage)
-	}
-	out := api.TeamRotationOverrides{
-		Overrides:     make([]api.RotationOverride, len(os.Overrides)),
-		BindingVaults: make([]api.TeamBindingVault, len(os.Vaults)),
-	}
-	for i, o := range os.Overrides {
-		out.Overrides[i] = rotationOverrideJSON(o)
-	}
-	for i, v := range os.Vaults {
-		out.BindingVaults[i] = api.TeamBindingVault{RegisteredVaultId: v.RegisteredVaultID, VaultUri: v.VaultURI, Bindings: v.Bindings}
-	}
-	return api.ListTeamRotationOverrides200JSONResponse(out), nil
 }
 
 // isTeamVaultError reports whether err is package bindings' refusal of the
@@ -179,8 +152,8 @@ func teamDefaultVaultJSON(v *tenancy.TeamVault) *api.TeamDefaultVault {
 	return out
 }
 
-// rotationValuesJSON are a binding's values, or a Team's, with where each
-// comes from.
+// rotationValuesJSON are what a new binding of a Team starts with, and whose
+// default each is.
 func rotationValuesJSON(v rotationpolicy.Values) api.RotationValues {
 	return api.RotationValues{
 		LifetimeDays:              rotationValueJSON(v.Lifetime),
@@ -204,8 +177,5 @@ func (e apiError) VisitGetTeamRotationDefaultsResponse(w http.ResponseWriter) er
 	return e.visit(w)
 }
 func (e apiError) VisitSetTeamRotationDefaultsResponse(w http.ResponseWriter) error {
-	return e.visit(w)
-}
-func (e apiError) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }

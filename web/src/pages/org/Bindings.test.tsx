@@ -13,6 +13,7 @@ import type {
 } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
 import {
+  bindingValues,
   contoso,
   handlers,
   noLocks,
@@ -127,16 +128,7 @@ const binding: RotationBinding = {
   registeredVault: null,
   vaultUri: "https://contoso-payments.vault.azure.net/",
   keyVaultSecretName: "contoso-payroll-api-client-secret",
-  overrides: {},
-  effective: {
-    lifetimeDays: 180,
-    rotationThresholdDays: 30,
-    headsUpOffsetDays: 40,
-    deletionWarningOffsetDays: 15,
-    gracePeriodDays: 0,
-  },
-  invalidReason: null,
-  sources: organizationSources(),
+  ...bindingValues(),
   extraRecipients: [],
   blockedExtraRecipients: [],
   state: "active",
@@ -209,6 +201,9 @@ const kvName = binding.keyVaultSecretName;
 const kvHost = "contoso-payments.vault.azure.net";
 const kvLabel = `${kvHost} / contoso-payroll-api-client-secret`;
 const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
+
+/** The five numbers a new binding has under the built-in defaults. */
+const builtin = bindingValues().schedule;
 
 /** The app registration's page, with these bindings, and the first one's row. */
 async function showRow(bindings: RotationBinding[], over: Partial<AppRegistrationDetail> = {}) {
@@ -331,7 +326,7 @@ describe("creating a Rotation binding", () => {
       {
         vaultUri: "https://contoso-payments.vault.azure.net/",
         keyVaultSecretName: "payroll-client-secret",
-        overrides: { headsUpOffsetDays: 45 },
+        schedule: { ...builtin, headsUpOffsetDays: 45 },
         extraRecipients: ["oncall@contoso.example"],
         clientSecretId: secretId,
         adoptCurrentValue: false,
@@ -339,8 +334,8 @@ describe("creating a Rotation binding", () => {
     ]);
   });
 
-  it("follows the Team's defaults, says where each value comes from, and sends only what differs", async () => {
-    const sent: { overrides?: unknown }[] = [];
+  it("starts with the Team's defaults, says where one differs, and sends all five numbers", async () => {
+    const sent: { schedule?: unknown }[] = [];
     useOrg();
     server.use(
       handlers.teamRotationDefaults({
@@ -356,7 +351,7 @@ describe("creating a Rotation binding", () => {
         void r
           .clone()
           .json()
-          .then((b: { overrides?: unknown }) => sent.push(b));
+          .then((b: { schedule?: unknown }) => sent.push(b));
       }),
     );
     renderApp(`/o/contoso/app-registrations/${app.id}`);
@@ -364,39 +359,36 @@ describe("creating a Rotation binding", () => {
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
     const field = (name: string) =>
       within(form).getByLabelText(name, { selector: "input, select, textarea" });
-    const team = app.teamName ?? "";
 
     expect(field("Rotation")).toHaveValue("21");
     expect(field("Lifetime")).toHaveValue("365");
-    expect(form).toHaveTextContent(`${team} Team default.`);
     // The Organization's, where the Team sets none.
     expect(field("Heads-up email")).toHaveValue("40");
-    expect(field("Heads-up email")).toHaveAccessibleDescription(
-      /a rotation is coming\. Organization default\./,
-    );
-    expect(scheduleShapes(form)).toMatchObject({
-      created: "hollow",
-      headsUp: "hollow",
-      rotation: "hollow",
+    // Nothing says where a value comes from: every one is the binding's.
+    expect(field("Heads-up email")).toHaveAccessibleDescription(/a rotation is coming\.\s*$/);
+    expect(form).not.toHaveTextContent(/New bindings use|Organization default/);
+    expect(scheduleShapes(form)).toEqual({
+      created: "filled",
+      headsUp: "filled",
+      rotation: "filled",
+      deletionWarning: "filled",
+      gracePeriod: "filled",
     });
 
     await userEvent.clear(field("Deletion warning email"));
     await userEvent.type(field("Deletion warning email"), "10");
-    expect(form).toHaveTextContent("This binding’s own. The Organization default is 15 days.");
+    expect(field("Deletion warning email")).toHaveAccessibleDescription(
+      /New bindings use 15 days\.\s*$/,
+    );
     await userEvent.clear(field("Rotation"));
     await userEvent.type(field("Rotation"), "25");
-    expect(form).toHaveTextContent(`This binding’s own. The ${team} Team default is 21 days.`);
-    expect(scheduleShapes(form)).toMatchObject({
-      headsUp: "hollow",
-      rotation: "filled",
-      deletionWarning: "filled",
-    });
+    expect(field("Rotation")).toHaveAccessibleDescription(/New bindings use 21 days\.\s*$/);
 
-    // Each link names the default it goes back to, and puts its value in the box.
-    const links = () => within(form).queryAllByRole("button", { name: /^Use the/ });
-    expect(links().map((b) => b.textContent)).toEqual([
-      `Use the ${team} Team default`,
-      "Use the Organization default",
+    // Each link puts what a new binding has in the box, and is named for it.
+    const links = () => within(form).queryAllByRole("button", { name: /^Use \d/ });
+    expect(links().map((b) => [b.textContent, b.getAttribute("aria-label")])).toEqual([
+      ["Use 21 days", "Use 21 days for the Rotation"],
+      ["Use 15 days", "Use 15 days for the Deletion warning email"],
     ]);
     await userEvent.click(links()[1] as HTMLElement);
     expect(field("Deletion warning email")).toHaveValue("15");
@@ -404,7 +396,6 @@ describe("creating a Rotation binding", () => {
     await userEvent.click(links()[0] as HTMLElement);
     expect(field("Rotation")).toHaveValue("21");
     expect(links()).toEqual([]);
-    expect(scheduleShapes(form)).toMatchObject({ rotation: "hollow", deletionWarning: "hollow" });
 
     await userEvent.clear(field("Rotation"));
     expect(field("Rotation")).toHaveAccessibleDescription(/Enter a whole number of days\./);
@@ -421,14 +412,19 @@ describe("creating a Rotation binding", () => {
     await userEvent.type(field("Vault URI"), "https://contoso-payments.vault.azure.net/");
     await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
     await screen.findByRole("status");
-    // The Lifetime follows the Team's; the others are the binding's own.
-    expect(sent.map((b) => b.overrides)).toEqual([
-      { rotationThresholdDays: 25, deletionWarningOffsetDays: 10, gracePeriodDays: 3 },
+    expect(sent.map((b) => b.schedule)).toEqual([
+      {
+        lifetimeDays: 365,
+        headsUpOffsetDays: 40,
+        rotationThresholdDays: 25,
+        deletionWarningOffsetDays: 10,
+        gracePeriodDays: 3,
+      },
     ]);
   });
 
   it("holds a value the Team Locks, linking a Team owner to the Team's defaults", async () => {
-    const sent: { overrides?: unknown }[] = [];
+    const sent: { schedule?: unknown }[] = [];
     useOrg();
     server.use(
       handlers.teamRotationDefaults({
@@ -445,7 +441,7 @@ describe("creating a Rotation binding", () => {
         void r
           .clone()
           .json()
-          .then((b: { overrides?: unknown }) => sent.push(b));
+          .then((b: { schedule?: unknown }) => sent.push(b));
       }),
     );
     renderApp(`/o/contoso/app-registrations/${app.id}`);
@@ -455,7 +451,7 @@ describe("creating a Rotation binding", () => {
     expect(threshold).toBeDisabled();
     expect(threshold).toHaveValue("21");
     expect(scheduleShapes(form)).toMatchObject({ rotation: "lock" });
-    expect(within(form).queryByRole("button", { name: /^Use the/ })).toBeNull();
+    expect(within(form).queryByRole("button", { name: /^Use \d/ })).toBeNull();
     const link = within(form).getByRole("link", { name: `${app.teamName ?? ""} Team’s defaults` });
     expect(link).toHaveAttribute("href", `/o/contoso/teams/${app.teamId ?? ""}?tab=defaults`);
     expect(form).toHaveTextContent(`Locked by the ${app.teamName ?? ""} Team’s defaults.`);
@@ -465,8 +461,7 @@ describe("creating a Rotation binding", () => {
     );
     await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
     await screen.findByRole("status");
-    // A Locked value is never sent.
-    expect(sent.map((b) => b.overrides)).toEqual([{}]);
+    expect(sent.map((b) => b.schedule)).toEqual([{ ...builtin, rotationThresholdDays: 21 }]);
   });
 
   it("says who Locks a value, without a link, to a Team member", async () => {
@@ -588,7 +583,7 @@ describe("creating a Rotation binding with a new client secret", () => {
       {
         vaultUri: "https://contoso-payments.vault.azure.net/",
         keyVaultSecretName: "contoso-payroll-api-client-secret",
-        overrides: {},
+        schedule: builtin,
         extraRecipients: [],
         startFrom: "new",
         adoptCurrentValue: false,
@@ -748,29 +743,36 @@ describe("binding an existing Key Vault secret", () => {
 });
 
 describe("a Rotation binding", () => {
-  it("says on its page where each of its values comes from", async () => {
+  it("says on its page what a new binding uses, beside only the values that differ", async () => {
     useOrg();
     const main = await showPage({
       ...binding,
-      overrides: { deletionWarningOffsetDays: 10 },
-      sources: {
-        lifetimeDays: { days: 365, source: "team", lockedBy: null },
-        rotationThresholdDays: { days: 45, source: "team", lockedBy: "team" },
-        headsUpOffsetDays: { days: 60, source: "organization", lockedBy: "organization" },
-        deletionWarningOffsetDays: { days: 10, source: "binding", lockedBy: null },
-        gracePeriodDays: { days: 0, source: "organization", lockedBy: null },
-      },
+      ...bindingValues(
+        { lifetimeDays: 180, deletionWarningOffsetDays: 10, headsUpOffsetDays: 60 },
+        {
+          lifetimeDays: { days: 90, lockedBy: "organization" },
+          rotationThresholdDays: { days: 45, lockedBy: "team" },
+          headsUpOffsetDays: { days: 60, lockedBy: "organization" },
+        },
+      ),
     });
     const details = within(main).getByRole("heading", { name: "Details" }).closest("section");
     if (!details) throw new Error("no Details card");
-    expect(said(details, "Lifetime")).toHaveTextContent("365 days· Team default");
-    expect(said(details, "Rotation")).toHaveTextContent("45 days before expiryLocked by Payments");
-    expect(said(details, "Heads-up email")).toHaveTextContent(
-      "60 days before expiryLocked by the Organization",
-    );
-    expect(said(details, "Deletion warning email")).toHaveTextContent(
-      "10 days before expiry· this binding’s own",
-    );
+    const names = [
+      "Lifetime",
+      "Heads-up email",
+      "Rotation",
+      "Deletion warning email",
+      "Grace period",
+    ];
+    expect(names.map((name) => said(details, name)?.textContent)).toEqual([
+      "180 daysNew bindings use 90 days, Locked by the Organization.",
+      // One that's the Lock's has nothing to say.
+      "60 days before expiry",
+      "30 days before expiryNew bindings use 45 days, Locked by Payments.",
+      "10 days before expiryNew bindings use 15 days.",
+      "0 days after expiry",
+    ]);
   });
 
   it("is a row, and forces a rotation from its menu", async () => {
@@ -924,7 +926,11 @@ describe("a Rotation binding", () => {
   });
 
   const unscheduled = [
-    { name: "its values don't resolve", over: { effective: null }, next: "Can’t rotate until" },
+    {
+      name: "its values don't fit",
+      over: { invalidReason: "The Lifetime is over the Entra tenant’s limit." },
+      next: "Can’t rotate until",
+    },
     {
       name: "it has no current client secret",
       over: { currentClientSecret: null },
@@ -970,7 +976,7 @@ describe("a Rotation binding", () => {
 
   /** Its page's Edit dialog, open, and what the dialog sends. */
   async function openEdit(b: RotationBinding) {
-    const sent: { overrides?: unknown }[] = [];
+    const sent: { schedule?: unknown }[] = [];
     server.use(
       handlers.appRegistration(detail({ bindings: [b] })),
       handlers.rotationBinding(b),
@@ -978,7 +984,7 @@ describe("a Rotation binding", () => {
         void r
           .clone()
           .json()
-          .then((body: { overrides?: unknown }) => sent.push(body));
+          .then((body: { schedule?: unknown }) => sent.push(body));
       }),
     );
     const { queryClient } = renderApp(`/o/contoso/app-registrations/${app.id}/bindings/${b.id}`);
@@ -987,16 +993,19 @@ describe("a Rotation binding", () => {
     return { form, sent, queryClient };
   }
 
-  it("shows a value Locked while its dialog is open as the Lock's, and what was typed once it's unlocked", async () => {
+  it("keeps its own number for a value Locked while its dialog is open, and what was typed once it's unlocked", async () => {
     useOrg();
     const { form, sent, queryClient } = await openEdit(binding);
     const field = (name: string) =>
       within(form).getByLabelText(name, { selector: "input, select, textarea" });
-    const links = () => within(form).queryAllByRole("button", { name: /^Use the/ });
+    const links = () =>
+      within(form)
+        .queryAllByRole("button", { name: /^Use \d/ })
+        .map((b) => b.textContent);
     const point = (key: string) => form.querySelector(`[data-point-name="${key}"]`)?.textContent;
     await userEvent.clear(field("Rotation"));
     await userEvent.type(field("Rotation"), "28");
-    expect(links()).toHaveLength(1);
+    expect(links()).toEqual(["Use 30 days"]);
 
     // An Organization admin Locks both, and the defaults reload behind it.
     const locked = builtinDefaults();
@@ -1010,12 +1019,14 @@ describe("a Rotation binding", () => {
     await waitFor(() => {
       expect(field("Rotation")).toBeDisabled();
     });
-    expect(field("Rotation")).toHaveValue("25");
-    expect(point("rotation")).toBe("Rotates25 days");
-    expect(field("Lifetime")).toHaveValue("365");
-    expect(point("created")).toMatch(/365 days$/);
+    expect(field("Rotation")).toHaveValue("30");
+    expect(point("rotation")).toBe("Rotates30 days");
+    expect(field("Rotation")).toHaveAccessibleDescription(
+      /New bindings use 25 days, Locked by the Organization defaults\. This binding can keep 30 days\./,
+    );
+    expect(field("Lifetime")).toHaveValue("180");
     expect(scheduleShapes(form)).toMatchObject({ created: "lock", rotation: "lock" });
-    expect(links()).toEqual([]);
+    expect(links()).toEqual(["Use 365 days", "Use 25 days"]);
 
     // Unlocked again, what was typed is back.
     await reload(builtinDefaults());
@@ -1025,14 +1036,23 @@ describe("a Rotation binding", () => {
     expect(field("Rotation")).toHaveValue("28");
     expect(field("Lifetime")).toHaveValue("180");
 
-    // A Locked value is never sent, whatever was typed.
+    // Locked, it saves the number it had, or the Lock's once that's chosen.
     await reload(locked);
     await waitFor(() => {
       expect(field("Rotation")).toBeDisabled();
     });
-    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    const save = within(form).getByRole("button", { name: "Save" });
+    expect(save).toBeEnabled();
+    await userEvent.click(
+      within(form).getByRole("button", { name: "Use 365 days for the Lifetime" }),
+    );
+    expect(field("Lifetime")).toHaveValue("365");
+    expect(field("Lifetime")).toBeDisabled();
+    // Its box can't have the focus, so what says it's Locked does.
+    expect(document.activeElement).toHaveTextContent(/^Locked by the Organization defaults\.$/);
+    await userEvent.click(save);
     await waitFor(() => {
-      expect(sent.map((body) => body.overrides)).toEqual([{}]);
+      expect(sent.map((body) => body.schedule)).toEqual([{ ...builtin, lifetimeDays: 365 }]);
     });
   });
 
@@ -1064,7 +1084,7 @@ describe("a Rotation binding", () => {
     };
 
     it("saves once it's the Lock's number, as the message says", async () => {
-      const sent: { overrides?: unknown }[] = [];
+      const sent: { schedule?: unknown }[] = [];
       useOrg();
       server.use(
         handlers.teamKeyVaults([], true, {
@@ -1075,7 +1095,7 @@ describe("a Rotation binding", () => {
           void r
             .clone()
             .json()
-            .then((body: { overrides?: unknown }) => sent.push(body));
+            .then((body: { schedule?: unknown }) => sent.push(body));
         }),
       );
       renderApp(`/o/contoso/app-registrations/${app.id}`);
@@ -1091,7 +1111,9 @@ describe("a Rotation binding", () => {
       expect(form).not.toHaveTextContent("Leave it at 21 days");
       await userEvent.click(save);
       await waitFor(() => {
-        expect(sent.map((body) => body.overrides)).toEqual([{ rotationThresholdDays: 21 }]);
+        expect(sent.map((body) => body.schedule)).toEqual([
+          { ...builtin, rotationThresholdDays: 21 },
+        ]);
       });
     });
 
@@ -1099,11 +1121,11 @@ describe("a Rotation binding", () => {
       useOrg();
       const { form, sent } = await openEdit(binding);
       const { rotation, save } = await refuse(form, "Save", byTeam);
-      await userEvent.click(within(form).getByRole("button", { name: /^Use the/ }));
+      await userEvent.click(within(form).getByRole("button", { name: /^Use \d/ }));
       expect(rotation).toBeValid();
       await userEvent.click(save);
       await waitFor(() => {
-        expect(sent.map((body) => body.overrides)).toEqual([{}]);
+        expect(sent.map((body) => body.schedule)).toEqual([builtin]);
       });
     });
 
@@ -1118,12 +1140,12 @@ describe("a Rotation binding", () => {
       await waitFor(() => {
         expect(rotation).toBeDisabled();
       });
-      expect(rotation).toHaveValue("21");
+      expect(rotation).toHaveValue("30");
       expect(rotation).toHaveAttribute("aria-invalid", "false");
       expect(form).not.toHaveTextContent("Leave it at 21 days");
       await userEvent.click(save);
       await waitFor(() => {
-        expect(sent.map((body) => body.overrides)).toEqual([{}]);
+        expect(sent.map((body) => body.schedule)).toEqual([builtin]);
       });
     });
 
@@ -1133,24 +1155,37 @@ describe("a Rotation binding", () => {
       const { save } = await refuse(form, "Save", byTeam);
       await userEvent.click(save);
       await waitFor(() => {
-        expect(sent.map((body) => body.overrides)).toEqual([{ rotationThresholdDays: 28 }]);
+        expect(sent.map((body) => body.schedule)).toEqual([
+          { ...builtin, rotationThresholdDays: 28 },
+        ]);
       });
     });
   });
 
-  it("keeps its own Lifetime when that's over the longest allowed, says why it can't stay, and picks another", async () => {
+  it("keeps a Lifetime over the longest allowed, and takes no other over it", async () => {
     const defaults = builtinDefaults();
     defaults.lifetime = { ...defaults.lifetime, maxDays: 200 };
     useOrg(defaults);
-    const { form } = await openEdit({ ...binding, overrides: { lifetimeDays: 227 } });
+    const { form, sent } = await openEdit({ ...binding, ...bindingValues({ lifetimeDays: 365 }) });
     const lifetime = within(form).getByRole("textbox", { name: "Lifetime" });
-    expect(lifetime).toHaveValue("227");
-    expect(lifetime).toHaveAccessibleDescription(
-      /don't allow a Lifetime of 227 days\. Choose 200 days or less\./,
-    );
-    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
+    const save = within(form).getByRole("button", { name: "Save" });
+    const keeps =
+      /New bindings use 180 days, and 200 at most\. This binding can keep 365 days; to change it, choose 200 or less\.\s*$/;
+    expect(lifetime).toHaveValue("365");
+    expect(lifetime).toBeValid();
+    expect(lifetime).toHaveAccessibleDescription(keeps);
+    expect(save).toBeEnabled();
 
-    // Only those the Organization allows, and one equal to the default follows it.
+    // Another over it isn't allowed.
+    await userEvent.clear(lifetime);
+    await userEvent.type(lifetime, "300");
+    expect(lifetime).toBeInvalid();
+    expect(lifetime).toHaveAccessibleDescription(
+      /New bindings use 180 days\. The Organization defaults don't allow a Lifetime of 300 days\. Choose 200 days or less\./,
+    );
+    expect(save).toBeDisabled();
+
+    // Only those the Organization allows are offered.
     const picks = within(form).getByRole("group", { name: "Common Lifetimes" });
     expect(
       within(picks)
@@ -1159,8 +1194,22 @@ describe("a Rotation binding", () => {
     ).toEqual(["90", "180"]);
     await userEvent.click(within(picks).getByRole("button", { name: "180 days" }));
     expect(lifetime).toHaveValue("180");
-    expect(scheduleShapes(form)).toMatchObject({ created: "hollow" });
-    expect(within(form).getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(lifetime).not.toHaveAccessibleDescription(/New bindings use/);
+    expect(save).toBeEnabled();
+
+    // Its own again, with something else changed, saves both as they are.
+    await userEvent.clear(lifetime);
+    await userEvent.type(lifetime, "365");
+    expect(lifetime).toHaveAccessibleDescription(keeps);
+    const headsUp = within(form).getByRole("textbox", { name: "Heads-up email" });
+    await userEvent.clear(headsUp);
+    await userEvent.type(headsUp, "50");
+    await userEvent.click(save);
+    await waitFor(() => {
+      expect(sent.map((body) => body.schedule)).toEqual([
+        { ...builtin, lifetimeDays: 365, headsUpOffsetDays: 50 },
+      ]);
+    });
   });
 
   it("shows the server's refusal of an extra address under its field", async () => {

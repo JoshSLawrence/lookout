@@ -186,7 +186,6 @@ var roleMatrix = []matrixRow{
 	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", expect: inOrg(teamMemberRequired, allowed, allowed, allowed)},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", expect: teamOwners},
 	// What a Team Lock would clear, for those who may Lock (#336, slice 3).
-	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", expect: teamOwners},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Team digest off", expect: inOrg(notTeamMember, allowed, allowed, notTeamMember)},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Needs attention off",
 		build:  setMyTeamEmail(api.TeamEmailReceives{Digest: true, Routine: true, Attention: false}),

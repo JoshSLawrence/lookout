@@ -15,13 +15,18 @@ import {
   orgDefaultsQuery,
   orgTimeZoneQuery,
   orphanHandlingQuery,
-  rotationOverridesQuery,
+  teamDefaultOverridesQuery,
   setOrgDefaults,
   setOrgTimeZone,
   setOrphanHandling,
 } from "../../api/queries";
 import { timeZoneOptions } from "../../timeZones";
-import { LockClears, PolicyCapMessage, TeamsSetTheirOwn } from "../../components/DefaultsLists";
+import {
+  LockCallouts,
+  LowerLongestCallouts,
+  PolicyCapMessage,
+  TeamsSetTheirOwn,
+} from "../../components/DefaultsLists";
 import { RotationScheduleFields, type ScheduleRow } from "../../components/RotationScheduleFields";
 import {
   Card,
@@ -89,7 +94,7 @@ function Defaults({ orgSlug }: { orgSlug: string }) {
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="Organization defaults"
-        description="These apply to every Rotation binding that doesn’t set its own, where its Team doesn’t either. Lock one and every Rotation binding uses it. The Lifetime, and the longest a Team or Rotation binding may choose, must meet the passwordLifetime policy of each of the Organization’s Entra tenants, where Lookout knows it."
+        description="What a new Rotation binding starts with, unless its Team sets its own. A Rotation binding that exists keeps its values."
       />
       {defaults.isPending && <FormSkeleton />}
       <ErrorAlert error={defaults.error} />
@@ -208,6 +213,40 @@ function sameNumbers(a: readonly string[], b: readonly string[]): boolean {
   const [xs, ys] = [filled(a), filled(b)];
   return xs.length === ys.length && xs.every((x, i) => sameNumber(x, ys[i] ?? ""));
 }
+
+/** The days typed, or null while it isn't a number. */
+function daysOf(text: string): number | null {
+  return wholeNumber.test(text.trim()) ? Number(text.trim()) : null;
+}
+
+/** The five values: their keys in the form, a Team's field, and the Organization's setting. */
+const lockedValues = [
+  { key: "lifetime", lockKey: "lifetimeLocked", field: "lifetimeDays", setting: "lifetime" },
+  {
+    key: "headsUp",
+    lockKey: "headsUpLocked",
+    field: "headsUpOffsetDays",
+    setting: "headsUpOffset",
+  },
+  {
+    key: "threshold",
+    lockKey: "thresholdLocked",
+    field: "rotationThresholdDays",
+    setting: "rotationThreshold",
+  },
+  {
+    key: "deletionWarning",
+    lockKey: "deletionWarningLocked",
+    field: "deletionWarningOffsetDays",
+    setting: "deletionWarningOffset",
+  },
+  {
+    key: "gracePeriod",
+    lockKey: "gracePeriodLocked",
+    field: "gracePeriodDays",
+    setting: "gracePeriod",
+  },
+] as const;
 
 const notANumber = "Enter a whole number of days.";
 
@@ -353,11 +392,12 @@ function DefaultsForm({
     if (hash) document.getElementById(hash)?.scrollIntoView({ block: "start" });
   }, [hash]);
   const queryClient = useQueryClient();
-  // What locking a default would clear, which only Organization admins may
-  // read. If they don't load, the page can't say, but saving still works.
+  // The Teams' own values, which a Lock clears and a lower longest Lifetime
+  // lowers: only Organization admins may read them. If they don't load, the
+  // page can't say, but saving still works.
   const org = useOrg();
-  const overrides = useQuery({
-    ...rotationOverridesQuery(orgSlug),
+  const teamsOwnQuery = useQuery({
+    ...teamDefaultOverridesQuery(orgSlug),
     enabled: org.role === "admin",
   });
 
@@ -406,11 +446,11 @@ function DefaultsForm({
     },
     refusal: (error) =>
       error instanceof ValidationFailedError ? error.violations.map((v) => v.message) : null,
-    // Once, after the last request: a Lock cleared the overrides of it, and
+    // Once, after the last request: a Lock cleared Teams' own values, and
     // Team digests' next send times move with the time zone.
     onSettled: () =>
       Promise.all([
-        queryClient.invalidateQueries({ queryKey: rotationOverridesQuery(orgSlug).queryKey }),
+        queryClient.invalidateQueries({ queryKey: teamDefaultOverridesQuery(orgSlug).queryKey }),
         queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] }),
       ]),
   });
@@ -435,19 +475,19 @@ function DefaultsForm({
       if (!list.includes(v.message)) list.push(v.message);
     }
   }
-  // Locking a default clears every override of it, so say which before
-  // they're gone.
-  const locking = new Set<string>();
-  if (draft.lifetimeLocked && !saved.lifetime.locked) locking.add("lifetimeDays");
-  if (draft.thresholdLocked && !saved.rotationThreshold.locked)
-    locking.add("rotationThresholdDays");
-  if (draft.headsUpLocked && !saved.headsUpOffset.locked) locking.add("headsUpOffsetDays");
-  if (draft.deletionWarningLocked && !saved.deletionWarningOffset.locked) {
-    locking.add("deletionWarningOffsetDays");
-  }
-  if (draft.gracePeriodLocked && !saved.gracePeriod.locked) locking.add("gracePeriodDays");
-  const clearing = (overrides.data?.overrides ?? []).filter((o) => locking.has(o.field));
-  const clearingTeams = (overrides.data?.teamDefaults ?? []).filter((t) => locking.has(t.field));
+  const teamDefaults = teamsOwnQuery.data?.teamDefaults ?? [];
+  const teamsWith = (field: keyof RotationValues) => teamDefaults.filter((t) => t.field === field);
+  // What a Lock clears and a lower longest Lifetime lowers, said before it's
+  // saved.
+  const locking = lockedValues.flatMap(({ key, lockKey, field, setting }) => {
+    const days = daysOf(draft[key]);
+    return draft[lockKey] && !saved[setting].locked && days !== null && !errors[`${setting}.days`]
+      ? [{ field, days }]
+      : [];
+  });
+  const longest = draft.lifetimeLocked ? null : daysOf(draft.maxLifetime);
+  const lowersLongest =
+    longest !== null && longest < saved.lifetime.maxDays && !errors[MAX_LIFETIME_FIELD];
   // Each unlocked default names the Teams that set their own value of it,
   // beside its value as saved.
   const savedDays: Record<keyof RotationValues, number> = {
@@ -463,19 +503,19 @@ function DefaultsForm({
         orgSlug={orgSlug}
         field={field}
         defaultDays={savedDays[field]}
-        teams={(overrides.data?.teamDefaults ?? []).filter((t) => t.field === field)}
+        teams={teamsWith(field)}
       />
     );
 
-  /** One of the Rotation schedule's numbers: the default's field, and its overrides'. */
+  /** One of the Rotation schedule's numbers: the default's field, and a Team's own. */
   const daysRow = (
     key: "lifetime" | "headsUp" | "threshold" | "deletionWarning" | "gracePeriod",
     lockKey: `${typeof key}Locked`,
     field: string,
-    overridden: keyof RotationValues,
+    teamField: keyof RotationValues,
   ): ScheduleRow => ({
     value: draft[key],
-    days: wholeNumber.test(draft[key].trim()) ? Number(draft[key].trim()) : null,
+    days: daysOf(draft[key]),
     changed: changed(key),
     errors: errors[field]?.map(rich),
     onChange: (days) => {
@@ -488,7 +528,7 @@ function DefaultsForm({
         form.set(lockKey, locked);
       },
     },
-    children: teamsOwn(overridden, draft[lockKey]),
+    children: teamsOwn(teamField, draft[lockKey]),
   });
 
   /** The warnings about the Lifetime, or about the longest, as saved. */
@@ -512,6 +552,11 @@ function DefaultsForm({
           <Card
             title="Rotation schedule"
             description="The life of one managed client secret."
+            footer={
+              <p className="text-sm text-fg-2">
+                Lookout’s own connections always rotate by these values.
+              </p>
+            }
             bodyClassName="@container/settings"
           >
             <RotationScheduleFields
@@ -539,11 +584,13 @@ function DefaultsForm({
                           <span className="inline-flex items-start gap-1">
                             <Lock aria-hidden size={12} className="mt-0.5 shrink-0" />
                             <span>
-                              Not used while the Lifetime is Locked: every Team and Rotation binding
-                              uses the default.
+                              Not used while the Lifetime is Locked: every new Rotation binding uses
+                              the default.
                             </span>
                           </span>
-                        ) : undefined
+                        ) : (
+                          "A Rotation binding that already has a longer one keeps it."
+                        )
                       }
                       unit="days"
                       lockColumn={false}
@@ -650,7 +697,18 @@ function DefaultsForm({
         </Card>
       </div>
 
-      <LockClears orgSlug={orgSlug} teamDefaults={clearingTeams} overrides={clearing} />
+      {locking.map(({ field, days }) => (
+        <LockCallouts
+          key={field}
+          orgSlug={orgSlug}
+          field={field}
+          days={days}
+          teams={teamsWith(field)}
+        />
+      ))}
+      {lowersLongest && (
+        <LowerLongestCallouts orgSlug={orgSlug} longest={longest} teamDefaults={teamDefaults} />
+      )}
     </SettingsForm>
   );
 }

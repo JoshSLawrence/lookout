@@ -8,7 +8,7 @@ import {
   entraTenantsQuery,
   orgDefaultsQuery,
   orgQuery,
-  rotationOverridesQuery,
+  teamDefaultOverridesQuery,
 } from "../../api/queries";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, fabrikam, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
@@ -23,7 +23,7 @@ function useDefaults(entraTenants: EntraTenant[] = []) {
     handlers.entraTenants({ entraTenants }),
     handlers.orgTimeZone("UTC"),
     handlers.orphanHandling("delete"),
-    handlers.rotationOverrides(),
+    handlers.teamDefaultOverrides(),
   );
 }
 
@@ -247,9 +247,10 @@ describe("Organization defaults", () => {
     const longest = await longestLifetime();
     const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
     expect(longest).toHaveValue("730");
-    // Its label says what it does, so it has no help.
     expect(longest).toHaveAccessibleName("Longest Lifetime a Team or Rotation binding may choose");
-    expect(longest).toHaveAccessibleDescription(/^days\s*$/);
+    expect(longest).toHaveAccessibleDescription(
+      /^days A Rotation binding that already has a longer one keeps it\.\s*$/,
+    );
     await retype(longest, "179");
     expect(longest).toHaveAccessibleDescription(
       /The longest Lifetime \(179 days\) is shorter than the default \(180 days\)/,
@@ -257,13 +258,13 @@ describe("Organization defaults", () => {
     expect(lifetime).toHaveAttribute("aria-invalid", "false");
     await expectSaveRefused(/^Longest Lifetime/);
 
-    // Locked, every Team and Rotation binding uses the default, so the
-    // longest goes back to what's saved, and can't be changed.
+    // Locked, every new Rotation binding uses the default, so the longest
+    // goes back to what's saved, and can't be changed.
     await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
     expect(longest).toBeDisabled();
     expect(longest).toHaveValue("730");
     expect(longest).toHaveAccessibleDescription(
-      /Not used while the Lifetime is Locked: every Team and Rotation binding uses the default\./,
+      /Not used while the Lifetime is Locked: every new Rotation binding uses the default\./,
     );
     await userEvent.click(saveButton());
     await waitFor(() => {
@@ -721,44 +722,29 @@ describe("Organization defaults", () => {
   it("names the Teams that set their own, and lists their values a Lock clears", async () => {
     useDefaults();
     server.use(
-      handlers.rotationOverrides({
-        overrides: [
-          {
-            kind: "rotation_binding",
-            id: "b1b1b1b1-0000-4000-8000-000000000001",
-            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
-            appRegistration: "Contoso HR Sync",
-            keyVaultSecretName: "hr-sync-secret",
-            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
-            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
-            field: "rotationThresholdDays",
-            days: 14,
-          },
-        ],
-        teamDefaults: [
-          {
-            teamId: "a0a0a0a0-0000-4000-8000-000000000001",
-            team: "Identity",
-            field: "rotationThresholdDays",
-            days: 20,
-            locked: false,
-          },
-          {
-            teamId: "a0a0a0a0-0000-4000-8000-000000000002",
-            team: "Payments",
-            field: "rotationThresholdDays",
-            days: 45,
-            locked: true,
-          },
-          {
-            teamId: "a0a0a0a0-0000-4000-8000-000000000002",
-            team: "Payments",
-            field: "lifetimeDays",
-            days: 365,
-            locked: false,
-          },
-        ],
-      }),
+      handlers.teamDefaultOverrides([
+        {
+          teamId: "a0a0a0a0-0000-4000-8000-000000000001",
+          team: "Identity",
+          field: "rotationThresholdDays",
+          days: 20,
+          locked: false,
+        },
+        {
+          teamId: "a0a0a0a0-0000-4000-8000-000000000002",
+          team: "Payments",
+          field: "rotationThresholdDays",
+          days: 45,
+          locked: true,
+        },
+        {
+          teamId: "a0a0a0a0-0000-4000-8000-000000000002",
+          team: "Payments",
+          field: "lifetimeDays",
+          days: 365,
+          locked: false,
+        },
+      ]),
     );
     renderApp("/o/contoso/defaults");
     await field("Rotation");
@@ -771,87 +757,104 @@ describe("Organization defaults", () => {
     );
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Lock the rotation" }));
-    expect(
-      await screen.findByText("Locking clears 2 Team defaults and 1 override:"),
-    ).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Team defaults and overrides the Lock clears" });
+    expect(await screen.findByText("Locking clears 2 Teams’ own Rotation:")).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Teams whose own Rotation the Lock clears" });
     expect(
       within(list)
         .getAllByRole("listitem")
         .map((li) => li.textContent),
-    ).toEqual([
-      "Rotation 20 days, the Team default of Identity",
-      "Rotation 45 days, the Team default of Payments, Locked",
-      "Rotation 14 days on the Rotation binding contoso-prod / hr-sync-secret of Contoso HR Sync",
-    ]);
-    expect(
-      screen.getByText(/Every Team and every Rotation binding then uses the Locked value/),
-    ).toBeInTheDocument();
+    ).toEqual(["Identity: 20 days", "Payments: 45 days, Locked"]);
+    expect(list.parentElement).toHaveTextContent(
+      "Their new Rotation bindings then use 30 days. The audit log keeps what each was.",
+    );
+    expect(screen.getByText("Saving changes no Rotation binding.").parentElement).toHaveTextContent(
+      "Saving changes no Rotation binding. From then on a new one, or one whose Rotation is edited, must use 30 days. One that has another Rotation keeps it.",
+    );
     // Locked, the setting no longer names the Teams: the Lock clears them.
     expect(screen.queryByText(/2 Teams set their own/)).toBeNull();
   });
 
-  it("says which overrides a Lock clears, before saving", async () => {
+  it("says a Lock changes no Rotation binding, for each default it's of, before saving", async () => {
+    useDefaults();
+    server.use(handlers.teamDefaultOverrides(teamDefaults(["Analytics"], "lifetimeDays", 0, 120)));
+    renderApp("/o/contoso/defaults");
+    const lifetime = await field("Lifetime");
+    const saves = () =>
+      screen
+        .queryAllByText("Saving changes no Rotation binding.")
+        .map((el) => el.parentElement?.textContent);
+    expect(saves()).toEqual([]);
+
+    const lock = screen.getByRole("checkbox", { name: "Lock the Lifetime" });
+    await userEvent.click(lock);
+    await retype(lifetime, "90");
+    expect(await screen.findByText("Locking clears 1 Team’s own Lifetime:")).toBeInTheDocument();
+    expect(
+      screen.getByRole("list", { name: "Teams whose own Lifetime the Lock clears" }).parentElement,
+    ).toHaveTextContent(
+      "Analytics: 120 daysIts new Rotation bindings then use 90 days. The audit log keeps what it was.",
+    );
+    const lifetimeSays =
+      "Saving changes no Rotation binding. From then on a new one, or one whose Lifetime is edited, must use 90 days. One that has another Lifetime keeps it.";
+    expect(saves()).toEqual([lifetimeSays]);
+
+    // One no Team sets clears nothing.
+    const headsUp = screen.getByRole("checkbox", { name: "Lock the Heads-up email" });
+    await userEvent.click(headsUp);
+    expect(screen.getAllByText(/^Locking clears/)).toHaveLength(1);
+    expect(saves()).toEqual([
+      lifetimeSays,
+      "Saving changes no Rotation binding. From then on a new one, or one whose Heads-up email is edited, must use 40 days. One that has another Heads-up email keeps it.",
+    ]);
+    await userEvent.click(headsUp);
+    // Not a number, it can't be saved, so there's nothing to say.
+    await userEvent.clear(lifetime);
+    expect(saves()).toEqual([]);
+  });
+
+  it("lists the Teams whose Lifetime a lower longest one lowers, and what then doesn't fit", async () => {
     useDefaults();
     server.use(
-      handlers.rotationOverrides({
-        overrides: [
-          {
-            kind: "rotation_binding",
-            id: "b1b1b1b1-0000-4000-8000-000000000001",
-            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
-            appRegistration: "Contoso Payroll API",
-            keyVaultSecretName: "payroll-client-secret",
-            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
-            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
-            field: "rotationThresholdDays",
-            days: 21,
-          },
-          {
-            kind: "rotation_binding",
-            id: "b1b1b1b1-0000-4000-8000-000000000002",
-            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000002",
-            appRegistration: "Contoso HR Sync",
-            keyVaultSecretName: "hr-sync-secret",
-            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
-            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
-            field: "rotationThresholdDays",
-            days: 14,
-          },
-          {
-            kind: "rotation_binding",
-            id: "b1b1b1b1-0000-4000-8000-000000000001",
-            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
-            appRegistration: "Contoso Payroll API",
-            keyVaultSecretName: "payroll-client-secret",
-            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
-            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
-            field: "headsUpOffsetDays",
-            days: 45,
-          },
-        ],
-        teamDefaults: [],
-      }),
+      handlers.teamDefaultOverrides([
+        ...teamDefaults(["Analytics", "Identity", "Fabrikam Apps"], "lifetimeDays").map((t) => ({
+          ...t,
+          days: { Analytics: 200, Identity: 365 }[t.team] ?? 300,
+        })),
+        ...teamDefaults(["Analytics", "Identity", "Fabrikam Apps"], "headsUpOffsetDays")
+          .filter((t) => t.team === "Fabrikam Apps")
+          .map((t) => ({ ...t, days: 250 })),
+      ]),
     );
     renderApp("/o/contoso/defaults");
-    await field("Rotation");
-    expect(screen.queryByText(/Locking clears/)).not.toBeInTheDocument();
-
-    const lock = screen.getByRole("checkbox", { name: "Lock the rotation" });
-    await userEvent.click(lock);
-    expect(await screen.findByText("Locking clears 2 overrides:")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Overrides the Lock clears" });
+    const longest = await longestLifetime();
+    await screen.findByText(/^3 Teams set their own:/);
+    await retype(longest, "200");
+    expect(
+      screen.getByText("This lowers 2 Teams’ default Lifetime to 200 days:"),
+    ).toBeInTheDocument();
+    const list = screen.getByRole("list", {
+      name: "Teams whose default Lifetime this lowers to 200 days",
+    });
+    // One at the limit stays as it is.
     expect(
       within(list)
         .getAllByRole("listitem")
         .map((li) => li.textContent),
     ).toEqual([
-      "Rotation 21 days on the Rotation binding contoso-prod / payroll-client-secret of Contoso Payroll API",
-      "Rotation 14 days on the Rotation binding contoso-prod / hr-sync-secret of Contoso HR Sync",
+      "Identity: 365 days",
+      "Fabrikam Apps: 300 days. Its Heads-up email, 250 days, then doesn’t fit, so its new Rotation bindings need a number changed until a Team owner changes that default.",
     ]);
+    expect(list.parentElement).toHaveTextContent(/The audit log keeps what each was\.$/);
+    expect(screen.getByText("Saving changes no Rotation binding.").parentElement).toHaveTextContent(
+      "Saving changes no Rotation binding. One with a longer Lifetime keeps it, and keeps rotating.",
+    );
 
-    await userEvent.click(lock);
-    expect(screen.queryByText(/Locking clears/)).not.toBeInTheDocument();
+    // Lower than the default, it can't be saved, so there's nothing to say.
+    await retype(longest, "179");
+    expect(screen.queryByText(/^This lowers/)).toBeNull();
+    // As it was, it lowers nothing.
+    await retype(longest, "730");
+    expect(screen.queryByText("Saving changes no Rotation binding.")).toBeNull();
   });
 });
 
@@ -1013,18 +1016,15 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
   it("names up to three Teams, as links to their Defaults tabs, and counts four", async () => {
     useDefaults();
     server.use(
-      handlers.rotationOverrides({
-        overrides: [],
-        teamDefaults: [
-          ...teamDefaults(["Analytics", "Identity", "Payments Platform"], "lifetimeDays", 1),
-          ...teamDefaults(
-            ["Analytics", "Identity", "Payments", "Search"],
-            "rotationThresholdDays",
-            1,
-            20,
-          ),
-        ],
-      }),
+      handlers.teamDefaultOverrides([
+        ...teamDefaults(["Analytics", "Identity", "Payments Platform"], "lifetimeDays", 1),
+        ...teamDefaults(
+          ["Analytics", "Identity", "Payments", "Search"],
+          "rotationThresholdDays",
+          1,
+          20,
+        ),
+      ]),
     );
     renderApp("/o/contoso/defaults");
     const three = await screen.findByText(/^3 Teams set their own:/);
@@ -1054,14 +1054,13 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
   it("opens the Teams from the count in a dialog that filters as you type, and Escape gives focus back to the count", async () => {
     useDefaults();
     server.use(
-      handlers.rotationOverrides({
-        overrides: [],
-        teamDefaults: teamDefaults(
+      handlers.teamDefaultOverrides(
+        teamDefaults(
           [...manyTeams(61), "Commerce", "Commerce EMEA", "Commerce Squad"],
           "lifetimeDays",
           6,
         ).map((t) => (t.team === "Commerce Squad" ? { ...t, locked: true, days: 365 } : t)),
-      }),
+      ),
     );
     renderApp("/o/contoso/defaults");
     const count = await screen.findByRole("button", {
@@ -1131,9 +1130,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
   it("only reads: the save bar keeps its changes, and opening it adds none", async () => {
     useDefaults();
     const sent: string[] = [];
-    server.use(
-      handlers.rotationOverrides({ overrides: [], teamDefaults: teamDefaults(manyTeams(12)) }),
-    );
+    server.use(handlers.teamDefaultOverrides(teamDefaults(manyTeams(12))));
     server.events.on("request:start", ({ request }) => {
       if (request.method !== "GET") sent.push(`${request.method} ${request.url}`);
     });
@@ -1161,106 +1158,44 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     server.events.removeAllListeners("request:start");
   });
 
-  it("lists five of what a Lock clears, then the rest in a dialog", async () => {
+  it("lists five of the Teams a Lock clears, then the rest in a dialog", async () => {
     useDefaults();
-    server.use(
-      handlers.rotationOverrides({
-        overrides: [
-          {
-            kind: "rotation_binding",
-            id: "b1b1b1b1-0000-4000-8000-000000000001",
-            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000001",
-            appRegistration: "Contoso HR Sync",
-            keyVaultSecretName: "hr-sync-secret",
-            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
-            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
-            field: "lifetimeDays",
-            days: 365,
-          },
-          {
-            kind: "rotation_binding",
-            id: "b1b1b1b1-0000-4000-8000-000000000002",
-            appRegistrationId: "c1c1c1c1-0000-4000-8000-000000000002",
-            appRegistration: "Contoso Payroll API",
-            keyVaultSecretName: null,
-            vaultUri: "https://kv-contoso-prod.vault.azure.net/",
-            registeredVault: { id: "d1d1d1d1-0000-4000-8000-000000000001", name: "contoso-prod" },
-            field: "lifetimeDays",
-            days: 180,
-          },
-        ],
-        teamDefaults: teamDefaults(manyTeams(7), "lifetimeDays", 2),
-      }),
-    );
+    server.use(handlers.teamDefaultOverrides(teamDefaults(manyTeams(7), "lifetimeDays", 2)));
     renderApp("/o/contoso/defaults");
     await screen.findByRole("button", { name: "7 Teams that set their own Lifetime" });
     await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
 
+    expect(await screen.findByText("Locking clears 7 Teams’ own Lifetime:")).toBeInTheDocument();
+    const name = "Teams whose own Lifetime the Lock clears";
     expect(
-      await screen.findByText("Locking clears 7 Team defaults and 2 overrides:"),
-    ).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: "Team defaults and overrides the Lock clears" });
-    expect(
-      within(list)
+      within(screen.getByRole("list", { name }))
         .getAllByRole("listitem")
         .map((li) => li.textContent),
     ).toEqual([
-      "Lifetime 90 days, the Team default of Payments Platform 01 Operations, Locked",
-      "Lifetime 90 days, the Team default of Payments Platform 02 Operations, Locked",
-      "Lifetime 90 days, the Team default of Payments Platform 03 Operations",
-      "Lifetime 90 days, the Team default of Payments Platform 04 Operations",
-      "Lifetime 90 days, the Team default of Payments Platform 05 Operations",
+      "Payments Platform 01 Operations: 90 days, Locked",
+      "Payments Platform 02 Operations: 90 days, Locked",
+      "Payments Platform 03 Operations: 90 days",
+      "Payments Platform 04 Operations: 90 days",
+      "Payments Platform 05 Operations: 90 days",
     ]);
-    const more = screen.getByRole("button", { name: "and 4 more" });
+    const more = screen.getByRole("button", { name: "and 2 more" });
     await userEvent.click(more);
 
-    const dialog = screen.getByRole("dialog", {
-      name: "Team defaults and overrides the Lock clears",
-    });
-    expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "9 Team defaults and overrides · 2 Locked",
-    );
+    const dialog = screen.getByRole("dialog", { name });
+    expect(within(dialog).getByRole("status")).toHaveTextContent("7 Teams · 2 Locked");
     const table = within(dialog).getByRole("table");
     expect(
       within(table)
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
-    ).toEqual(["Team or Rotation binding", "Lifetime", "Lock"]);
-    expect(bodyRows(table)).toHaveLength(9);
-    // A binding without a Key Vault secret's name is named once.
+    ).toEqual(["Team", "Lifetime", "Lock"]);
+    expect(bodyRows(table)).toHaveLength(7);
     expect(
-      bodyRows(table)
-        .map((r) => r.textContent)
-        .filter((t) => t.includes("Contoso Payroll API")),
-    ).toEqual(["contoso-prodRotation binding of Contoso Payroll API180 days"]);
-    // Named by what's seen, then the vault above it.
-    expect(
-      within(table).getByRole("link", { name: "hr-sync-secret, contoso-prod" }),
-    ).toHaveAttribute(
-      "href",
-      "/o/contoso/app-registrations/c1c1c1c1-0000-4000-8000-000000000001/bindings/b1b1b1b1-0000-4000-8000-000000000001",
-    );
-    await userEvent.type(
-      within(dialog).getByRole("searchbox", {
-        name: "Search Teams, Key Vault secrets and app registrations",
-      }),
-      "hr sync",
-    );
+      within(table).getByRole("link", { name: "Payments Platform 06 Operations" }),
+    ).toHaveAttribute("href", "/o/contoso/teams/a0a0a0a0-0000-4000-8000-000000000006?tab=defaults");
+    await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search Teams" }), "07");
     await waitFor(() => {
-      expect(within(dialog).getByRole("status")).toHaveTextContent(
-        "1 of 9 Team defaults and overrides · “hr sync”",
-      );
-    });
-    // And by the vault above a binding's name: both overrides are on it.
-    const search = within(dialog).getByRole("searchbox", {
-      name: "Search Teams, Key Vault secrets and app registrations",
-    });
-    await userEvent.clear(search);
-    await userEvent.type(search, "contoso-prod");
-    await waitFor(() => {
-      expect(within(dialog).getByRole("status")).toHaveTextContent(
-        "2 of 9 Team defaults and overrides · “contoso-prod”",
-      );
+      expect(within(dialog).getByRole("status")).toHaveTextContent("1 of 7 Teams · “07”");
     });
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(more).toHaveFocus();
@@ -1268,14 +1203,12 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
 
   it("lists all five a Lock clears, with no more", async () => {
     useDefaults();
-    server.use(
-      handlers.rotationOverrides({ overrides: [], teamDefaults: teamDefaults(manyTeams(5)) }),
-    );
+    server.use(handlers.teamDefaultOverrides(teamDefaults(manyTeams(5))));
     renderApp("/o/contoso/defaults");
     await screen.findByRole("button", { name: "5 Teams that set their own Lifetime" });
     await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
     const list = await screen.findByRole("list", {
-      name: "Team defaults and overrides the Lock clears",
+      name: "Teams whose own Lifetime the Lock clears",
     });
     expect(within(list).getAllByRole("listitem")).toHaveLength(5);
     expect(screen.queryByRole("button", { name: /more$/ })).not.toBeInTheDocument();
@@ -1330,13 +1263,10 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
   it("names each setting's count, and its list, for its setting", async () => {
     useDefaults();
     server.use(
-      handlers.rotationOverrides({
-        overrides: [],
-        teamDefaults: [
-          ...teamDefaults(manyTeams(4), "lifetimeDays"),
-          ...teamDefaults(manyTeams(4), "headsUpOffsetDays", 0, 45),
-        ],
-      }),
+      handlers.teamDefaultOverrides([
+        ...teamDefaults(manyTeams(4), "lifetimeDays"),
+        ...teamDefaults(manyTeams(4), "headsUpOffsetDays", 0, 45),
+      ]),
     );
     renderApp("/o/contoso/defaults");
     const lifetime = await screen.findByRole("button", {
@@ -1729,13 +1659,13 @@ describe("Organization defaults' one save bar", () => {
         { queryKey: orgDefaultsQuery("contoso").queryKey, exact: true },
         { queryKey: orgDefaultsQuery("contoso").queryKey, exact: true },
       ]);
-      // The overrides' key begins with the defaults'.
+      // The key of the Teams' own values begins with the defaults'.
       expect(
         queryClient
           .getQueryCache()
           .findAll({ queryKey: orgDefaultsQuery("contoso").queryKey })
           .map((q) => q.queryKey),
-      ).toContainEqual(rotationOverridesQuery("contoso").queryKey);
+      ).toContainEqual(teamDefaultOverridesQuery("contoso").queryKey);
     });
 
     it("doesn't let a reload that started during the save put back the old value", async () => {

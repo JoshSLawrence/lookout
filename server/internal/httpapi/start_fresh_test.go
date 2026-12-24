@@ -206,11 +206,11 @@ func TestCreateBindingWithANewClientSecretRefusals(t *testing.T) {
 	}
 	// An existing client secret must be named: never a new one by mistake.
 	res := h.call(o.blake, http.MethodPost, bindingsPath(o.hr.Id), api.CreateRotationBindingRequest{
-		VaultUri: new(testVault), KeyVaultSecretName: hrName,
+		VaultUri: new(testVault), KeyVaultSecretName: hrName, Schedule: builtinSchedule(),
 	})
 	wantError(t, res, http.StatusBadRequest, "invalid_start")
 	res = h.call(o.blake, http.MethodPost, bindingsPath(o.hr.Id), api.CreateRotationBindingRequest{
-		StartFrom: new(api.Existing), VaultUri: new(testVault), KeyVaultSecretName: hrName,
+		StartFrom: new(api.Existing), VaultUri: new(testVault), KeyVaultSecretName: hrName, Schedule: builtinSchedule(),
 	})
 	wantError(t, res, http.StatusBadRequest, "invalid_start")
 
@@ -259,9 +259,9 @@ func TestCreateBindingRefusesAnUnknownStart(t *testing.T) {
 	o := newBindingsOrgWith(t, harnessOptions{invalidRequests: true})
 	h := o.h
 	for _, body := range []map[string]any{
-		{"startFrom": "fresh", "vaultUri": testVault, "keyVaultSecretName": hrName},
-		{"startFrom": "NEW", "vaultUri": testVault, "keyVaultSecretName": hrName},
-		{"startFrom": "fresh", "clientSecretId": secretID(t, o.hr, "hr-portal"), "vaultUri": testVault, "keyVaultSecretName": hrName},
+		{"startFrom": "fresh", "vaultUri": testVault, "keyVaultSecretName": hrName, "schedule": builtinSchedule()},
+		{"startFrom": "NEW", "vaultUri": testVault, "keyVaultSecretName": hrName, "schedule": builtinSchedule()},
+		{"startFrom": "fresh", "clientSecretId": secretID(t, o.hr, "hr-portal"), "vaultUri": testVault, "keyVaultSecretName": hrName, "schedule": builtinSchedule()},
 	} {
 		res := h.call(o.blake, http.MethodPost, bindingsPath(o.hr.Id), body)
 		wantError(t, res, http.StatusBadRequest, "invalid_start")
@@ -289,9 +289,9 @@ func TestNewClientSecretFollowsTeamDefaults(t *testing.T) {
 		Version: h.teamDefaultsVersion(o.payments.Id),
 	}), http.StatusOK)
 
-	// The Locked threshold can't be overridden, nor the Locked vault left.
+	// The Locked threshold can't be changed, nor the Locked vault left.
 	req := startFresh()
-	req.RegisteredVaultId, req.Overrides = &v.Id, &api.BindingOverrides{RotationThresholdDays: new(25)}
+	req.RegisteredVaultId, req.Schedule = &v.Id, days{Rotation: new(25)}.in(o.startingSchedule(o.hr.Id))
 	res := o.createBinding(o.blake, o.hr, "", req)
 	wantStatus(t, res, http.StatusUnprocessableEntity)
 	if e := decode[api.ValidationError](t, res); len(e.Violations) != 1 || e.Violations[0].Rule != api.Locked {
@@ -308,12 +308,12 @@ func TestNewClientSecretFollowsTeamDefaults(t *testing.T) {
 	b := decode[api.RotationBinding](t, res)
 	wantAwaitingFirst(t, "created", b)
 	if b.RegisteredVault == nil || b.RegisteredVault.Id != v.Id ||
-		!sameValue(b.Sources.LifetimeDays, value(90, api.SourceTeam)) || !sameValue(b.Sources.RotationThresholdDays, value(21, api.SourceTeam, api.LockedByTeam)) {
-		t.Errorf("created on %+v with %s, %s", b.RegisteredVault, valueString(b.Sources.LifetimeDays), valueString(b.Sources.RotationThresholdDays))
+		b.Schedule != (days{Lifetime: new(90), Rotation: new(21)}.in(builtinSchedule())) {
+		t.Errorf("created on %+v with %+v", b.RegisteredVault, b.Schedule)
 	}
 	o.mustRotate()
 	got := o.binding(o.hr.Id, b.Id)
-	if got.CurrentClientSecret == nil || got.CurrentClientSecret.EndAt == nil || got.CurrentClientSecret.EndAt.Sub(time.Now().AddDate(0, 0, 90)).Abs() > time.Minute {
+	if got.CurrentClientSecret == nil || got.CurrentClientSecret.EndAt == nil || got.CurrentClientSecret.EndAt.Sub(time.Now().UTC().AddDate(0, 0, 90)).Abs() > time.Minute {
 		t.Errorf("first client secret = %+v, want it to expire in the Team's 90 days", got.CurrentClientSecret)
 	}
 	if len(h.keyVault.Versions(vaultURI(t, testVault), hrName)) != 1 {

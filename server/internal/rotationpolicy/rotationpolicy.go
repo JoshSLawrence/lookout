@@ -1,13 +1,14 @@
 // Package rotationpolicy holds the rules for an Organization's defaults for
-// rotation and notification timing, and for the values a Rotation binding
-// takes from them. It's pure: no database, no HTTP.
+// rotation and notification timing, and for the Rotation schedule each
+// Rotation binding keeps. It's pure: no database, no HTTP.
 //
-// ValidateDefaults checks the Organization defaults an Organization admin
-// saves, and ValidateTeamDefaults a Team's defaults, which a Team owner
-// saves. ResolveTeam applies a Rotation binding's overrides to its Team's
-// defaults and the Organization defaults, by the precedence in layers.go,
-// and returns the effective values, refusing any override of a Locked
-// value; Resolve does it for a binding whose Team sets nothing.
+// A default is what a new binding starts with, and a Lock and the longest
+// Lifetime are rules for saving one: none of them changes a binding that
+// exists (ADR-0016). ValidateDefaults checks the Organization defaults an
+// Organization admin saves, and ValidateTeamDefaults a Team's defaults,
+// which a Team owner saves. ForTeam is what a new binding of a Team starts
+// with. ValidateSchedule checks a binding's five values as someone saves
+// them, and Schedule.Check as it rotates.
 //
 // The web client mirrors these rules in web/src/rotationPolicy.ts, for
 // inline validation. Both test suites run the vectors in
@@ -41,12 +42,6 @@ const MaxOffsetDays = MaxLifetimeDays
 // superseded client secret expires Lookout deletes it.
 const MaxGracePeriodDays = 7
 
-// BuiltinGracePeriodDays is the Grace period an Organization starts with,
-// which the queries that read binding_policy_view take for one that never
-// saved its own: Lookout deletes a superseded client secret on the day it
-// expires.
-const BuiltinGracePeriodDays = 0
-
 // CleanupAt is when cleanup deletes a superseded client secret that expires
 // at endAt, with a Grace period of gracePeriodDays: days of 24 hours,
 // whatever the time zone, as the queries count them.
@@ -69,9 +64,9 @@ type Defaults struct {
 	UnmanagedExpiryWarningOffsets OffsetsDefault `json:"unmanagedExpiryWarningOffsets"`
 }
 
-// LifetimeDefault is the default Lifetime. Locked, every Rotation binding
-// uses Days. Unlocked, a Team or a Rotation binding may choose its own, up to
-// MaxDays.
+// LifetimeDefault is the default Lifetime. Locked, a new Rotation binding, or
+// one whose Lifetime is changed, must use Days. Unlocked, a Team or a Rotation
+// binding may choose its own, up to MaxDays.
 type LifetimeDefault struct {
 	Days   int  `json:"days"`
 	Locked bool `json:"locked"`
@@ -80,8 +75,8 @@ type LifetimeDefault struct {
 	MaxDays int `json:"maxDays"`
 }
 
-// DaysDefault is a default number of days. Locked, every Rotation binding
-// uses it.
+// DaysDefault is a default number of days. Locked, a new Rotation binding, or
+// one whose value is changed, must use it.
 type DaysDefault struct {
 	Days   int  `json:"days"`
 	Locked bool `json:"locked"`
@@ -99,7 +94,7 @@ func Builtin() Defaults {
 		RotationThreshold:             DaysDefault{Days: 30},
 		HeadsUpOffset:                 DaysDefault{Days: 40},
 		DeletionWarningOffset:         DaysDefault{Days: 15},
-		GracePeriod:                   DaysDefault{Days: BuiltinGracePeriodDays},
+		GracePeriod:                   DaysDefault{Days: 0},
 		UnmanagedExpiryWarningOffsets: OffsetsDefault{Days: []int{30, 14, 7}},
 	}
 }
@@ -159,34 +154,25 @@ func strictest(policies []TenantPolicy) *int {
 	return low
 }
 
-// Overrides are the values a Rotation binding sets for itself. Nil means it
-// takes the Organization default.
-type Overrides struct {
-	LifetimeDays              *int `json:"lifetimeDays,omitempty"`
-	RotationThresholdDays     *int `json:"rotationThresholdDays,omitempty"`
-	HeadsUpOffsetDays         *int `json:"headsUpOffsetDays,omitempty"`
-	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
-	GracePeriodDays           *int `json:"gracePeriodDays,omitempty"`
-}
-
-// WithoutLocked returns o without its overrides of the defaults d Locks.
-// A Locked default is what every Rotation binding uses, so Lookout keeps
-// no override of one: Resolve refuses an override that differs from it,
-// and one that equals it changes nothing. Locking a default clears the
-// overrides of it that Lookout already keeps, so Resolve never meets a
-// stale one. WithoutLockedBy does the same with a Team's Locks too.
-func (o Overrides) WithoutLocked(d Defaults) Overrides {
-	return o.WithoutLockedBy(d, TeamDefaults{})
-}
-
-// Effective are a Rotation binding's values once its overrides are
-// resolved against the Organization defaults.
-type Effective struct {
+// Schedule is a Rotation schedule: the five values each Rotation binding
+// keeps of its own, all set.
+type Schedule struct {
 	LifetimeDays              int `json:"lifetimeDays"`
 	RotationThresholdDays     int `json:"rotationThresholdDays"`
 	HeadsUpOffsetDays         int `json:"headsUpOffsetDays"`
 	DeletionWarningOffsetDays int `json:"deletionWarningOffsetDays"`
 	GracePeriodDays           int `json:"gracePeriodDays"`
+}
+
+// Schedule is the Rotation schedule of the Organization defaults.
+func (d Defaults) Schedule() Schedule {
+	return Schedule{
+		LifetimeDays:              d.Lifetime.Days,
+		RotationThresholdDays:     d.RotationThreshold.Days,
+		HeadsUpOffsetDays:         d.HeadsUpOffset.Days,
+		DeletionWarningOffsetDays: d.DeletionWarningOffset.Days,
+		GracePeriodDays:           d.GracePeriod.Days,
+	}
 }
 
 // Rule names a validation rule. Rules are stable: the API returns them and
@@ -235,11 +221,11 @@ const (
 	RuleUnmanagedOffsetRange Rule = "unmanaged_offset_range"
 	// RuleUnmanagedOffsetDuplicate: no Expiry warning offset appears twice.
 	RuleUnmanagedOffsetDuplicate Rule = "unmanaged_offset_duplicate"
-	// RuleLocked: a Locked Organization default, or a Locked Team default,
-	// can't be overridden.
+	// RuleLocked: a new Rotation binding, or one whose value is changed, uses
+	// the value the Organization or its Team Locks.
 	RuleLocked Rule = "locked"
 	// RuleLockNeedsValue: a Team Locks only a value it sets. A Lock holds
-	// the value every binding of the Team uses, so there must be one.
+	// the value every new binding of the Team uses, so there must be one.
 	RuleLockNeedsValue Rule = "lock_needs_value"
 )
 
@@ -272,7 +258,7 @@ func (v Violations) err() error {
 }
 
 // Field names used in violations: ValidateDefaults names fields of
-// Defaults, and Resolve fields of Overrides.
+// Defaults, and the rest fields of Schedule.
 const (
 	MaxLifetimeField      = "lifetime.maxDays"
 	UnmanagedOffsetsField = "unmanagedExpiryWarningOffsets.days"
@@ -282,7 +268,7 @@ type fieldNames struct{ lifetime, threshold, headsUp, deletionWarning, gracePeri
 
 var (
 	defaultsFields = fieldNames{"lifetime.days", "rotationThreshold.days", "headsUpOffset.days", "deletionWarningOffset.days", "gracePeriod.days"}
-	overrideFields = fieldNames{"lifetimeDays", "rotationThresholdDays", "headsUpOffsetDays", "deletionWarningOffsetDays", "gracePeriodDays"}
+	scheduleFields = fieldNames{"lifetimeDays", "rotationThresholdDays", "headsUpOffsetDays", "deletionWarningOffsetDays", "gracePeriodDays"}
 )
 
 // checkContext is what checkValues needs besides the values: the field
@@ -293,10 +279,18 @@ type checkContext struct {
 	// Who Locks each value, if anyone.
 	lifetime, threshold, headsUp, deletionWarning LockedBy
 	maxLifetime                                   int
+	// ask is the fix when every value a rule involves is Locked, or "" to
+	// ask whoever Locks one.
+	ask string
 }
 
 // askAdmin is the fix when every value a rule involves is Locked.
 const askAdmin = "Ask an Organization admin to change the Organization defaults."
+
+// useLocked is the fix instead for a Rotation binding that keeps a value
+// from before a Lock of it: the Locked values fit together, as the defaults
+// that hold them had to when they were saved.
+const useLocked = "Use the Locked values."
 
 // ValidateDefaults checks Organization defaults against the rules and the
 // passwordLifetime policies of the Organization's Entra tenants, and
@@ -304,7 +298,7 @@ const askAdmin = "Ask an Organization admin to change the Organization defaults.
 // skipped. An Organization admin can change any of the defaults, Locked or
 // not.
 func ValidateDefaults(d Defaults, policies []TenantPolicy) error {
-	v := checkValues(d.effective(), policies, checkContext{fields: defaultsFields, maxLifetime: MaxLifetimeDays})
+	v := checkValues(d.Schedule(), policies, checkContext{fields: defaultsFields, maxLifetime: MaxLifetimeDays})
 
 	// While the Lifetime is Locked, the longest isn't used, but it's still
 	// kept, so it's always a Lifetime.
@@ -343,7 +337,7 @@ func checkMaxLifetime(longest int, policies []TenantPolicy) Violations {
 			continue
 		}
 		v = append(v, Violation{MaxLifetimeField, RuleMaxLifetimePolicyCap, fmt.Sprintf(
-			"%s, so it would refuse the longest Lifetime of %d days. %s", p.limits(), longest, fixes(
+			"%s, so it would refuse the longest Lifetime of %d days. %s", p.limits(), longest, checkContext{}.fixes(
 				// Only if some Lifetime meets every policy.
 				fixFor(*strict < MinLifetimeDays, fmt.Sprintf("allow only Lifetimes of %d days or less", *strict)),
 				fix{LockedByNobody, "ask an Entra admin to relax the policy"}))})
@@ -351,72 +345,80 @@ func checkMaxLifetime(longest int, policies []TenantPolicy) Violations {
 	return v
 }
 
-// Resolve applies a Rotation binding's overrides to the Organization
-// defaults, for a binding whose Team sets no defaults of its own, as
-// ResolveTeam does.
-func Resolve(d Defaults, o Overrides, policy TenantPolicy) (Effective, error) {
-	return ResolveTeam(d, TeamDefaults{}, o, policy)
-}
-
-// ResolveTeam applies a Rotation binding's overrides to its Team's
-// defaults t and the Organization defaults d, by the precedence in
-// layers.go, checks the result against the rules and the Entra tenant
-// policy, and returns the effective values. If any rule fails, it returns
-// Violations naming Overrides fields instead.
+// ValidateSchedule checks the Rotation schedule s someone saves on a
+// Rotation binding, against the Organization defaults d, its Team's defaults
+// t and its Entra tenant's policy. saved is the one the binding has, or nil
+// for a new binding. It returns Violations, naming fields of Schedule, or
+// nil.
 //
-// An override of a Locked value, the Organization's or the Team's, fails
-// with RuleLocked unless it equals the value. A Lifetime that nobody Locks
-// must be at most the longest the Organization allows.
-func ResolveTeam(d Defaults, t TeamDefaults, o Overrides, policy TenantPolicy) (Effective, error) {
-	values := Layer(d, t, o)
-	e := values.Effective()
-	f := overrideFields
+// Every value must be in range, and fit with the others. A Lock (RuleLocked),
+// the longest Lifetime the Organization allows (RuleLifetimeNotAllowed) and
+// the Entra tenant's limit (RuleLifetimePolicyCap) hold only for a value
+// this save changes, which for a new binding is all of them: a binding keeps
+// a value that was saved before one of them came to forbid it.
+func ValidateSchedule(d Defaults, t TeamDefaults, s Schedule, saved *Schedule, policy TenantPolicy) error {
+	start := ForTeam(d, t)
+	f := scheduleFields
+	keeps := func(get func(Schedule) int) bool { return saved != nil && get(*saved) == get(s) }
+
 	var v Violations
+	offLock := false
 	for _, x := range []struct {
-		field, name string
-		value       Value
-		override    *int
+		field, name, when string
+		lock              Value
+		get               func(Schedule) int
 	}{
-		{f.lifetime, "Lifetime", values.Lifetime, o.LifetimeDays},
-		{f.threshold, "rotation", values.RotationThreshold, o.RotationThresholdDays},
-		{f.headsUp, "Heads-up email", values.HeadsUpOffset, o.HeadsUpOffsetDays},
-		{f.deletionWarning, "Deletion warning email", values.DeletionWarningOffset, o.DeletionWarningOffsetDays},
-		{f.gracePeriod, "Grace period", values.GracePeriod, o.GracePeriodDays},
+		{f.lifetime, "Lifetime", "", start.Lifetime, func(s Schedule) int { return s.LifetimeDays }},
+		{f.threshold, "rotation", " before expiry", start.RotationThreshold, func(s Schedule) int { return s.RotationThresholdDays }},
+		{f.headsUp, "Heads-up email", " before expiry", start.HeadsUpOffset, func(s Schedule) int { return s.HeadsUpOffsetDays }},
+		{f.deletionWarning, "Deletion warning email", " before expiry", start.DeletionWarningOffset, func(s Schedule) int { return s.DeletionWarningOffsetDays }},
+		{f.gracePeriod, "Grace period", " after expiry", start.GracePeriod, func(s Schedule) int { return s.GracePeriodDays }},
 	} {
-		if x.override == nil || x.value.LockedBy == LockedByNobody || *x.override == x.value.Days {
+		if x.lock.LockedBy == LockedByNobody || x.get(s) == x.lock.Days {
+			continue
+		}
+		offLock = true
+		if keeps(x.get) {
 			continue
 		}
 		who, ask := "The Organization defaults", "ask an Organization admin to unlock it"
-		if x.value.LockedBy == LockedByTeam {
+		if x.lock.LockedBy == LockedByTeam {
 			who, ask = teamName(t), "ask a Team owner to unlock it"
 		}
-		when := " before expiry"
-		switch x.field {
-		case f.lifetime:
-			when = ""
-		case f.gracePeriod:
-			when = " after expiry"
+		leave := "Leave it at " + inDays(x.lock.Days)
+		if saved != nil && x.get(*saved) != x.lock.Days {
+			leave = fmt.Sprintf("Choose %s, leave it at %s", inDays(x.lock.Days), inDays(x.get(*saved)))
 		}
 		v = append(v, Violation{x.field, RuleLocked, fmt.Sprintf(
-			"%s lock the %s to %s%s. Leave it at %s, or %s.", who, x.name, inDays(x.value.Days), when, inDays(x.value.Days), ask)})
+			"%s lock the %s to %s%s. %s, or %s.", who, x.name, inDays(x.lock.Days), x.when, leave, ask)})
 	}
 
 	ctx := checkContext{
 		fields:          f,
-		lifetime:        values.Lifetime.LockedBy,
-		threshold:       values.RotationThreshold.LockedBy,
-		headsUp:         values.HeadsUpOffset.LockedBy,
-		deletionWarning: values.DeletionWarningOffset.LockedBy,
+		lifetime:        start.Lifetime.LockedBy,
+		threshold:       start.RotationThreshold.LockedBy,
+		headsUp:         start.HeadsUpOffset.LockedBy,
+		deletionWarning: start.DeletionWarningOffset.LockedBy,
 		maxLifetime:     d.Lifetime.MaxDays,
 	}
-	v = append(v, checkValues(e, []TenantPolicy{policy}, ctx)...)
-	if values.Lifetime.LockedBy != LockedByOrganization {
-		v = append(v, checkAllowed(e.LifetimeDays, d)...)
+	if offLock {
+		ctx.ask = useLocked
 	}
-	if len(v) > 0 {
-		return Effective{}, v
+	values := checkValues(s, []TenantPolicy{policy}, ctx)
+	if keeps(func(s Schedule) int { return s.LifetimeDays }) {
+		values = slices.DeleteFunc(values, func(x Violation) bool { return x.Rule == RuleLifetimePolicyCap })
+	} else if start.Lifetime.LockedBy != LockedByOrganization {
+		values = append(values, checkAllowed(s.LifetimeDays, d)...)
 	}
-	return e, nil
+	return append(v, values...).err()
+}
+
+// Check checks the Rotation schedule a Rotation binding keeps, as it
+// rotates: its values must fit together, and the Entra tenant accept its
+// Lifetime. No Lock and no longest Lifetime counts. It returns Violations, or
+// nil.
+func (s Schedule) Check(policy TenantPolicy) error {
+	return checkValues(s, []TenantPolicy{policy}, checkContext{fields: scheduleFields, maxLifetime: MaxLifetimeDays}).err()
 }
 
 // checkAllowed checks a Lifetime set below the Organization, which doesn't
@@ -426,18 +428,8 @@ func checkAllowed(lifetime int, d Defaults) Violations {
 	if !inLifetimeRange(lifetime) || lifetime <= d.Lifetime.MaxDays {
 		return nil
 	}
-	return Violations{{overrideFields.lifetime, RuleLifetimeNotAllowed, fmt.Sprintf(
+	return Violations{{scheduleFields.lifetime, RuleLifetimeNotAllowed, fmt.Sprintf(
 		"The Organization defaults don't allow a Lifetime of %d days. Choose %d days or less.", lifetime, d.Lifetime.MaxDays)}}
-}
-
-func (d Defaults) effective() Effective {
-	return Effective{
-		LifetimeDays:              d.Lifetime.Days,
-		RotationThresholdDays:     d.RotationThreshold.Days,
-		HeadsUpOffsetDays:         d.HeadsUpOffset.Days,
-		DeletionWarningOffsetDays: d.DeletionWarningOffset.Days,
-		GracePeriodDays:           d.GracePeriod.Days,
-	}
 }
 
 // fix is one way to fix a broken rule, unless the value it changes is
@@ -456,10 +448,10 @@ func fixFor(locked bool, text string) fix {
 }
 
 // fixes writes the fixes that don't change a Locked value as a sentence.
-// If there are none, it says whom to ask: a Team owner if the Team Locks
-// any of the values, since they can unlock it, and otherwise an
+// If there are none, it's c.ask, or whom to ask: a Team owner if the Team
+// Locks any of the values, since they can unlock it, and otherwise an
 // Organization admin.
-func fixes(fs ...fix) string {
+func (c checkContext) fixes(fs ...fix) string {
 	var open []string
 	team := false
 	for _, f := range fs {
@@ -473,6 +465,8 @@ func fixes(fs ...fix) string {
 	switch {
 	case len(open) > 0:
 		return capitalize(strings.Join(open, " or ")) + "."
+	case c.ask != "":
+		return c.ask
 	case team:
 		return askTeamOwner
 	}
@@ -480,13 +474,13 @@ func fixes(fs ...fix) string {
 }
 
 // checkValues checks the rules that hold for any set of values, whether
-// Organization defaults or a Rotation binding's effective values, against
+// Organization defaults or a Rotation binding's, against
 // each policy. Each rule is checked on its own, so one bad value can break
 // more than one rule, but nothing is compared with a Lifetime out of range.
-func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violations {
+func checkValues(s Schedule, policies []TenantPolicy, c checkContext) Violations {
 	var v Violations
 	f := c.fields
-	lifetime, threshold, headsUp, deletion := e.LifetimeDays, e.RotationThresholdDays, e.HeadsUpOffsetDays, e.DeletionWarningOffsetDays
+	lifetime, threshold, headsUp, deletion := s.LifetimeDays, s.RotationThresholdDays, s.HeadsUpOffsetDays, s.DeletionWarningOffsetDays
 
 	validLifetime := inLifetimeRange(lifetime)
 	if !validLifetime {
@@ -495,7 +489,7 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 			choose = fmt.Sprintf("choose %d days or more", MinLifetimeDays)
 		}
 		v = append(v, Violation{f.lifetime, RuleLifetimeRange,
-			fmt.Sprintf("A Lifetime must be %d to %d days. %s", MinLifetimeDays, MaxLifetimeDays, fixes(fix{c.lifetime, choose}))})
+			fmt.Sprintf("A Lifetime must be %d to %d days. %s", MinLifetimeDays, MaxLifetimeDays, c.fixes(fix{c.lifetime, choose}))})
 	}
 	// The longest Lifetime that would do, within the strictest of all the
 	// policies, so that a fix suggested for one policy doesn't break another.
@@ -508,7 +502,7 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 			continue
 		}
 		v = append(v, Violation{f.lifetime, RuleLifetimePolicyCap, fmt.Sprintf(
-			"%s, so a Lifetime of %d days would be refused. %s", p.limits(), lifetime, fixes(
+			"%s, so a Lifetime of %d days would be refused. %s", p.limits(), lifetime, c.fixes(
 				// Only if some Lifetime meets every policy.
 				lifetimeFix(c.lifetime, longest < MinLifetimeDays, fmt.Sprintf("choose a Lifetime of %d days or less", longest)),
 				fix{LockedByNobody, "ask an Entra admin to relax the policy"}))})
@@ -526,7 +520,7 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 			v = append(v, Violation{x.field, RuleDaysPositive, "The " + x.name + " must be at least 1 day before expiry."})
 		}
 	}
-	if e.GracePeriodDays < 0 || e.GracePeriodDays > MaxGracePeriodDays {
+	if s.GracePeriodDays < 0 || s.GracePeriodDays > MaxGracePeriodDays {
 		v = append(v, Violation{f.gracePeriod, RuleGracePeriodRange,
 			fmt.Sprintf("The Grace period must be 0 to %d days after expiry.", MaxGracePeriodDays)})
 	}
@@ -539,22 +533,22 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 	if validLifetime && threshold >= lifetime {
 		v = append(v, Violation{f.threshold, RuleThresholdBelowLifetime, fmt.Sprintf(
 			"The rotation must come after the client secret is created: fewer than %d days before expiry, its Lifetime. %s",
-			lifetime, fixes(fix{c.threshold, "rotate later"}, longerLifetime(threshold)))})
+			lifetime, c.fixes(fix{c.threshold, "rotate later"}, longerLifetime(threshold)))})
 	}
 	if headsUp <= threshold {
 		v = append(v, Violation{f.headsUp, RuleHeadsUpAboveThreshold, fmt.Sprintf(
 			"The Heads-up email must go out before the rotation: more than %s before expiry. %s",
-			inDays(threshold), fixes(fix{c.headsUp, "send the Heads-up email earlier"}, fix{c.threshold, "rotate later"}))})
+			inDays(threshold), c.fixes(fix{c.headsUp, "send the Heads-up email earlier"}, fix{c.threshold, "rotate later"}))})
 	}
 	if validLifetime && headsUp >= lifetime {
 		v = append(v, Violation{f.headsUp, RuleHeadsUpBelowLifetime, fmt.Sprintf(
 			"The Heads-up email must go out after the client secret is created: fewer than %d days before expiry, its Lifetime. %s",
-			lifetime, fixes(fix{c.headsUp, "send the Heads-up email later"}, longerLifetime(headsUp)))})
+			lifetime, c.fixes(fix{c.headsUp, "send the Heads-up email later"}, longerLifetime(headsUp)))})
 	}
 	if deletion >= threshold {
 		v = append(v, Violation{f.deletionWarning, RuleDeletionWarningBelowThreshold, fmt.Sprintf(
 			"The Deletion warning email must go out after the rotation: fewer than %s before expiry. %s",
-			inDays(threshold), fixes(fix{c.deletionWarning, "send the Deletion warning email later"}, fix{c.threshold, "rotate earlier"}))})
+			inDays(threshold), c.fixes(fix{c.deletionWarning, "send the Deletion warning email later"}, fix{c.threshold, "rotate earlier"}))})
 	}
 	return v
 }

@@ -420,7 +420,7 @@ func newDigestScene(t *testing.T) *digestScene {
 	h := o.h
 	sc := &digestScene{bindingsOrg: o}
 	sc.binding = o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
-	sc.threshold = sc.binding.Effective.RotationThresholdDays
+	sc.threshold = sc.binding.Schedule.RotationThresholdDays
 	sc.ciKey = keyOf(t, o.build, "ci")
 	sc.otherKey = keyOf(t, o.build, "ci-next")
 

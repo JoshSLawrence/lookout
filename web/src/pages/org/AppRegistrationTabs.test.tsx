@@ -13,9 +13,9 @@ import type {
 import { ROTATION_REFRESH_MS } from "../../rotation";
 import { builtinDefaults } from "../../rotationPolicy";
 import {
+  bindingValues,
   contoso,
   handlers,
-  organizationSources,
   selfRotation,
   testMeWithOrgs,
 } from "../../test/handlers";
@@ -113,16 +113,7 @@ function binding(n: number, name: string, over: Partial<RotationBinding> = {}): 
     registeredVault: null,
     vaultUri: "https://contoso-payments.vault.azure.net/",
     keyVaultSecretName: name,
-    overrides: {},
-    effective: {
-      lifetimeDays: 180,
-      rotationThresholdDays: 30,
-      headsUpOffsetDays: 40,
-      deletionWarningOffsetDays: 15,
-      gracePeriodDays: 0,
-    },
-    invalidReason: null,
-    sources: organizationSources(),
+    ...bindingValues(),
     extraRecipients: [],
     blockedExtraRecipients: [],
     state: "active",
@@ -904,10 +895,14 @@ describe("a binding whose last rotation failed, though it isn't failing", () => 
   });
 
   it.each([
-    ["its values don't resolve", { effective: null }, "Can’t rotate until its values are fixed"],
     [
-      "its values don't resolve, though it's asked to rotate",
-      { effective: null, rotationQueued: true },
+      "its values don't fit",
+      { invalidReason: "The Lifetime is over the Entra tenant’s limit." },
+      "Can’t rotate until its values are fixed",
+    ],
+    [
+      "its values don't fit, though it's asked to rotate",
+      { invalidReason: "The Lifetime is over the Entra tenant’s limit.", rotationQueued: true },
       "Can’t rotate until its values are fixed",
     ],
     [

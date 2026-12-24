@@ -76,7 +76,7 @@ import { datesOf } from "../../rotationSchedule";
 import { useRotationNews } from "../../useRotationNews";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
-import { ValueSource } from "../../components/RotationValues";
+import { BindingValue } from "../../components/RotationValues";
 
 /**
  * One Rotation binding: what's wrong with it, its rotation and its client
@@ -384,19 +384,21 @@ function RotationCard({
   waitSeconds: number;
 }) {
   const { teamName } = app;
-  const e = b.effective;
+  const s = b.schedule;
+  // Values that don't fit together have no dates: it doesn't rotate.
+  const valid = b.invalidReason === null;
   const current = b.currentClientSecret;
-  const values = e && {
-    headsUp: e.headsUpOffsetDays,
-    rotation: e.rotationThresholdDays,
-    deletionWarning: e.deletionWarningOffsetDays,
-    gracePeriod: e.gracePeriodDays,
+  const values = {
+    headsUp: s.headsUpOffsetDays,
+    rotation: s.rotationThresholdDays,
+    deletionWarning: s.deletionWarningOffsetDays,
+    gracePeriod: s.gracePeriodDays,
   };
   // Only the app registration's own list says when it was created, and has
   // no client secret that's gone from Entra.
   const startAt = app.clientSecrets.find((s) => s.id === current?.clientSecretId)?.startAt;
   // Paused, it neither rotates nor deletes, so the line's dates would be wrong.
-  const dates = b.state !== "paused" && values && datesOf(startAt, current?.endAt, values);
+  const dates = b.state !== "paused" && valid && datesOf(startAt, current?.endAt, values);
   const { at, label } = nextRotation(b);
   // A Blocked extra address gets nothing.
   const extra = b.extraRecipients.length - b.blockedExtraRecipients.length;
@@ -440,15 +442,17 @@ function RotationCard({
               <span className="text-fg-3">Not yet rotated</span>
             ),
           },
-          e && {
-            term: "Notifications",
-            detail: (
-              <>
-                {teamName === null ? "Its Team" : `The ${teamName} Team`}
-                {extra > 0 && ` and ${String(extra)} extra address${extra === 1 ? "" : "es"}`}
-              </>
-            ),
-          },
+          valid
+            ? {
+                term: "Notifications",
+                detail: (
+                  <>
+                    {teamName === null ? "Its Team" : `The ${teamName} Team`}
+                    {extra > 0 && ` and ${String(extra)} extra address${extra === 1 ? "" : "es"}`}
+                  </>
+                ),
+              }
+            : null,
         ]}
       />
     </Card>
@@ -724,13 +728,10 @@ function DetailsCard({
                 ),
               }
             : null,
-          // Where each of its values comes from: the Organization, its
-          // Team or itself.
+          // Its own values, each with what a new binding has if it differs.
           ...rotationValueNames.map(([field, name]) => ({
             term: name,
-            detail: (
-              <ValueSource values={b.sources} field={field} teamName={app.teamName ?? undefined} />
-            ),
+            detail: <BindingValue binding={b} field={field} teamName={app.teamName ?? undefined} />,
           })),
           {
             term: "Extra addresses",

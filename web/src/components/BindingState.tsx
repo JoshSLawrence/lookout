@@ -12,7 +12,8 @@ type BindingState = Pick<
   | "consecutiveFailures"
   | "rotationQueued"
   | "rotation"
-  | "effective"
+  | "schedule"
+  | "invalidReason"
   | "currentClientSecret"
 > &
   // Not where the API doesn't say, as of a Registered vault's bindings.
@@ -133,7 +134,7 @@ function Line({ binding: b }: { binding: BindingState }) {
 
 /** Why an active binding won't rotate as it is, if it won't. */
 function whyNotScheduled(b: BindingState): string | undefined {
-  // Not even if it's asked to, without values that resolve.
-  const { label } = nextRotation(b.effective ? b : { ...b, rotationQueued: false });
+  // Not even if it's asked to, while its values don't fit together.
+  const { label } = nextRotation(b.invalidReason === null ? b : { ...b, rotationQueued: false });
   return label === "Queued" || label === "Due now" ? undefined : label;
 }

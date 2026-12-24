@@ -45,41 +45,17 @@ func (s *Server) ListRotationOverrides(ctx context.Context, _ api.ListRotationOv
 	if err != nil {
 		return nil, err
 	}
-	os, err := s.Tenancy.Overrides(ctx, m)
-	if err != nil {
-		return failure(err, orgNotFoundMessage)
-	}
 	teams, err := s.Tenancy.TeamDefaultValues(ctx, m)
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	out := api.RotationOverrides{Overrides: make([]api.RotationOverride, len(os)), TeamDefaults: make([]api.TeamDefaultOverride, len(teams))}
+	out := api.RotationOverrides{TeamDefaults: make([]api.TeamDefaultOverride, len(teams))}
 	for i, t := range teams {
 		out.TeamDefaults[i] = api.TeamDefaultOverride{
 			TeamId: t.TeamID, Team: t.Team, Field: api.TeamDefaultOverrideField(t.Field), Days: t.Days, Locked: t.Locked,
 		}
 	}
-	for i, o := range os {
-		out.Overrides[i] = rotationOverrideJSON(o)
-	}
 	return api.ListRotationOverrides200JSONResponse(out), nil
-}
-
-func rotationOverrideJSON(o tenancy.RotationOverride) api.RotationOverride {
-	var name *string
-	if o.KeyVaultSecretName != "" {
-		name = &o.KeyVaultSecretName
-	}
-	var vault *api.BindingRegisteredVault
-	if o.RegisteredVaultID != nil && o.RegisteredVault != nil {
-		vault = &api.BindingRegisteredVault{Id: *o.RegisteredVaultID, Name: *o.RegisteredVault}
-	}
-	return api.RotationOverride{
-		Kind: api.RotationOverrideKind(o.Kind), Id: o.ID, AppRegistrationId: o.AppRegistrationID,
-		AppRegistration: o.AppRegistration, KeyVaultSecretName: name,
-		VaultUri: o.VaultURI, RegisteredVault: vault,
-		Field: api.RotationOverrideField(o.Field), Days: o.Days,
-	}
 }
 
 // validationFailed is the 422 body for broken rules.

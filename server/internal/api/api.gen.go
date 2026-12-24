@@ -199,6 +199,24 @@ func (e AuditObjectType) Valid() bool {
 	}
 }
 
+// Defines values for BindingDefaultLockedBy.
+const (
+	BindingDefaultLockedByOrganization BindingDefaultLockedBy = "organization"
+	BindingDefaultLockedByTeam         BindingDefaultLockedBy = "team"
+)
+
+// Valid indicates whether the value is a known member of the BindingDefaultLockedBy enum.
+func (e BindingDefaultLockedBy) Valid() bool {
+	switch e {
+	case BindingDefaultLockedByOrganization:
+		return true
+	case BindingDefaultLockedByTeam:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BindingStart.
 const (
 	Existing BindingStart = "existing"
@@ -1126,48 +1144,6 @@ func (e Role) Valid() bool {
 	}
 }
 
-// Defines values for RotationOverrideField.
-const (
-	OverrideFieldDeletionWarningOffset RotationOverrideField = "deletionWarningOffsetDays"
-	OverrideFieldGracePeriod           RotationOverrideField = "gracePeriodDays"
-	OverrideFieldHeadsUpOffset         RotationOverrideField = "headsUpOffsetDays"
-	OverrideFieldLifetime              RotationOverrideField = "lifetimeDays"
-	OverrideFieldRotationThreshold     RotationOverrideField = "rotationThresholdDays"
-)
-
-// Valid indicates whether the value is a known member of the RotationOverrideField enum.
-func (e RotationOverrideField) Valid() bool {
-	switch e {
-	case OverrideFieldDeletionWarningOffset:
-		return true
-	case OverrideFieldGracePeriod:
-		return true
-	case OverrideFieldHeadsUpOffset:
-		return true
-	case OverrideFieldLifetime:
-		return true
-	case OverrideFieldRotationThreshold:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for RotationOverrideKind.
-const (
-	OverrideOfRotationBinding RotationOverrideKind = "rotation_binding"
-)
-
-// Valid indicates whether the value is a known member of the RotationOverrideKind enum.
-func (e RotationOverrideKind) Valid() bool {
-	switch e {
-	case OverrideOfRotationBinding:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for RotationValueLockedBy.
 const (
 	LockedByOrganization RotationValueLockedBy = "organization"
@@ -1188,7 +1164,6 @@ func (e RotationValueLockedBy) Valid() bool {
 
 // Defines values for RotationValueSource.
 const (
-	SourceBinding      RotationValueSource = "binding"
 	SourceOrganization RotationValueSource = "organization"
 	SourceTeam         RotationValueSource = "team"
 )
@@ -1196,8 +1171,6 @@ const (
 // Valid indicates whether the value is a known member of the RotationValueSource enum.
 func (e RotationValueSource) Valid() bool {
 	switch e {
-	case SourceBinding:
-		return true
 	case SourceOrganization:
 		return true
 	case SourceTeam:
@@ -1459,33 +1432,6 @@ func (e TransferResultOutcome) Valid() bool {
 	case TransferOutcomeRequested:
 		return true
 	case TransferOutcomeTransferred:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for TransferValueChangeValue.
-const (
-	TransferValueDeletionWarningOffset TransferValueChangeValue = "deletion_warning_offset"
-	TransferValueGracePeriod           TransferValueChangeValue = "grace_period"
-	TransferValueHeadsUpOffset         TransferValueChangeValue = "heads_up_offset"
-	TransferValueLifetime              TransferValueChangeValue = "lifetime"
-	TransferValueRotationThreshold     TransferValueChangeValue = "rotation_threshold"
-)
-
-// Valid indicates whether the value is a known member of the TransferValueChangeValue enum.
-func (e TransferValueChangeValue) Valid() bool {
-	switch e {
-	case TransferValueDeletionWarningOffset:
-		return true
-	case TransferValueGracePeriod:
-		return true
-	case TransferValueHeadsUpOffset:
-		return true
-	case TransferValueLifetime:
-		return true
-	case TransferValueRotationThreshold:
 		return true
 	default:
 		return false
@@ -2302,22 +2248,37 @@ type AuditTarget struct {
 	Type string `json:"type"`
 }
 
-// BindingOverrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
-// that claims the app registration, or where it sets none, the
-// Organization default. A Locked value, the Organization's or the
-// Team's, can't be overridden: a value that differs from it answers
-// 422 `locked`, and one equal to it is accepted but not kept, so a
-// Locked value never comes back here.
-type BindingOverrides struct {
-	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
+// BindingDefault One of the values a new Rotation binding would start with, in days.
+type BindingDefault struct {
+	Days int `json:"days"`
 
-	// GracePeriodDays The Grace period, in days after expiry.
-	GracePeriodDays   *int `json:"gracePeriodDays,omitempty"`
-	HeadsUpOffsetDays *int `json:"headsUpOffsetDays,omitempty"`
+	// LockedBy Who Locks it, so that a new Rotation binding, or one whose value is changed, must use it, or null if nobody does.
+	LockedBy *BindingDefaultLockedBy `json:"lockedBy"`
+}
 
-	// LifetimeDays The Lifetime, no longer than the Organization allows (`lifetime.maxDays` of its defaults).
-	LifetimeDays          *int `json:"lifetimeDays,omitempty"`
-	RotationThresholdDays *int `json:"rotationThresholdDays,omitempty"`
+// BindingDefaultLockedBy Who Locks it, so that a new Rotation binding, or one whose value is changed, must use it, or null if nobody does.
+type BindingDefaultLockedBy string
+
+// BindingDefaults What a new Rotation binding of the same Team would start with now.
+// It says nothing about the binding, which keeps its `schedule`.
+type BindingDefaults struct {
+	// DeletionWarningOffsetDays One of the values a new Rotation binding would start with, in days.
+	DeletionWarningOffsetDays BindingDefault `json:"deletionWarningOffsetDays"`
+
+	// GracePeriodDays One of the values a new Rotation binding would start with, in days.
+	GracePeriodDays BindingDefault `json:"gracePeriodDays"`
+
+	// HeadsUpOffsetDays One of the values a new Rotation binding would start with, in days.
+	HeadsUpOffsetDays BindingDefault `json:"headsUpOffsetDays"`
+
+	// LifetimeDays One of the values a new Rotation binding would start with, in days.
+	LifetimeDays BindingDefault `json:"lifetimeDays"`
+
+	// MaxLifetimeDays The longest Lifetime a new Rotation binding may choose, while the Lifetime isn't Locked.
+	MaxLifetimeDays int `json:"maxLifetimeDays"`
+
+	// RotationThresholdDays One of the values a new Rotation binding would start with, in days.
+	RotationThresholdDays BindingDefault `json:"rotationThresholdDays"`
 }
 
 // BindingRegisteredVault The Registered vault a Rotation binding writes to. It says nothing of its connection.
@@ -3142,14 +3103,6 @@ type CreateRotationBindingRequest struct {
 	// Note Markdown. Lookout shows it with raw HTML removed.
 	Note *NoteBody `json:"note,omitempty"`
 
-	// Overrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
-	// that claims the app registration, or where it sets none, the
-	// Organization default. A Locked value, the Organization's or the
-	// Team's, can't be overridden: a value that differs from it answers
-	// 422 `locked`, and one equal to it is accepted but not kept, so a
-	// Locked value never comes back here.
-	Overrides *BindingOverrides `json:"overrides,omitempty"`
-
 	// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
 	// Lookout didn't write, may be overwritten by this binding's rotations.
 	// Needed only when the request otherwise answers 409
@@ -3158,6 +3111,10 @@ type CreateRotationBindingRequest struct {
 
 	// RegisteredVaultId A Registered vault shared with the Team that claims the app registration. Leave it out to send `vaultUri` instead.
 	RegisteredVaultId *BindingVaultId `json:"registeredVaultId,omitempty"`
+
+	// Schedule A Rotation binding's five values, in days. They're its own: they
+	// change only when someone changes them on the binding.
+	Schedule RotationSchedule `json:"schedule"`
 
 	// StartFrom What a new Rotation binding starts with. `existing`: one of the app
 	// registration's unmanaged client secrets, `clientSecretId`, which
@@ -3256,15 +3213,6 @@ type DigestSent struct {
 
 // DigestWeekday The day of the week a weekly digest goes out. Other cadences ignore it.
 type DigestWeekday string
-
-// EffectiveValues A Rotation binding's values once its overrides are resolved against its Team's defaults and the Organization defaults.
-type EffectiveValues struct {
-	DeletionWarningOffsetDays int `json:"deletionWarningOffsetDays"`
-	GracePeriodDays           int `json:"gracePeriodDays"`
-	HeadsUpOffsetDays         int `json:"headsUpOffsetDays"`
-	LifetimeDays              int `json:"lifetimeDays"`
-	RotationThresholdDays     int `json:"rotationThresholdDays"`
-}
 
 // EntraConnection The app registration Lookout reaches the Entra tenant through. Its client secret is write-only.
 type EntraConnection struct {
@@ -3767,8 +3715,8 @@ type KeyVaultSettings struct {
 // LifetimeDays A Lifetime, in days. It's never more than 730 (24 months).
 type LifetimeDays = int
 
-// LifetimeDefault How long a new client secret stays valid. Locked, every Rotation
-// binding uses `days`. Unlocked, a Team or a Rotation binding may
+// LifetimeDefault How long a new client secret stays valid. Locked, a new Rotation
+// binding, or one whose Lifetime is changed, must use `days`. Unlocked, a Team or a Rotation binding may
 // choose its own, up to `maxDays`.
 //
 // Example: {"days":180,"locked":false,"maxDays":730}
@@ -3818,7 +3766,7 @@ type ManagedClientSecret struct {
 	AddedAt time.Time `json:"addedAt"`
 
 	// CleanupAt When Lookout deletes a superseded client secret from Entra: when
-	// it expires, plus the Grace period in force now, so it moves if
+	// it expires, plus the binding's Grace period, so it moves if
 	// that changes. Null for the current client secret, and for one
 	// with no expiry, which is never cleaned up on schedule.
 	CleanupAt *time.Time `json:"cleanupAt"`
@@ -4337,9 +4285,10 @@ type OrganizationAdminExtraAddressAdded struct {
 }
 
 // OrganizationDefaults An Organization's defaults for rotation and notification timing.
-// Each applies when neither a Team nor a Rotation binding sets its
-// own. A Locked one can't be overridden: every Rotation binding uses
-// it. The
+// Each is what a new Rotation binding starts with, unless its Team sets
+// its own; one that exists keeps its values. A new Rotation binding, or
+// one whose value is changed, must use a Locked one, and no Team sets
+// its own. The
 // Expiry warning offsets apply to the whole Organization, so nothing
 // overrides them. The rotation threshold is how many days before a managed client
 // secret expires its replacement is created; the Heads-up and the
@@ -4360,8 +4309,8 @@ type OrganizationDefaults struct {
 	// HeadsUpOffset A number of days before a managed client secret expires, and whether it's Locked.
 	HeadsUpOffset DaysDefault `json:"headsUpOffset"`
 
-	// Lifetime How long a new client secret stays valid. Locked, every Rotation
-	// binding uses `days`. Unlocked, a Team or a Rotation binding may
+	// Lifetime How long a new client secret stays valid. Locked, a new Rotation
+	// binding, or one whose Lifetime is changed, must use `days`. Unlocked, a Team or a Rotation binding may
 	// choose its own, up to `maxDays`.
 	//
 	//
@@ -4808,15 +4757,15 @@ type RegisteredVaultBinding struct {
 	// CurrentClientSecret Its current client secret, the one the binding manages now.
 	CurrentClientSecret *ManagedClientSecret `json:"currentClientSecret"`
 
-	// Effective The values it rotates with now. Null if they no longer resolve.
-	Effective *EffectiveValues `json:"effective"`
-
 	// EntraTenantId The app registration's Entra tenant.
-	EntraTenantId      openapi_types.UUID `json:"entraTenantId"`
-	EntraTenantName    string             `json:"entraTenantName"`
-	FailingSince       *time.Time         `json:"failingSince"`
-	Id                 openapi_types.UUID `json:"id"`
-	KeyVaultSecretName string             `json:"keyVaultSecretName"`
+	EntraTenantId   openapi_types.UUID `json:"entraTenantId"`
+	EntraTenantName string             `json:"entraTenantName"`
+	FailingSince    *time.Time         `json:"failingSince"`
+	Id              openapi_types.UUID `json:"id"`
+
+	// InvalidReason Why it can't rotate with its `schedule`, as a Rotation binding says it, or null if it can.
+	InvalidReason      *string `json:"invalidReason"`
+	KeyVaultSecretName string  `json:"keyVaultSecretName"`
 
 	// Registered Whether it's on the Registered vault. If not, it writes to the same vault URI as an unregistered vault, and keeps the connection it has.
 	Registered bool `json:"registered"`
@@ -4826,6 +4775,10 @@ type RegisteredVaultBinding struct {
 
 	// RotationQueued Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
 	RotationQueued bool `json:"rotationQueued"`
+
+	// Schedule A Rotation binding's five values, in days. They're its own: they
+	// change only when someone changes them on the binding.
+	Schedule RotationSchedule `json:"schedule"`
 
 	// State `active`: Lookout rotates it on schedule. `failing`: rotation has
 	// failed repeatedly, or failed with the current client secret close to
@@ -5070,8 +5023,9 @@ type RotationBinding struct {
 	// while `awaitingFirstClientSecret`.
 	CurrentClientSecret *ManagedClientSecret `json:"currentClientSecret"`
 
-	// Effective The values it rotates with now. Null if they no longer resolve, as `invalidReason` explains.
-	Effective *EffectiveValues `json:"effective"`
+	// Defaults What a new Rotation binding of the same Team would start with now.
+	// It says nothing about the binding, which keeps its `schedule`.
+	Defaults BindingDefaults `json:"defaults"`
 
 	// ExtraRecipients Its extra addresses, which get every email about it.
 	ExtraRecipients []string           `json:"extraRecipients"`
@@ -5090,7 +5044,9 @@ type RotationBinding struct {
 	// while a rotation or cleanup of it is in progress.
 	InterruptedClientSecrets int `json:"interruptedClientSecrets"`
 
-	// InvalidReason Why its values no longer meet its Team's defaults, the Organization defaults or the Entra tenant's policy, if they don't.
+	// InvalidReason Why it can't rotate with its `schedule`, if it can't: the values
+	// are out of order, or the Lifetime is over the Entra tenant's
+	// limit. No Lock and no longest Lifetime stops a rotation.
 	InvalidReason      *string `json:"invalidReason"`
 	KeyVaultSecretName string  `json:"keyVaultSecretName"`
 
@@ -5122,14 +5078,6 @@ type RotationBinding struct {
 	// body.
 	Note Note `json:"note"`
 
-	// Overrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
-	// that claims the app registration, or where it sets none, the
-	// Organization default. A Locked value, the Organization's or the
-	// Team's, can't be overridden: a value that differs from it answers
-	// 422 `locked`, and one equal to it is accepted but not kept, so a
-	// Locked value never comes back here.
-	Overrides BindingOverrides `json:"overrides"`
-
 	// PausedAt When it was paused because its app registration was deleted in Entra, while it's paused.
 	PausedAt *time.Time `json:"pausedAt"`
 
@@ -5153,9 +5101,9 @@ type RotationBinding struct {
 	// RotationQueued Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
 	RotationQueued bool `json:"rotationQueued"`
 
-	// Sources Each of a Rotation binding's five values, or what a Team's bindings
-	// use unless they set their own, with where it comes from.
-	Sources RotationValues `json:"sources"`
+	// Schedule A Rotation binding's five values, in days. They're its own: they
+	// change only when someone changes them on the binding.
+	Schedule RotationSchedule `json:"schedule"`
 
 	// State `active`: Lookout rotates it on schedule. `failing`: rotation has
 	// failed repeatedly, or failed with the current client secret close to
@@ -5220,111 +5168,80 @@ type RotationInProgress struct {
 	WritesAt *time.Time `json:"writesAt"`
 }
 
-// RotationOverride One value a Rotation binding sets for itself.
-type RotationOverride struct {
-	// AppRegistration The app registration's display name.
-	AppRegistration   string             `json:"appRegistration"`
-	AppRegistrationId openapi_types.UUID `json:"appRegistrationId"`
-	Days              int                `json:"days"`
-
-	// Field The value's field in `BindingOverrides`.
-	Field RotationOverrideField `json:"field"`
-
-	// Id The Rotation binding's ID.
-	Id openapi_types.UUID `json:"id"`
-
-	// KeyVaultSecretName The Rotation binding's Key Vault secret name.
-	KeyVaultSecretName *string `json:"keyVaultSecretName"`
-
-	// Kind What keeps it: a Rotation binding. App registration defaults,
-	// which kept them too, were retired; the audit log's older entries
-	// still name some, as `app_registration_default`.
-	Kind RotationOverrideKind `json:"kind"`
-
-	// RegisteredVault The Registered vault it writes to, which names it before its Key
-	// Vault secret's name, or null for an unregistered vault. Only Team
-	// owners of its Team and Organization admins list overrides, and
-	// they may see it.
-	RegisteredVault *BindingRegisteredVault `json:"registeredVault"`
-
-	// VaultUri The Rotation binding's vault. A Key Vault secret's name is unique
-	// only within its vault, so the vault names the binding with it.
-	VaultUri string `json:"vaultUri"`
-}
-
-// RotationOverrideField The value's field in `BindingOverrides`.
-type RotationOverrideField string
-
-// RotationOverrideKind What keeps it: a Rotation binding. App registration defaults,
-// which kept them too, were retired; the audit log's older entries
-// still name some, as `app_registration_default`.
-type RotationOverrideKind string
-
 // RotationOverrides defines model for RotationOverrides.
 type RotationOverrides struct {
-	Overrides []RotationOverride `json:"overrides"`
-
-	// TeamDefaults Every value the Organization's Teams set for their Rotation bindings, one item per value, by Team name.
+	// TeamDefaults Every value the Organization's Teams set for their new Rotation bindings, one item per value, by Team name.
 	TeamDefaults []TeamDefaultOverride `json:"teamDefaults"`
 }
 
-// RotationValue One of a Rotation binding's values, in days, and where it comes
-// from: the first that applies of a Locked Organization default, a
-// Locked Team default, the binding's own value, the Team default and
-// the Organization default.
+// RotationSchedule A Rotation binding's five values, in days. They're its own: they
+// change only when someone changes them on the binding.
+type RotationSchedule struct {
+	// DeletionWarningOffsetDays How many days before a superseded client secret expires the Deletion warning goes out.
+	DeletionWarningOffsetDays int `json:"deletionWarningOffsetDays"`
+
+	// GracePeriodDays The Grace period, in days after a superseded client secret expires.
+	GracePeriodDays int `json:"gracePeriodDays"`
+
+	// HeadsUpOffsetDays How many days before its current client secret expires the Heads-up goes out.
+	HeadsUpOffsetDays int `json:"headsUpOffsetDays"`
+
+	// LifetimeDays The Lifetime of each client secret it creates.
+	LifetimeDays int `json:"lifetimeDays"`
+
+	// RotationThresholdDays How many days before its current client secret expires it rotates.
+	RotationThresholdDays int `json:"rotationThresholdDays"`
+}
+
+// RotationValue One of the values a new Rotation binding of a Team starts with, in
+// days, and whose default it is: the Team's own, unless it sets none or
+// the Organization Locks its default, when it's the Organization's.
 type RotationValue struct {
 	Days int `json:"days"`
 
-	// LockedBy Who Locks the value, so that nothing below can set another, or null if nobody does.
+	// LockedBy Who Locks the value, or null if nobody does.
 	LockedBy *RotationValueLockedBy `json:"lockedBy"`
 
 	// Source `organization`: the Organization default, or Lookout's built-in
 	// one for an Organization that never saved its own. `team`: the
-	// default of the Team that claims the app registration.
-	// `binding`: the binding's own value.
+	// Team's own.
 	Source RotationValueSource `json:"source"`
 }
 
-// RotationValueLockedBy Who Locks the value, so that nothing below can set another, or null if nobody does.
+// RotationValueLockedBy Who Locks the value, or null if nobody does.
 type RotationValueLockedBy string
 
 // RotationValueSource `organization`: the Organization default, or Lookout's built-in
 // one for an Organization that never saved its own. `team`: the
-// default of the Team that claims the app registration.
-// `binding`: the binding's own value.
+// Team's own.
 type RotationValueSource string
 
-// RotationValues Each of a Rotation binding's five values, or what a Team's bindings
-// use unless they set their own, with where it comes from.
+// RotationValues The five values a new Rotation binding of a Team starts with, and
+// whose default each is.
 type RotationValues struct {
-	// DeletionWarningOffsetDays One of a Rotation binding's values, in days, and where it comes
-	// from: the first that applies of a Locked Organization default, a
-	// Locked Team default, the binding's own value, the Team default and
-	// the Organization default.
+	// DeletionWarningOffsetDays One of the values a new Rotation binding of a Team starts with, in
+	// days, and whose default it is: the Team's own, unless it sets none or
+	// the Organization Locks its default, when it's the Organization's.
 	DeletionWarningOffsetDays RotationValue `json:"deletionWarningOffsetDays"`
 
-	// GracePeriodDays One of a Rotation binding's values, in days, and where it comes
-	// from: the first that applies of a Locked Organization default, a
-	// Locked Team default, the binding's own value, the Team default and
-	// the Organization default.
+	// GracePeriodDays One of the values a new Rotation binding of a Team starts with, in
+	// days, and whose default it is: the Team's own, unless it sets none or
+	// the Organization Locks its default, when it's the Organization's.
 	GracePeriodDays RotationValue `json:"gracePeriodDays"`
 
-	// HeadsUpOffsetDays One of a Rotation binding's values, in days, and where it comes
-	// from: the first that applies of a Locked Organization default, a
-	// Locked Team default, the binding's own value, the Team default and
-	// the Organization default.
+	// HeadsUpOffsetDays One of the values a new Rotation binding of a Team starts with, in
+	// days, and whose default it is: the Team's own, unless it sets none or
+	// the Organization Locks its default, when it's the Organization's.
 	HeadsUpOffsetDays RotationValue `json:"headsUpOffsetDays"`
 
-	// LifetimeDays One of a Rotation binding's values, in days, and where it comes
-	// from: the first that applies of a Locked Organization default, a
-	// Locked Team default, the binding's own value, the Team default and
-	// the Organization default.
+	// LifetimeDays One of the values a new Rotation binding of a Team starts with, in
+	// days, and whose default it is: the Team's own, unless it sets none or
+	// the Organization Locks its default, when it's the Organization's.
 	LifetimeDays RotationValue `json:"lifetimeDays"`
 
-	// RotationThresholdDays One of a Rotation binding's values, in days, and where it comes
-	// from: the first that applies of a Locked Organization default, a
-	// Locked Team default, the binding's own value, the Team default and
-	// the Organization default.
+	// RotationThresholdDays One of the values a new Rotation binding of a Team starts with, in
+	// days, and whose default it is: the Team's own, unless it sets none or
+	// the Organization Locks its default, when it's the Organization's.
 	RotationThresholdDays RotationValue `json:"rotationThresholdDays"`
 }
 
@@ -5595,11 +5512,11 @@ type SetTeamMemberRoleRequest struct {
 
 // SetTeamRotationDefaultsRequest defines model for SetTeamRotationDefaultsRequest.
 type SetTeamRotationDefaultsRequest struct {
-	// Locked Which of its own values a Team Locks. A Locked value is what every
-	// Rotation binding of the Team uses, unless the Organization Locks it.
+	// Locked Which of its own values a Team Locks. A new Rotation binding of the
+	// Team, or one whose value is changed, must use a Locked value.
 	Locked *TeamDefaultLocks `json:"locked,omitempty"`
 
-	// Own A Team's own values for its Rotation bindings, in days. Null or
+	// Own A Team's own values for its new Rotation bindings, in days. Null or
 	// missing follows the Organization default.
 	Own TeamDefaultValues `json:"own"`
 
@@ -5799,17 +5716,8 @@ type Team struct {
 // TeamMyRole The signed-in Account's role in the Team, or null if it isn't on it.
 type TeamMyRole string
 
-// TeamBindingVault defines model for TeamBindingVault.
-type TeamBindingVault struct {
-	Bindings int `json:"bindings"`
-
-	// RegisteredVaultId The Registered vault, or null for an unregistered one.
-	RegisteredVaultId *openapi_types.UUID `json:"registeredVaultId"`
-	VaultUri          string              `json:"vaultUri"`
-}
-
-// TeamDefaultLocks Which of its own values a Team Locks. A Locked value is what every
-// Rotation binding of the Team uses, unless the Organization Locks it.
+// TeamDefaultLocks Which of its own values a Team Locks. A new Rotation binding of the
+// Team, or one whose value is changed, must use a Locked value.
 type TeamDefaultLocks struct {
 	DeletionWarningOffsetDays bool `json:"deletionWarningOffsetDays"`
 	GracePeriodDays           bool `json:"gracePeriodDays"`
@@ -5818,7 +5726,7 @@ type TeamDefaultLocks struct {
 	RotationThresholdDays     bool `json:"rotationThresholdDays"`
 }
 
-// TeamDefaultOverride One value a Team sets for its Rotation bindings instead of taking the Organization default.
+// TeamDefaultOverride One value a Team sets for its new Rotation bindings instead of taking the Organization default.
 type TeamDefaultOverride struct {
 	Days int `json:"days"`
 
@@ -5846,7 +5754,7 @@ type TeamDefaultRegisteredVault struct {
 	Name RegisteredVaultName `json:"name"`
 }
 
-// TeamDefaultValues A Team's own values for its Rotation bindings, in days. Null or
+// TeamDefaultValues A Team's own values for its new Rotation bindings, in days. Null or
 // missing follows the Organization default.
 type TeamDefaultValues struct {
 	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
@@ -6142,23 +6050,22 @@ type TeamName struct {
 // TeamRole A Team member's role in the Team. Team owners manage the Team.
 type TeamRole string
 
-// TeamRotationDefaults A Team's defaults for its Rotation bindings: what each of its
-// bindings uses unless it sets its own. They're a layer between the
-// Organization defaults and each binding's own values, which every
-// binding that sets none follows live.
+// TeamRotationDefaults A Team's defaults for its Rotation bindings: what a new one starts
+// with, over the Organization defaults. One that exists keeps its
+// values.
 type TeamRotationDefaults struct {
 	// CanManage Whether you may change them, as a Team owner of the Team or an Organization admin.
 	CanManage bool `json:"canManage"`
 
-	// Effective Each of a Rotation binding's five values, or what a Team's bindings
-	// use unless they set their own, with where it comes from.
+	// Effective The five values a new Rotation binding of a Team starts with, and
+	// whose default each is.
 	Effective RotationValues `json:"effective"`
 
-	// Locked Which of its own values a Team Locks. A Locked value is what every
-	// Rotation binding of the Team uses, unless the Organization Locks it.
+	// Locked Which of its own values a Team Locks. A new Rotation binding of the
+	// Team, or one whose value is changed, must use a Locked value.
 	Locked TeamDefaultLocks `json:"locked"`
 
-	// Own A Team's own values for its Rotation bindings, in days. Null or
+	// Own A Team's own values for its new Rotation bindings, in days. Null or
 	// missing follows the Organization default.
 	Own    TeamDefaultValues  `json:"own"`
 	TeamId openapi_types.UUID `json:"teamId"`
@@ -6177,15 +6084,6 @@ type TeamRotationDefaults struct {
 
 	// Version How many times the Team has saved them. 0 if it never has.
 	Version int `json:"version"`
-}
-
-// TeamRotationOverrides defines model for TeamRotationOverrides.
-type TeamRotationOverrides struct {
-	// BindingVaults The vaults the Team's Rotation bindings are on, each with how many, most first.
-	BindingVaults []TeamBindingVault `json:"bindingVaults"`
-
-	// Overrides Every value the Team's Rotation bindings set for themselves, one item per value.
-	Overrides []RotationOverride `json:"overrides"`
 }
 
 // TimeOfDay A time of day, as 24-hour HH:MM.
@@ -6213,10 +6111,8 @@ type TransferAppRegistrationRequest struct {
 
 // TransferBinding A Rotation binding that moves with its app registration.
 type TransferBinding struct {
-	// Changes Each value that changes, in the order Lifetime, rotation threshold, heads-up offset, deletion-warning offset, Grace period. Empty if none does.
-	Changes            []TransferValueChange `json:"changes"`
-	Id                 openapi_types.UUID    `json:"id"`
-	KeyVaultSecretName string                `json:"keyVaultSecretName"`
+	Id                 openapi_types.UUID `json:"id"`
+	KeyVaultSecretName string             `json:"keyVaultSecretName"`
 
 	// RegisteredVault The Registered vault it writes to, or null for an unregistered vault.
 	RegisteredVault *BindingRegisteredVault `json:"registeredVault"`
@@ -6241,12 +6137,6 @@ type TransferBinding struct {
 	VaultUri    string `json:"vaultUri"`
 }
 
-// TransferBlockedBinding A Rotation binding whose values wouldn't resolve under the receiving Team's defaults, and why.
-type TransferBlockedBinding struct {
-	BindingId openapi_types.UUID `json:"bindingId"`
-	Message   string             `json:"message"`
-}
-
 // TransferOwnershipRequest defines model for TransferOwnershipRequest.
 type TransferOwnershipRequest struct {
 	// RemoveSource Remove the member from the Teams they owned, instead of making them a Team member.
@@ -6263,9 +6153,6 @@ type TransferOwnershipRequest struct {
 type TransferPreview struct {
 	Bindings []TransferBinding `json:"bindings"`
 
-	// Blocked The bindings that stop the transfer. It can go ahead only when this is empty.
-	Blocked []TransferBlockedBinding `json:"blocked"`
-
 	// Exemptions How many exemptions move, the app registration's own and its client secrets'.
 	Exemptions int `json:"exemptions"`
 
@@ -6278,12 +6165,11 @@ type TransferPreview struct {
 	// for a Transfer request's preview, for whoever may accept it.
 	Immediate bool `json:"immediate"`
 
-	// SettingsShown Whether it shows what the receiving Team's defaults, Locks and
-	// vault sharing do to each binding. False for someone who would
-	// send a Transfer request, as they can't manage the receiving
-	// Team: each binding's `changes` is then empty, `vaultShared`
-	// null, and `blocked` empty, and the receiving Team sees them
-	// when it accepts.
+	// SettingsShown Whether it shows if each binding's Registered vault is shared
+	// with the receiving Team. False for someone who would send a
+	// Transfer request, as they can't manage the receiving Team: each
+	// binding's `vaultShared` is then null, and the receiving Team sees
+	// it when it accepts.
 	SettingsShown bool     `json:"settingsShown"`
 	ToTeam        TeamName `json:"toTeam"`
 }
@@ -6348,30 +6234,6 @@ type TransferResult struct {
 // Transfer request was sent, and nothing changes until the
 // receiving Team accepts it.
 type TransferResultOutcome string
-
-// TransferValueChange One of a Rotation binding's values that a transfer changes: as it is
-// now, under the claiming Team, and as it will be, under the receiving
-// Team's defaults.
-type TransferValueChange struct {
-	// From One of a Rotation binding's values, in days, and where it comes
-	// from: the first that applies of a Locked Organization default, a
-	// Locked Team default, the binding's own value, the Team default and
-	// the Organization default.
-	From RotationValue `json:"from"`
-
-	// OwnValueCleared Whether the binding's own value is cleared, because the receiving Team Locks it.
-	OwnValueCleared bool `json:"ownValueCleared"`
-
-	// To One of a Rotation binding's values, in days, and where it comes
-	// from: the first that applies of a Locked Organization default, a
-	// Locked Team default, the binding's own value, the Team default and
-	// the Organization default.
-	To    RotationValue            `json:"to"`
-	Value TransferValueChangeValue `json:"value"`
-}
-
-// TransferValueChangeValue defines model for TransferValueChange.Value.
-type TransferValueChangeValue string
 
 // UnregisteredVault A vault URI that Rotation bindings write to as an unregistered vault.
 type UnregisteredVault struct {
@@ -6482,14 +6344,6 @@ type UpdateRotationBindingRequest struct {
 	// Example: contoso-payroll-api-client-secret
 	KeyVaultSecretName KeyVaultSecretName `json:"keyVaultSecretName"`
 
-	// Overrides The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
-	// that claims the app registration, or where it sets none, the
-	// Organization default. A Locked value, the Organization's or the
-	// Team's, can't be overridden: a value that differs from it answers
-	// 422 `locked`, and one equal to it is accepted but not kept, so a
-	// Locked value never comes back here.
-	Overrides *BindingOverrides `json:"overrides,omitempty"`
-
 	// OverwriteExisting Confirms that a Key Vault secret that already exists, and that
 	// Lookout didn't write, may be overwritten by this binding's rotations.
 	// Needed only when the request otherwise answers 409
@@ -6498,6 +6352,10 @@ type UpdateRotationBindingRequest struct {
 
 	// RegisteredVaultId A Registered vault shared with the Team that claims the app registration. Leave it out to send `vaultUri` instead.
 	RegisteredVaultId *BindingVaultId `json:"registeredVaultId,omitempty"`
+
+	// Schedule A Rotation binding's five values, in days. They're its own: they
+	// change only when someone changes them on the binding.
+	Schedule RotationSchedule `json:"schedule"`
 
 	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
 	// a DNS suffix the deployment allows for sovereign clouds. Lookout
@@ -6607,8 +6465,10 @@ type Violation struct {
 	// longest Lifetime allowed is over an Entra tenant's passwordLifetime
 	// policy) to Organization defaults only. `lifetime_not_allowed` (a
 	// Lifetime longer than the Organization allows) applies to Rotation bindings and
-	// Team defaults, and `locked` (an override of a Locked Organization
-	// default, or of a Locked Team default) to Rotation bindings.
+	// Team defaults, and `locked` (a value other than the one the
+	// Organization or the Team Locks) to Rotation bindings. A Rotation
+	// binding keeps a value that breaks one of those three until someone
+	// changes it.
 	// `lock_needs_value` (a Team Locks a value it doesn't set) applies to
 	// Team defaults only.
 	Rule ViolationRule `json:"rule"`
@@ -6620,8 +6480,10 @@ type Violation struct {
 // longest Lifetime allowed is over an Entra tenant's passwordLifetime
 // policy) to Organization defaults only. `lifetime_not_allowed` (a
 // Lifetime longer than the Organization allows) applies to Rotation bindings and
-// Team defaults, and `locked` (an override of a Locked Organization
-// default, or of a Locked Team default) to Rotation bindings.
+// Team defaults, and `locked` (a value other than the one the
+// Organization or the Team Locks) to Rotation bindings. A Rotation
+// binding keeps a value that breaks one of those three until someone
+// changes it.
 // `lock_needs_value` (a Team Locks a value it doesn't set) applies to
 // Team defaults only.
 type ViolationRule string
@@ -7774,7 +7636,7 @@ type ServerInterface interface {
 	// SetOrganizationDefaults Change the Organization defaults
 	// (PUT /api/v1/orgs/{orgSlug}/defaults)
 	SetOrganizationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
-	// ListRotationOverrides List the overrides of the Organization defaults
+	// ListRotationOverrides List the Teams' own defaults
 	// (GET /api/v1/orgs/{orgSlug}/defaults/overrides)
 	ListRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListEntraTenants List the Organization's Entra tenants
@@ -8053,9 +7915,6 @@ type ServerInterface interface {
 	// SetTeamRotationDefaults Change a Team's defaults for its Rotation bindings
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults)
 	SetTeamRotationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
-	// ListTeamRotationOverrides List the overrides of a Team's defaults
-	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides)
-	ListTeamRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
 	// GetOrganizationTimeZone Get the Organization's time zone
 	// (GET /api/v1/orgs/{orgSlug}/time-zone)
 	GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -14506,41 +14365,6 @@ func (siw *ServerInterfaceWrapper) SetTeamRotationDefaults(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
-// ListTeamRotationOverrides operation middleware
-func (siw *ServerInterfaceWrapper) ListTeamRotationOverrides(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "orgSlug" -------------
-	var orgSlug OrgSlug
-
-	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "teamId" -------------
-	var teamId TeamId
-
-	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListTeamRotationOverrides(w, r, orgSlug, teamId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetOrganizationTimeZone operation middleware
 func (siw *ServerInterfaceWrapper) GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request) {
 
@@ -15075,7 +14899,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", wrapper.SetTeamExtraAddress)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", wrapper.GetTeamRotationDefaults)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", wrapper.SetTeamRotationDefaults)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", wrapper.ListTeamRotationOverrides)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/team-email", wrapper.ListMyTeamEmail)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.ListInvitations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.CreateInvitation)
@@ -28439,85 +28262,6 @@ func (response SetTeamRotationDefaults422JSONResponse) VisitSetTeamRotationDefau
 	return err
 }
 
-type ListTeamRotationOverridesRequestObject struct {
-	OrgSlug OrgSlug `json:"orgSlug"`
-	TeamId  TeamId  `json:"teamId"`
-}
-
-type ListTeamRotationOverridesResponseObject interface {
-	VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error
-}
-
-type ListTeamRotationOverrides200JSONResponse TeamRotationOverrides
-
-func (response ListTeamRotationOverrides200JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListTeamRotationOverrides400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response ListTeamRotationOverrides400JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListTeamRotationOverrides401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response ListTeamRotationOverrides401JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListTeamRotationOverrides403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response ListTeamRotationOverrides403JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListTeamRotationOverrides404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response ListTeamRotationOverrides404JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetOrganizationTimeZoneRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -29791,7 +29535,7 @@ type StrictServerInterface interface {
 	// SetOrganizationDefaults Change the Organization defaults
 	// (PUT /api/v1/orgs/{orgSlug}/defaults)
 	SetOrganizationDefaults(ctx context.Context, request SetOrganizationDefaultsRequestObject) (SetOrganizationDefaultsResponseObject, error)
-	// ListRotationOverrides List the overrides of the Organization defaults
+	// ListRotationOverrides List the Teams' own defaults
 	// (GET /api/v1/orgs/{orgSlug}/defaults/overrides)
 	ListRotationOverrides(ctx context.Context, request ListRotationOverridesRequestObject) (ListRotationOverridesResponseObject, error)
 	// ListEntraTenants List the Organization's Entra tenants
@@ -30070,9 +29814,6 @@ type StrictServerInterface interface {
 	// SetTeamRotationDefaults Change a Team's defaults for its Rotation bindings
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults)
 	SetTeamRotationDefaults(ctx context.Context, request SetTeamRotationDefaultsRequestObject) (SetTeamRotationDefaultsResponseObject, error)
-	// ListTeamRotationOverrides List the overrides of a Team's defaults
-	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides)
-	ListTeamRotationOverrides(ctx context.Context, request ListTeamRotationOverridesRequestObject) (ListTeamRotationOverridesResponseObject, error)
 	// GetOrganizationTimeZone Get the Organization's time zone
 	// (GET /api/v1/orgs/{orgSlug}/time-zone)
 	GetOrganizationTimeZone(ctx context.Context, request GetOrganizationTimeZoneRequestObject) (GetOrganizationTimeZoneResponseObject, error)
@@ -34492,33 +34233,6 @@ func (sh *strictHandler) SetTeamRotationDefaults(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetTeamRotationDefaultsResponseObject); ok {
 		if err := validResponse.VisitSetTeamRotationDefaultsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// ListTeamRotationOverrides operation middleware
-func (sh *strictHandler) ListTeamRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
-	var request ListTeamRotationOverridesRequestObject
-
-	request.OrgSlug = orgSlug
-	request.TeamId = teamId
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.ListTeamRotationOverrides(ctx, request.(ListTeamRotationOverridesRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListTeamRotationOverrides")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListTeamRotationOverridesResponseObject); ok {
-		if err := validResponse.VisitListTeamRotationOverridesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

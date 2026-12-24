@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppRegistration, AppRegistrationDetail, RotationBinding } from "../../api/client";
 import { ROTATION_REFRESH_MS, formatTimeOfDay } from "../../rotation";
 import { builtinDefaults } from "../../rotationPolicy";
-import { contoso, handlers, organizationSources, testMeWithOrgs } from "../../test/handlers";
+import { bindingValues, contoso, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -53,16 +53,7 @@ const idle: RotationBinding = {
   registeredVault: null,
   vaultUri: "https://contoso-payments.vault.azure.net/",
   keyVaultSecretName: name,
-  overrides: {},
-  effective: {
-    lifetimeDays: 180,
-    rotationThresholdDays: 30,
-    headsUpOffsetDays: 40,
-    deletionWarningOffsetDays: 15,
-    gracePeriodDays: 0,
-  },
-  invalidReason: null,
-  sources: organizationSources(),
+  ...bindingValues(),
   extraRecipients: [],
   blockedExtraRecipients: [],
   state: "active",

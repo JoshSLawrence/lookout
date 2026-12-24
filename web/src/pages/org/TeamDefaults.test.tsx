@@ -85,7 +85,6 @@ async function openDefaults(
     }),
     handlers.orgDefaults(org),
     handlers.teamRotationDefaults(defaults),
-    handlers.teamRotationOverrides(),
     handlers.teamKeyVaults([]),
   );
   const { queryClient } = renderApp(`/o/${organization.slug}/teams/${team.id}?tab=defaults`);
@@ -282,7 +281,7 @@ describe("A Team's Defaults tab", () => {
     // Only the Team's own, unlocked, has a link: a Lock needs a value to hold.
     const links = () => within(form).queryAllByRole("button", { name: /^Follow the/ });
     expect(links().map((b) => [b.textContent, b.getAttribute("aria-label")])).toEqual([
-      ["Follow the Organization default", "Follow the Organization default for the rotation"],
+      ["Follow the Organization default", "Follow the Organization default for the Rotation"],
     ]);
     // The Organization's is seen once: under a box that has the Team's own,
     // and in one that's blank. A screen reader gets it either way.
@@ -358,36 +357,12 @@ describe("A Team's Defaults tab", () => {
     });
   });
 
-  it("Locks a value, listing the overrides the Lock clears before saving", async () => {
+  it("Locks a value, which changes no Rotation binding, so it lists none", async () => {
     const sent: { own: Record<string, unknown>; locked?: Record<string, boolean> }[] = [];
     const org = builtinDefaults();
     org.headsUpOffset = { days: 60, locked: true };
     const panel = await openDefaults(payments, nothingSet({ own: { lifetimeDays: 365 } }), org);
     server.use(
-      handlers.teamRotationOverrides([
-        {
-          kind: "rotation_binding",
-          id: "e0e0e0e0-0000-4000-8000-000000000001",
-          appRegistrationId: "e1e1e1e1-0000-4000-8000-000000000001",
-          appRegistration: "billing-api",
-          keyVaultSecretName: "billing-api-client-secret",
-          vaultUri: "https://kv-payments.vault.azure.net/",
-          registeredVault: null,
-          field: "rotationThresholdDays",
-          days: 20,
-        },
-        {
-          kind: "rotation_binding",
-          id: "e0e0e0e0-0000-4000-8000-000000000002",
-          appRegistrationId: "e1e1e1e1-0000-4000-8000-000000000002",
-          appRegistration: "ledger-export",
-          keyVaultSecretName: "ledger-export-secret",
-          vaultUri: "https://kv-payments.vault.azure.net/",
-          registeredVault: null,
-          field: "deletionWarningOffsetDays",
-          days: 10,
-        },
-      ]),
       handlers.setTeamRotationDefaults(
         (body) => nothingSet({ own: body.own, locked: body.locked ?? noLocks(), version: 1 }),
         (b) => sent.push(b as (typeof sent)[number]),
@@ -402,18 +377,10 @@ describe("A Team's Defaults tab", () => {
     const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     await userEvent.click(within(form).getByRole("checkbox", { name: "Lock the rotation" }));
     expect(threshold).toHaveValue("30");
-    const clears = await within(form).findByRole("list", { name: "Overrides the Lock clears" });
-    expect(
-      within(clears)
-        .getAllByRole("listitem")
-        .map((li) => li.textContent),
-    ).toEqual([
-      "Rotation 20 days on the Rotation binding kv-payments.vault.azure.net / billing-api-client-secret of billing-api",
-    ]);
-    expect(form).toHaveTextContent("Locking clears 1 override:");
     expect(form).toHaveTextContent(
-      "Every Rotation binding of Payments then uses the Locked value.",
+      "What a new Rotation binding of this Team starts with. One that exists keeps its values.",
     );
+    expect(form).not.toHaveTextContent(/Locking clears/);
 
     // The Lock and the value it fills in are a change each.
     expect(bar()).toHaveTextContent("2 unsaved changes");
@@ -446,9 +413,7 @@ describe("A Team's Defaults tab", () => {
         version: 0,
       },
     ]);
-    // Saved, the Lock clears nothing more.
     expect(within(form).getByRole("checkbox", { name: "Lock the rotation" })).toBeChecked();
-    expect(within(form).queryByRole("list", { name: "Overrides the Lock clears" })).toBeNull();
   });
 
   it("takes back the value a Lock filled in when it's unticked, but not one typed over it", async () => {
@@ -540,7 +505,7 @@ describe("A Team's Defaults tab", () => {
     expect(bar()).toBeNull();
   });
 
-  it("chooses and Locks the Team's default Key Vault, counting the bindings a Lock leaves elsewhere", async () => {
+  it("chooses and Locks the Team's default Key Vault, which leaves the bindings already elsewhere", async () => {
     const sent: Record<string, unknown>[] = [];
     const production = {
       id: "f0f0f0f0-0000-4000-8000-000000000001",
@@ -557,13 +522,6 @@ describe("A Team's Defaults tab", () => {
     const panel = await openDefaults(payments, nothingSet());
     server.use(
       handlers.teamKeyVaults([production, staging], false),
-      handlers.teamRotationOverrides(
-        [],
-        [
-          { registeredVaultId: staging.id, vaultUri: staging.vaultUri, bindings: 3 },
-          { registeredVaultId: production.id, vaultUri: production.vaultUri, bindings: 2 },
-        ],
-      ),
       handlers.setTeamRotationDefaults(
         (body) => nothingSet({ own: body.own, version: 1 }),
         (b) => sent.push(b as Record<string, unknown>),
@@ -592,10 +550,7 @@ describe("A Team's Defaults tab", () => {
     expect(sent).toEqual([]);
 
     await userEvent.click(within(picker).getByRole("radio", { name: /Payments production/ }));
-    expect(
-      await within(form).findByText("3 Rotation bindings write to another vault."),
-    ).toBeInTheDocument();
-    expect(form).toHaveTextContent("Moving one will need Payments production.");
+    expect(form).toHaveTextContent("A binding already elsewhere stays there.");
     expect(picker).toHaveAccessibleName("Key Vault for new Rotation bindings not saved");
     await saveAll("2 changes");
     expect(sent[0]).toMatchObject({

@@ -20,7 +20,7 @@ const (
 	// each with inEntra, whether it was in Entra when Lookout last saw it
 	// (bindings.KeptClientSecret): a Broken binding's current one was gone
 	// already;
-	// details.settings are its overrides and extra addresses, as
+	// details.settings are its Rotation schedule and extra addresses, as
 	// BindingUpdated records them, so it can be set up again; details.state
 	// is the state it was in, details.keyVaultSecretWritten whether a
 	// rotation had written its Key Vault secret, and details.noteDeleted
@@ -100,14 +100,18 @@ const (
 	// AppRegistrationOverridesCleared is a Lock clearing the overrides of
 	// a value that an app registration's Rotation bindings kept: locking an
 	// Organization default, or, with details.lockedBy team, a Team default.
-	// details.cleared lists each, with its old value.
+	// details.cleared lists each, with its old value. No Lock changes a
+	// binding any more (ADR-0016), so nothing writes it now, but the audit
+	// log keeps the entries.
 	AppRegistrationOverridesCleared Action = "app_registration.overrides_cleared"
 	// TeamRotationDefaultsChanged is a Team owner, or an Organization admin,
 	// changing a Team's defaults for its Rotation bindings: details.from and
 	// details.to are the Team's own values before and after. With
 	// details.reason vault_registered, it's an Organization admin
 	// registering the vault at the Team's default vault URI, which made the
-	// default that Registered vault.
+	// default that Registered vault. With longest_lifetime_lowered, it's one
+	// lowering the longest Lifetime allowed, which lowered the Team's own, and
+	// from and to have only the Lifetime.
 	TeamRotationDefaultsChanged Action = "team.rotation_defaults_changed"
 	// TeamRotationDefaultsCleared is a change elsewhere clearing part of a
 	// Team's defaults: details.reason says which. organization_lock is an

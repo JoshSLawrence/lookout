@@ -1,16 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 
 import {
   ApiError,
   type AppRegistration,
   type ClaimRequest,
-  type RotationValues,
   type TransferBinding,
   type TransferPreview,
   type TransferRequest,
-  type TransferValueChange,
 } from "../api/client";
 import {
   acceptTransferRequest,
@@ -24,10 +21,9 @@ import {
   transferPreviewQuery,
   transferRequestPreviewQuery,
 } from "../api/queries";
-import { bindingLabel, type NamedBinding } from "../bindingNames";
-import { bindingStateLabel, bindingStateTone, canBeClaimed, rotationValueName } from "../labels";
-import { valueText } from "../rotationValues";
-import { transferSource, transferredThings } from "../transfers";
+import { type NamedBinding } from "../bindingNames";
+import { bindingStateLabel, bindingStateTone, canBeClaimed } from "../labels";
+import { transferredThings } from "../transfers";
 import { useManageableTeams } from "../useManageableTeams";
 import { BindingName } from "./BindingName";
 import { TeamSearch, type TeamRef } from "./TeamSearch";
@@ -604,134 +600,45 @@ export function ReleaseDialog({
   );
 }
 
-/** The Rotation binding's value that a transfer changes, by the API's name for it. */
-const transferValueFields: Record<TransferValueChange["value"], keyof RotationValues> = {
-  lifetime: "lifetimeDays",
-  rotation_threshold: "rotationThresholdDays",
-  heads_up_offset: "headsUpOffsetDays",
-  deletion_warning_offset: "deletionWarningOffsetDays",
-  grace_period: "gracePeriodDays",
-};
-
-/** One value that changes: as it will be and why, then as it was. */
-function TransferChangeLine({
-  change: c,
-  from,
-  to,
-}: {
-  change: TransferValueChange;
-  from: string;
-  to: string;
-}) {
-  const field = transferValueFields[c.value];
-  const locked =
-    c.to.lockedBy === "team"
-      ? `Locked by ${to}`
-      : c.to.lockedBy === "organization"
-        ? "Locked by the Organization"
-        : null;
-  return (
-    <>
-      <dt className="text-xs text-fg-3">{rotationValueName(field)}</dt>
-      <dd className="mb-1.5 last:mb-0">
-        {valueText(field, c.to.days)}{" "}
-        <span className="text-fg-2">
-          ·{" "}
-          {locked ? (
-            <>
-              <Lock aria-hidden size={12} className="mr-0.5 inline align-[-1px]" />
-              {locked}
-            </>
-          ) : (
-            transferSource(c.to, to)
-          )}
-        </span>
-        <span className="block text-xs text-fg-3">
-          was {valueText(field, c.from.days)} · {transferSource(c.from, from)}
-          {c.ownValueCleared && ", which is cleared"}
-        </span>
-      </dd>
-    </>
-  );
-}
-
 /**
- * The bindings a transfer moves, each with what changes under the receiving
- * Team; or, for a Transfer request's sender, who may not see the receiving
- * Team's defaults, Locks and vault sharing, only that they may change.
+ * The bindings a transfer moves, which keep their values, and which of them
+ * are on a vault that isn't shared with the receiving Team. A Transfer
+ * request's sender may not see that Team's vault sharing (settingsShown).
  */
 function TransferBindings({ preview: p }: { preview: TransferPreview }) {
-  const from = p.fromTeam.name;
-  const to = p.toTeam.name;
   if (p.bindings.length === 0) return <p className="text-fg-2">It has no Rotation bindings.</p>;
-  const changed = p.bindings.filter((b) => b.changes.length > 0).length;
-  const threshold = p.bindings.some((b) => b.changes.some((c) => c.value === "rotation_threshold"));
   return (
     <div>
-      <ListStatus
-        count={p.bindings.length}
-        noun="Rotation binding"
-        qualifiers={changed > 0 ? [`${String(changed)} with setting changes`] : []}
-      />
-      <Table
-        head={
-          p.settingsShown
-            ? ["Rotation binding", "State", `Under ${to}`]
-            : ["Rotation binding", "State"]
-        }
-        label="Rotation bindings that move"
-        stack
-      >
+      <ListStatus count={p.bindings.length} noun="Rotation binding" />
+      <Table head={["Rotation binding", "State"]} label="Rotation bindings that move" stack>
         {p.bindings.map((b) => (
-          <TransferBindingRow
-            key={b.id}
-            binding={b}
-            from={from}
-            to={to}
-            settings={p.settingsShown}
-          />
+          <TransferBindingRow key={b.id} binding={b} to={p.toTeam.name} />
         ))}
       </Table>
-      {!p.settingsShown && (
-        <p className="mt-2 text-xs text-fg-3">
-          Their settings may change under the {to} Team’s defaults. Its Team owners see each change
-          before they accept.
-        </p>
-      )}
-      {threshold && (
-        <p className="mt-2 text-xs text-fg-3">
-          A change to the rotation applies from Lookout’s next check, so a binding can rotate sooner
-          than it would have.
-        </p>
-      )}
+      <p className="mt-2 text-xs text-fg-3">Its Rotation bindings keep their values.</p>
     </div>
   );
 }
 
-function TransferBindingRow({
-  binding: b,
-  from,
-  to,
-  settings,
-}: {
-  binding: TransferBinding;
-  from: string;
-  to: string;
-  /** Whether to show what changes under the receiving Team. */
-  settings: boolean;
-}) {
+function TransferBindingRow({ binding: b, to }: { binding: TransferBinding; to: string }) {
   return (
     <Row>
-      <Cell className="w-[38%] max-w-0 align-top @max-[40rem]:w-auto @max-[40rem]:max-w-none">
+      <Cell className="w-[70%] max-w-0 align-top @max-[40rem]:w-auto @max-[40rem]:max-w-none">
         <BindingName binding={b} form="stacked">
           <span className="block font-mono text-[13px] [overflow-wrap:anywhere]">
             {b.keyVaultSecretName}
           </span>
         </BindingName>
         {b.vaultShared === false && (
-          <Pill tone="outline" className="mt-1">
-            Not shared with {to}
-          </Pill>
+          <>
+            <Pill tone="outline" className="mt-1">
+              Not shared with {to}
+            </Pill>
+            <p className="mt-1 text-xs text-fg-3">
+              It keeps rotating into this vault; the {to} Team can’t move a binding there or add
+              another on it.
+            </p>
+          </>
         )}
       </Cell>
       <Cell className="align-top @max-[40rem]:mt-1.5">
@@ -739,50 +646,17 @@ function TransferBindingRow({
           {bindingStateLabel[b.state]}
         </Pill>
       </Cell>
-      {settings && <TransferChangesCell binding={b} from={from} to={to} />}
     </Row>
-  );
-}
-
-/** What changes for one binding under the receiving Team, and its vault's sharing. */
-function TransferChangesCell({
-  binding: b,
-  from,
-  to,
-}: {
-  binding: TransferBinding;
-  from: string;
-  to: string;
-}) {
-  return (
-    <Cell className="align-top @max-[40rem]:mt-2">
-      {b.changes.length === 0 ? (
-        <p className="text-fg-2">No change.</p>
-      ) : (
-        <dl aria-label={`What changes for ${bindingLabel(b)}`}>
-          {b.changes.map((c) => (
-            <TransferChangeLine key={c.value} change={c} from={from} to={to} />
-          ))}
-        </dl>
-      )}
-      {b.vaultShared === false && (
-        <p className="mt-1 text-xs text-fg-3">
-          It keeps rotating into this vault; the {to} Team can’t move a binding there or add another
-          on it.
-        </p>
-      )}
-    </Cell>
   );
 }
 
 /**
  * Transfers the app registration to another Team, with its Rotation
- * bindings, exemptions and Notes, once the Team is chosen and what changes
+ * bindings, exemptions and Notes, once the Team is chosen and what moves
  * is listed. To a Team the signed-in Account can manage too, it transfers
  * at once; to any other, it sends a Transfer request, with an optional
  * note, which one of that Team's Team owners, or an Organization admin,
- * accepts or declines, and the preview leaves out what that Team's
- * defaults would change (settingsShown).
+ * accepts or declines.
  */
 export function TransferDialog({
   orgSlug,
@@ -830,10 +704,7 @@ export function TransferDialog({
     },
     onError: (err) => {
       // What it does changed: show it as it is now, to confirm again.
-      if (
-        err instanceof ApiError &&
-        (err.code === "transfer_changed" || err.code === "transfer_blocked")
-      ) {
+      if (err instanceof ApiError && err.code === "transfer_changed") {
         void preview.refetch();
       }
     },
@@ -841,12 +712,10 @@ export function TransferDialog({
   const from = app.teamName ?? "";
   const description = !p
     ? "Give it to another Team, with its Rotation bindings, exemptions and Notes. Nothing changes in Entra or Key Vault."
-    : p.blocked.length > 0
-      ? `It can’t go to the ${p.toTeam.name} Team as it is.`
-      : p.immediate
-        ? `Transfer it from the ${p.fromTeam.name} Team to the ${p.toTeam.name} Team? ${transferredThings(p)} with it, and the ${p.toTeam.name} Team gets its email from now on. Nothing changes in Entra or Key Vault.`
-        : `Ask the ${p.toTeam.name} Team to take it from the ${p.fromTeam.name} Team? ${transferredThings(p, "would go")} with it. Nothing changes in Entra or Key Vault.`;
-  const ready = p !== undefined && p.blocked.length === 0 && !preview.isFetching;
+    : p.immediate
+      ? `Transfer it from the ${p.fromTeam.name} Team to the ${p.toTeam.name} Team? ${transferredThings(p)} with it, and the ${p.toTeam.name} Team gets its email from now on. Nothing changes in Entra or Key Vault.`
+      : `Ask the ${p.toTeam.name} Team to take it from the ${p.fromTeam.name} Team? ${transferredThings(p, "would go")} with it. Nothing changes in Entra or Key Vault.`;
+  const ready = p !== undefined && !preview.isFetching;
   const request = p !== undefined && !p.immediate;
   return (
     <Dialog
@@ -905,8 +774,7 @@ export function TransferDialog({
           <Loading label="Working out the transfer" />
         )}
         <ErrorAlert error={preview.error} />
-        {p && p.blocked.length > 0 && <TransferBlocked preview={p} />}
-        {p && p.blocked.length === 0 && <TransferBindings preview={p} />}
+        {p && <TransferBindings preview={p} />}
         {request && (
           <>
             <Callout tone="info">
@@ -980,10 +848,9 @@ function CancelTransferButton({
 
 /**
  * Accepts a Transfer request, once what it brings is listed as of now:
- * every Rotation binding, each setting that changes under the receiving
- * Team's defaults, and the bindings that stop it. Only whoever may accept
- * it opens it: a Team owner of the receiving Team, or an Organization
- * admin.
+ * every Rotation binding, and which are on a vault that isn't shared with the
+ * receiving Team. Only whoever may accept it opens it: a Team owner of the
+ * receiving Team, or an Organization admin.
  */
 export function AcceptTransferDialog({
   orgSlug,
@@ -1023,10 +890,7 @@ export function AcceptTransferDialog({
     },
     onError: (err) => {
       // What it does changed: show it as it is now, to accept again.
-      if (
-        err instanceof ApiError &&
-        (err.code === "transfer_changed" || err.code === "transfer_blocked")
-      ) {
+      if (err instanceof ApiError && err.code === "transfer_changed") {
         void preview.refetch();
       } else {
         void reload();
@@ -1035,11 +899,8 @@ export function AcceptTransferDialog({
   });
   const from = r.fromTeam.name;
   const to = r.toTeam.name;
-  const description =
-    p && p.blocked.length > 0
-      ? `It can’t come to the ${to} Team as it is.`
-      : `Take it from the ${from} Team for the ${to} Team? ${p ? transferredThings(p, "come") : "Its Rotation bindings, exemptions and Notes come"} with it, and the ${to} Team manages it and gets its email from now on. Nothing changes in Entra or Key Vault.`;
-  const ready = p !== undefined && p.blocked.length === 0 && !preview.isFetching;
+  const description = `Take it from the ${from} Team for the ${to} Team? ${p ? transferredThings(p, "come") : "Its Rotation bindings, exemptions and Notes come"} with it, and the ${to} Team manages it and gets its email from now on. Nothing changes in Entra or Key Vault.`;
+  const ready = p !== undefined && !preview.isFetching;
   return (
     <Dialog
       open={open}
@@ -1087,61 +948,10 @@ export function AcceptTransferDialog({
         )}
         {!p && preview.isPending && <Loading label="Working out the transfer" />}
         <ErrorAlert error={preview.error} />
-        {p && p.blocked.length > 0 && <TransferBlocked preview={p} accepting />}
-        {p && p.blocked.length === 0 && <TransferBindings preview={p} />}
+        {p && <TransferBindings preview={p} />}
         <ErrorAlert error={accept.error} />
       </DialogForm>
     </Dialog>
-  );
-}
-
-/**
- * The bindings that stop a transfer, why, and what to do: as its sender
- * or, accepting, as the receiving Team.
- */
-function TransferBlocked({
-  preview: p,
-  accepting = false,
-}: {
-  preview: TransferPreview;
-  accepting?: boolean;
-}) {
-  const to = p.toTeam.name;
-  const names = new Map(p.bindings.map((b) => [b.id, b]));
-  return (
-    <Callout tone="warning">
-      <p className="font-medium">
-        {p.blocked.length === 1
-          ? `1 Rotation binding wouldn’t be able to rotate under the ${to} Team’s defaults:`
-          : `${String(p.blocked.length)} Rotation bindings wouldn’t be able to rotate under the ${to} Team’s defaults:`}
-      </p>
-      <ul className="mt-1 list-disc pl-5">
-        {p.blocked.map((x) => {
-          const b = names.get(x.bindingId);
-          return (
-            <li key={x.bindingId} className="[overflow-wrap:anywhere]">
-              {b && (
-                <>
-                  <BindingName binding={b} form="inline" />:{" "}
-                </>
-              )}
-              {x.message}
-            </li>
-          );
-        })}
-      </ul>
-      {accepting ? (
-        <p className="mt-1">
-          Ask the {p.fromTeam.name} Team to change the binding’s own values, or change the {to}{" "}
-          Team’s defaults, then accept it.
-        </p>
-      ) : (
-        <p className="mt-1">
-          Change the binding’s own values, or ask a Team owner of the {to} Team to change its
-          defaults, then transfer it.
-        </p>
-      )}
-    </Callout>
   );
 }
 

@@ -1091,32 +1091,27 @@ const listUpcomingCleanups = `-- name: ListUpcomingCleanups :many
 SELECT b.app_registration_id, a.display_name AS app_registration_name, a.team_name,
     b.vault_uri, b.key_vault_secret_name,
     c.key_id, s.display_name, c.end_at::timestamptz AS end_at,
-    (c.end_at + make_interval(hours => e.grace_period_days * 24))::timestamptz AS cleanup_at,
+    (c.end_at + make_interval(hours => b.grace_period_days * 24))::timestamptz AS cleanup_at,
     count(*) OVER ()::integer AS total,
     max(c.end_at) OVER ()::timestamptz AS latest_end_at
 FROM binding_client_secrets c
 JOIN rotation_bindings b ON b.id = c.binding_id
 JOIN app_registration_view a ON a.id = b.app_registration_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-JOIN LATERAL (SELECT
-    coalesce(p.grace_period_days, $1::integer) AS grace_period_days
-    FROM binding_policy_view p WHERE p.binding_id = b.id
-) e ON true
-WHERE b.organization_id = $2 AND a.organization_id = $2
-  AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
+WHERE b.organization_id = $1 AND a.organization_id = $1
+  AND ($2::uuid IS NULL OR a.team_id = $2::uuid)
   AND c.role = 'superseded' AND c.end_at IS NOT NULL
   AND b.paused_at IS NULL AND b.broken_at IS NULL
-  AND c.end_at + make_interval(hours => e.grace_period_days * 24) <= $4::timestamptz
+  AND c.end_at + make_interval(hours => b.grace_period_days * 24) <= $3::timestamptz
 ORDER BY cleanup_at, c.key_id
-LIMIT $5::integer
+LIMIT $4::integer
 `
 
 type ListUpcomingCleanupsParams struct {
-	BuiltinGracePeriodDays int32
-	OrganizationID         uuid.UUID
-	TeamID                 *uuid.UUID
-	Until                  time.Time
-	MaxRows                int32
+	OrganizationID uuid.UUID
+	TeamID         *uuid.UUID
+	Until          time.Time
+	MaxRows        int32
 }
 
 type ListUpcomingCleanupsRow struct {
@@ -1139,7 +1134,6 @@ type ListUpcomingCleanupsRow struct {
 // cleanups wait.
 func (q *Queries) ListUpcomingCleanups(ctx context.Context, arg ListUpcomingCleanupsParams) ([]ListUpcomingCleanupsRow, error) {
 	rows, err := q.db.Query(ctx, listUpcomingCleanups,
-		arg.BuiltinGracePeriodDays,
 		arg.OrganizationID,
 		arg.TeamID,
 		arg.Until,
@@ -1250,31 +1244,26 @@ const listUpcomingRotations = `-- name: ListUpcomingRotations :many
 SELECT b.app_registration_id, a.display_name AS app_registration_name, a.team_name,
     b.vault_uri, b.key_vault_secret_name,
     c.key_id, s.display_name, c.end_at::timestamptz AS end_at,
-    (c.end_at - make_interval(hours => e.threshold_days * 24))::timestamptz AS due_at,
+    (c.end_at - make_interval(hours => b.rotation_threshold_days * 24))::timestamptz AS due_at,
     count(*) OVER ()::integer AS total,
     max(c.end_at) OVER ()::timestamptz AS latest_end_at
 FROM rotation_bindings b
 JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 JOIN app_registration_view a ON a.id = b.app_registration_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-JOIN LATERAL (SELECT
-    coalesce(p.rotation_threshold_days, $1::integer) AS threshold_days
-    FROM binding_policy_view p WHERE p.binding_id = b.id
-) e ON true
-WHERE b.organization_id = $2 AND a.organization_id = $2
-  AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
+WHERE b.organization_id = $1 AND a.organization_id = $1
+  AND ($2::uuid IS NULL OR a.team_id = $2::uuid)
   AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
-  AND c.end_at - make_interval(hours => e.threshold_days * 24) <= $4::timestamptz
+  AND c.end_at - make_interval(hours => b.rotation_threshold_days * 24) <= $3::timestamptz
 ORDER BY due_at, c.key_id
-LIMIT $5::integer
+LIMIT $4::integer
 `
 
 type ListUpcomingRotationsParams struct {
-	BuiltinThresholdDays int32
-	OrganizationID       uuid.UUID
-	TeamID               *uuid.UUID
-	Until                time.Time
-	MaxRows              int32
+	OrganizationID uuid.UUID
+	TeamID         *uuid.UUID
+	Until          time.Time
+	MaxRows        int32
 }
 
 type ListUpcomingRotationsRow struct {
@@ -1295,11 +1284,9 @@ type ListUpcomingRotationsRow struct {
 // threshold by a time (until, inclusive, as for ListUpcomingExpiries),
 // soonest first, up to max_rows, with how many there are in all and the
 // latest expiry among them. Not paused or Broken
-// bindings, which don't rotate on schedule. The threshold resolves as
-// rotation does.
+// bindings, which don't rotate on schedule.
 func (q *Queries) ListUpcomingRotations(ctx context.Context, arg ListUpcomingRotationsParams) ([]ListUpcomingRotationsRow, error) {
 	rows, err := q.db.Query(ctx, listUpcomingRotations,
-		arg.BuiltinThresholdDays,
 		arg.OrganizationID,
 		arg.TeamID,
 		arg.Until,

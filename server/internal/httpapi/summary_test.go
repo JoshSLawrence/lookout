@@ -72,8 +72,9 @@ func (sc *summaryScene) orphan(appID, keyID uuid.UUID) {
 // secret.
 func (sc *summaryScene) addBinding(appID uuid.UUID, name, set string) {
 	sc.h.t.Helper()
-	sc.h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, `+set+`)
-		VALUES ($1, $2, 'https://contoso-payments.vault.azure.net/', $3, now())`, sc.orgID, appID, name)
+	sc.h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, `+set+`,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		VALUES ($1, $2, 'https://contoso-payments.vault.azure.net/', $3, now(), 180, 40, 30, 15, 0)`, sc.orgID, appID, name)
 }
 
 // summary is the Organization's summary, or with query (such as teamId),

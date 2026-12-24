@@ -127,28 +127,6 @@ type BindingClientSecret struct {
 	Interrupted        bool
 }
 
-type BindingPolicyView struct {
-	BindingID                     uuid.UUID
-	OrganizationID                uuid.UUID
-	AppRegistrationID             uuid.UUID
-	TeamID                        *uuid.UUID
-	LifetimeDays                  int32
-	LifetimeSource                string
-	LifetimeLockedBy              string
-	RotationThresholdDays         int32
-	RotationThresholdSource       string
-	RotationThresholdLockedBy     string
-	HeadsUpOffsetDays             int32
-	HeadsUpOffsetSource           string
-	HeadsUpOffsetLockedBy         string
-	DeletionWarningOffsetDays     int32
-	DeletionWarningOffsetSource   string
-	DeletionWarningOffsetLockedBy string
-	GracePeriodDays               int32
-	GracePeriodSource             string
-	GracePeriodLockedBy           string
-}
-
 type BulkAction struct {
 	ID             uuid.UUID
 	OrganizationID uuid.UUID
@@ -697,10 +675,10 @@ type RotationBinding struct {
 	AppRegistrationID         uuid.UUID
 	VaultUri                  string
 	KeyVaultSecretName        string
-	LifetimeDays              *int32
-	RotationThresholdDays     *int32
-	HeadsUpOffsetDays         *int32
-	DeletionWarningOffsetDays *int32
+	LifetimeDays              int32
+	RotationThresholdDays     int32
+	HeadsUpOffsetDays         int32
+	DeletionWarningOffsetDays int32
 	ExtraRecipients           []string
 	FailingSince              *time.Time
 	ConsecutiveFailures       int32
@@ -730,7 +708,7 @@ type RotationBinding struct {
 	RotationWriteNowUsedBy    *uuid.UUID
 	RotationWriteNowForced    bool
 	RotationLeaseSecs         int32
-	GracePeriodDays           *int32
+	GracePeriodDays           int32
 }
 
 type RotationPendingClientSecret struct {

@@ -85,7 +85,7 @@ func TestRegisteredVaultDecidesTheVaultsConnection(t *testing.T) {
 	// A new Key Vault secret name on it is pre-checked, and rotated, with
 	// its connection too.
 	put := func(req api.UpdateRotationBindingRequest, name string) *response {
-		req.KeyVaultSecretName = name
+		req.KeyVaultSecretName, req.Schedule = name, b.Schedule
 		return h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), req)
 	}
 	onVault := api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id}
@@ -212,7 +212,7 @@ func TestRegisteredVaultChangedDuringRotation(t *testing.T) {
 	h.hooks.beforeSetSecret = func() {
 		h.hooks.beforeSetSecret = nil
 		res := h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id),
-			api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: b.KeyVaultSecretName})
+			api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: b.KeyVaultSecretName, Schedule: b.Schedule})
 		wantStatus(t, res, http.StatusOK)
 	}
 	if err := o.rotateNow(b.Id); err != nil {

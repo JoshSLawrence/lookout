@@ -47,8 +47,9 @@ func (sc *summaryScene) appsWithBindings(team *uuid.UUID, states ...string) int 
 // active: neither Broken, failing nor paused.
 func (sc *summaryScene) addActiveBinding(appID uuid.UUID, name string) {
 	sc.h.t.Helper()
-	sc.h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name)
-		VALUES ($1, $2, 'https://contoso-payments.vault.azure.net/', $3)`, sc.orgID, appID, name)
+	sc.h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		VALUES ($1, $2, 'https://contoso-payments.vault.azure.net/', $3, 180, 40, 30, 15, 0)`, sc.orgID, appID, name)
 }
 
 // seedAttention gives the scene something of every kind the filters keep
@@ -281,7 +282,7 @@ func TestRotatingAndSupersededCounts(t *testing.T) {
 				t.Errorf("%s, %q: %+v, want %d rotating and %d superseded", when, scope.query, s, rotating*scope.scale, superseded*scope.scale)
 			}
 			due, err := q.ListUpcomingRotations(t.Context(), dbq.ListUpcomingRotationsParams{
-				OrganizationID: sc.orgID, TeamID: scope.team, Until: now.AddDate(0, 0, 30), BuiltinThresholdDays: 30, MaxRows: 10,
+				OrganizationID: sc.orgID, TeamID: scope.team, Until: now.AddDate(0, 0, 30), MaxRows: 10,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -321,17 +322,14 @@ func TestRotatingAndSupersededCounts(t *testing.T) {
 	current(now.Add(-time.Hour))
 	check("overdue", 1, 1)
 
-	// The binding's own threshold, then a Locked Organization default over
-	// it.
+	// The binding's own threshold, whatever the Organization Locks.
 	current(now.AddDate(0, 0, 30).Add(90 * 24 * time.Hour))
 	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 90 WHERE id = $1`, sc.binding.Id)
 	check("its own threshold", 1, 1)
 	d := h.defaults(o.avery, "contoso")
 	d.RotationThreshold = api.DaysDefault{Days: 20, Locked: true}
 	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
-	// Locking it clears the override; as if it raced.
-	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 90 WHERE id = $1`, sc.binding.Id)
-	check("a Locked default", 0, 1)
+	check("a Locked default", 1, 1)
 
 	// Broken and paused bindings don't rotate; the superseded client secret
 	// works on.

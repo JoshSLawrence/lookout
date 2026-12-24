@@ -380,7 +380,7 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", func(to *orgFixture) any {
 		return api.CreateRotationBindingRequest{
 			ClientSecretId: new(to.clientSecretID), VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked",
-			AdoptCurrentValue: new(true),
+			AdoptCurrentValue: new(true), Schedule: lockedSchedule(),
 		}
 	}).with(func(from, to *orgFixture) []attack {
 		// Your own app registration doesn't reach another Organization's
@@ -390,7 +390,7 @@ var isolationEndpoints = []isolationEndpoint{
 				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings",
 				body: api.CreateRotationBindingRequest{
 					ClientSecretId: new(to.clientSecretID), VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked",
-					AdoptCurrentValue: new(true),
+					AdoptCurrentValue: new(true), Schedule: lockedSchedule(),
 				},
 				want: []int{http.StatusNotFound, http.StatusForbidden},
 			},
@@ -399,6 +399,7 @@ var isolationEndpoints = []isolationEndpoint{
 				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings",
 				body: api.CreateRotationBindingRequest{
 					ClientSecretId: new(from.clientSecretID), RegisteredVaultId: &to.vaultID, KeyVaultSecretName: "hijacked", AdoptCurrentValue: new(true),
+					Schedule: lockedSchedule(),
 				},
 				want: []int{http.StatusForbidden},
 			},
@@ -408,6 +409,7 @@ var isolationEndpoints = []isolationEndpoint{
 				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + to.appRegistrationID.String() + "/bindings",
 				body: api.CreateRotationBindingRequest{
 					StartFrom: new(api.New), VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked",
+					Schedule: lockedSchedule(),
 				},
 				want: []int{http.StatusNotFound},
 			},
@@ -424,17 +426,17 @@ var isolationEndpoints = []isolationEndpoint{
 		}
 	}),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", func(*orgFixture) any {
-		return api.UpdateRotationBindingRequest{VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked"}
+		return api.UpdateRotationBindingRequest{VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked", Schedule: lockedSchedule()}
 	}).with(func(from, to *orgFixture) []attack {
 		// Nor does it reach another Organization's binding.
 		return []attack{{
 			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String(),
-			body: api.UpdateRotationBindingRequest{VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked"},
+			body: api.UpdateRotationBindingRequest{VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked", Schedule: lockedSchedule()},
 			want: []int{http.StatusNotFound, http.StatusForbidden},
 		}, {
 			// Nor does your own move to its Registered vault.
 			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + from.bindingID.String(),
-			body: api.UpdateRotationBindingRequest{RegisteredVaultId: &to.vaultID, KeyVaultSecretName: from.keyVaultSecretID},
+			body: api.UpdateRotationBindingRequest{RegisteredVaultId: &to.vaultID, KeyVaultSecretName: from.keyVaultSecretID, Schedule: lockedSchedule()},
 			want: []int{http.StatusForbidden},
 		}}
 	}),
@@ -641,7 +643,6 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.OrganizationTimeZone{TimeZone: "Asia/Tokyo"}
 	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", nil),
-	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", func(*orgFixture) any {
 		return api.SetTeamRotationDefaultsRequest{Own: api.TeamDefaultValues{RotationThresholdDays: new(21)}}
 	}).with(func(from, to *orgFixture) []attack {
@@ -780,7 +781,7 @@ var isolationEndpoints = []isolationEndpoint{
 		// so a write would show.
 		d := builtinDefaults()
 		d.Lifetime.MaxDays = 365
-		d.RotationThreshold = api.DaysDefault{Days: 21, Locked: true}
+		d.RotationThreshold = api.DaysDefault{Days: lockedSchedule().RotationThresholdDays, Locked: true}
 		d.SyncIntervalSeconds = 45
 		return d
 	}).with(func(from, _ *orgFixture) []attack {
@@ -980,6 +981,15 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 	}}
 }
 
+// lockedSchedule is a Rotation schedule both Organizations' defaults allow: they
+// lock the Heads-up email to its value at first, and the rotation once an attack
+// has saved its attacker's own defaults. So a refusal is never for its values.
+func lockedSchedule() api.RotationSchedule {
+	s := builtinSchedule()
+	s.HeadsUpOffsetDays, s.RotationThresholdDays = 77, 21
+	return s
+}
+
 // orgFixture is one Organization in the isolation test, with an Organization
 // admin, a member who isn't, a pending Invitation, a Team that both own, an
 // Entra tenant whose app registration the Team claims and another it has a
@@ -1155,7 +1165,7 @@ func TestOrganizationIsolation(t *testing.T) {
 	// change.
 	for _, f := range []*orgFixture{alpha, bravo} {
 		d := builtinDefaults()
-		d.HeadsUpOffset = api.DaysDefault{Days: 77, Locked: true}
+		d.HeadsUpOffset = api.DaysDefault{Days: lockedSchedule().HeadsUpOffsetDays, Locked: true}
 		wantStatus(t, h.setDefaults(f.admin, f.slug, d), http.StatusOK)
 	}
 
@@ -1230,7 +1240,7 @@ func TestOrganizationIsolation(t *testing.T) {
 		f.keyVaultSecretID = f.slug + "-isolated-client-secret"
 		res := h.call(f.admin, http.MethodPost, claimPath+app.Id.String()+"/bindings", api.CreateRotationBindingRequest{
 			ClientSecretId: new(f.clientSecretID), VaultUri: new(f.vaultURI), KeyVaultSecretName: f.keyVaultSecretID,
-			Note: new(f.noteText()),
+			Note: new(f.noteText()), Schedule: lockedSchedule(),
 		})
 		wantStatus(t, res, http.StatusCreated)
 		f.bindingID = decode[api.RotationBinding](t, res).Id

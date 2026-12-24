@@ -26,7 +26,7 @@ func (o *bindingsOrg) setGracePeriod(days int, locked bool) {
 
 // TestCleanupWaitsForTheGracePeriod covers the Grace period: cleanup leaves
 // an expired superseded client secret in Entra until it has passed, by the
-// value in force at each run, so lowering it takes effect at the next one.
+// binding's value at each run, so lowering it takes effect at the next one.
 func TestCleanupWaitsForTheGracePeriod(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -36,7 +36,13 @@ func TestCleanupWaitsForTheGracePeriod(t *testing.T) {
 	if ci.CleanupAt == nil || !ci.CleanupAt.Equal(*ci.EndAt) || b.CurrentClientSecret.CleanupAt != nil {
 		t.Errorf("with no Grace period: superseded %+v, current %+v", ci, b.CurrentClientSecret)
 	}
-	o.setGracePeriod(3, false)
+	setGracePeriod := func(n int) {
+		t.Helper()
+		wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.build.Id, b.Id), api.UpdateRotationBindingRequest{
+			VaultUri: &b.VaultUri, KeyVaultSecretName: b.KeyVaultSecretName, Schedule: days{GracePeriod: &n}.in(b.Schedule),
+		}), http.StatusOK)
+	}
+	setGracePeriod(3)
 	end := *ci.EndAt
 	want := end.Add(3 * day)
 	if got := o.binding(o.build.Id, b.Id).SupersededClientSecrets[0]; got.CleanupAt == nil || !got.CleanupAt.Equal(want) || !got.EndAt.Equal(end) {
@@ -67,7 +73,7 @@ func TestCleanupWaitsForTheGracePeriod(t *testing.T) {
 	t.Cleanup(func() { h.rotator.Now = time.Now })
 	clean(end.Add(2*day), 0)
 	clean(want.Add(-time.Minute), 0)
-	o.setGracePeriod(1, false)
+	setGracePeriod(1)
 	clean(end.Add(2*day), 1)
 
 	if body := flatText(lastMail(h, "Deleted: a superseded client secret of Contoso Build Pipeline")); !strings.Contains(body,
@@ -82,7 +88,7 @@ func TestForcedCleanupIgnoresTheGracePeriod(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
-	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{Overrides: &api.BindingOverrides{GracePeriodDays: new(7)}})
+	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{Schedule: days{GracePeriod: new(7)}.in(builtinSchedule())})
 	old := b.SupersededClientSecrets[0]
 	at := old.EndAt.Add(day)
 	h.rotator.Now = func() time.Time { return at }
@@ -108,8 +114,8 @@ func TestDeletionWarningSaysBothDates(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
-	b := o.adoptHRPortal()
 	o.setGracePeriod(3, false)
+	b := o.adoptHRPortal()
 	key, end := b.CurrentClientSecret.KeyId, *b.CurrentClientSecret.EndAt
 	clock := h.useClock()
 	clock.Set(end.Add(-29 * day))
@@ -133,40 +139,31 @@ func TestDeletionWarningSaysBothDates(t *testing.T) {
 	}
 }
 
-// TestGracePeriodAtEveryLevel covers the Grace period as a Team's default
-// and a binding's own value: what a transfer to a Team that Locks it
-// changes, and what an Organization Lock clears and records.
+// TestGracePeriodAtEveryLevel covers the Grace period as a Team's default,
+// which a new binding starts with, and as a binding's own value: a transfer
+// to a Team that Locks another and an Organization Lock leave it, and the
+// Lock clears and records the Teams'.
 func TestGracePeriodAtEveryLevel(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{GracePeriodDays: new(2)}), http.StatusOK)
 	b := o.adoptHRPortal()
-	if !sameValue(b.Sources.GracePeriodDays, value(2, api.SourceTeam)) {
-		t.Errorf("a new binding's Grace period = %s", valueString(b.Sources.GracePeriodDays))
+	if b.Schedule.GracePeriodDays != 2 || b.Defaults.GracePeriodDays != (api.BindingDefault{Days: 2}) {
+		t.Errorf("a new binding's Grace period = %d, %+v", b.Schedule.GracePeriodDays, b.Defaults.GracePeriodDays)
 	}
-	res := h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-		VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName, Overrides: &api.BindingOverrides{GracePeriodDays: new(5)},
-	})
-	wantStatus(t, res, http.StatusOK)
-	if b = decode[api.RotationBinding](t, res); b.Effective == nil || b.Effective.GracePeriodDays != 5 || *b.Overrides.GracePeriodDays != 5 {
-		t.Errorf("a binding with its own = %+v, %+v", b.Effective, b.Overrides)
-	}
+	own := days{GracePeriod: new(5)}.in(b.Schedule)
+	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{VaultUri: &b.VaultUri, Schedule: own}), http.StatusOK)
 
-	// Operations Locks its own, 0, so a transfer clears the binding's.
+	// Operations Locks its own, 0, and a transfer still keeps the binding's.
 	wantStatus(t, h.call(o.dana, http.MethodPut, teamDefaultsPath(o.ops.Id), api.SetTeamRotationDefaultsRequest{
 		Own: api.TeamDefaultValues{GracePeriodDays: new(0)}, Locked: &api.TeamDefaultLocks{GracePeriodDays: true},
 	}), http.StatusOK)
 	p := o.transferPreview(o.avery, o.hr.Id, o.ops.Id)
-	if len(p.Bindings) != 1 || len(p.Bindings[0].Changes) != 1 {
-		t.Fatalf("transfer preview: %+v", p.Bindings)
-	}
-	if c := p.Bindings[0].Changes[0]; c.Value != api.TransferValueGracePeriod || c.From.Days != 5 || c.To.Days != 0 || !c.OwnValueCleared {
-		t.Errorf("a transfer changes %+v", c)
-	}
 	wantStatus(t, o.transfer(o.avery, o.hr.Id, o.ops.Id, p.Fingerprint), http.StatusOK)
-	if got := o.binding(o.hr.Id, b.Id); got.Overrides.GracePeriodDays != nil || !sameValue(got.Sources.GracePeriodDays, value(0, api.SourceTeam, api.LockedByTeam)) {
-		t.Errorf("after the transfer: %+v, %s", got.Overrides, valueString(got.Sources.GracePeriodDays))
+	got := o.binding(o.hr.Id, b.Id)
+	if x := got.Defaults.GracePeriodDays; got.Schedule != own || x.Days != 0 || x.LockedBy == nil || *x.LockedBy != api.BindingDefaultLockedByTeam {
+		t.Errorf("after the transfer: %+v, and a new one's %+v", got.Schedule, x)
 	}
 
 	// The Organization Locks it: both Teams' go, and the audit log says so.
@@ -176,8 +173,9 @@ func TestGracePeriodAtEveryLevel(t *testing.T) {
 			t.Errorf("Team %s keeps its Grace period", team)
 		}
 	}
-	if got := o.binding(o.hr.Id, b.Id); !sameValue(got.Sources.GracePeriodDays, value(3, api.SourceOrganization, api.LockedByOrganization)) {
-		t.Errorf("under the Organization's Lock: %s", valueString(got.Sources.GracePeriodDays))
+	got = o.binding(o.hr.Id, b.Id)
+	if x := got.Defaults.GracePeriodDays; got.Schedule != own || x.Days != 3 || x.LockedBy == nil || *x.LockedBy != api.BindingDefaultLockedByOrganization {
+		t.Errorf("under the Organization's Lock: %+v, and a new one's %+v", got.Schedule, x)
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'organization_defaults.changed'
 		AND details->'from'->'gracePeriod' = '{"days": 0, "locked": false}' AND details->'to'->'gracePeriod' = '{"days": 3, "locked": true}'
@@ -216,7 +214,7 @@ func TestGracePeriodMigration(t *testing.T) {
 	if own := o.teamDefaults(o.blake, o.payments.Id); own.Own.GracePeriodDays != nil || own.Locked.GracePeriodDays || *own.Own.DeletionWarningOffsetDays != 10 {
 		t.Errorf("migrated up, the Team's defaults are %+v", own)
 	}
-	if got := o.binding(o.hr.Id, b.Id).Sources.GracePeriodDays; !sameValue(got, value(0, api.SourceOrganization)) {
-		t.Errorf("migrated up, the binding's Grace period = %s", valueString(got))
+	if got := o.binding(o.hr.Id, b.Id).Schedule; got != (days{GracePeriod: new(0)}.in(b.Schedule)) {
+		t.Errorf("migrated up, the binding's schedule = %+v, want a Grace period of 0 and nothing else changed", got)
 	}
 }

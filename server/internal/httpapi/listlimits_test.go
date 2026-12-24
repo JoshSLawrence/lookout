@@ -86,9 +86,7 @@ var unpagedLists = map[string]unpaged{
 		why: "the client secrets one app registration's own rotation replaced, until they expire"},
 	"getAppRegistration bindings":             {kind: small, why: "one app registration's Rotation bindings, at most one a client secret"},
 	"previewAppRegistrationTransfer bindings": {kind: small, why: "one app registration's Rotation bindings, as getAppRegistration lists them"},
-	"previewAppRegistrationTransfer blocked":  {kind: small, why: "some of one app registration's Rotation bindings"},
 	"previewTransferRequest bindings":         {kind: small, why: "one app registration's Rotation bindings, as getAppRegistration lists them"},
-	"previewTransferRequest blocked":          {kind: small, why: "some of one app registration's Rotation bindings"},
 	"getAppRegistration clientSecretNotes":    {kind: small, why: "the Notes on one app registration's client secrets"},
 	"getRotationBinding supersededClientSecrets": {kind: small,
 		why: "the client secrets one Rotation binding replaced, until they expire"},
@@ -122,16 +120,8 @@ var unpagedLists = map[string]unpaged{
 		why: "grows with the Teams whose default Key Vault one vault is, a row a Team; Teams are few"},
 	"getKeyVaultSettings teamDefaultVaultUris": {kind: accepted,
 		why: "grows with the Teams whose default Key Vault is an unregistered vault, a row a Team; Teams are few"},
-	"listRotationOverrides overrides": {kind: accepted,
-		why: "grows with the Organization's Rotation bindings that set a value for themselves, which the Defaults page lists " +
-			"before a Lock clears them; few bindings override a default"},
 	"listRotationOverrides teamDefaults": {kind: accepted,
 		why: "grows with the Teams that set a value for their Rotation bindings, a row a Team and value; Teams are few"},
-	"listTeamRotationOverrides overrides": {kind: accepted,
-		why: "grows with one Team's Rotation bindings that set a value for themselves, which its Rotation defaults list " +
-			"before a Lock clears them; few of a Team's bindings override a default"},
-	"listTeamRotationOverrides bindingVaults": {kind: accepted,
-		why: "grows with the vaults one Team's Rotation bindings write to, that a Lock would move; a Team uses few vaults"},
 }
 
 // TestListEndpointsTakeALimit is the guard: each GET's answer in

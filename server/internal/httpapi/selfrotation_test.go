@@ -227,6 +227,7 @@ func TestEntraConnectionSelfRotation(t *testing.T) {
 	}
 	wantError(t, h.call(o.avery, http.MethodPost, appPath(a.Id)+"/bindings", api.CreateRotationBindingRequest{
 		ClientSecretId: new(a.ClientSecrets[0].Id), VaultUri: new(testVault), KeyVaultSecretName: "lookout-connection",
+		Schedule: builtinSchedule(),
 	}), http.StatusConflict, "connection_app_registration")
 	if got := h.mailTo("Rotated: the Entra connection of Contoso"); !slices.Equal(got, []string{"avery@contoso.example"}) {
 		t.Fatalf("Rotated went to %v, want the Organization admin only", got)

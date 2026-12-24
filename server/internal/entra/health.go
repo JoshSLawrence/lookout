@@ -381,12 +381,8 @@ type rotations struct {
 
 // useOf is what uses an Entra tenant's Entra connection.
 func useOf(ctx context.Context, q *dbq.Queries, org, tenantID uuid.UUID) (vaulthealth.EntraUse, rotations, error) {
-	threshold, err := builtinThresholdDays()
-	if err != nil {
-		return vaulthealth.EntraUse{}, rotations{}, err
-	}
 	row, err := q.CountRotationsUsingEntraConnection(ctx, dbq.CountRotationsUsingEntraConnectionParams{
-		OrganizationID: org, TenantID: tenantID, BuiltinThresholdDays: threshold,
+		OrganizationID: org, TenantID: tenantID,
 	})
 	if err != nil {
 		return vaulthealth.EntraUse{}, rotations{}, fmt.Errorf("count the Rotation bindings: %w", err)

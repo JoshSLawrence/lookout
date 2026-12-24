@@ -213,6 +213,15 @@ export const fakeContosoCustomers = {
   clientSecret: "fake-contoso-customers-connection-secret",
 };
 
+/** The five values of a new Rotation binding with nothing set in the Organization, for one made through the API. */
+export const builtInSchedule = {
+  lifetimeDays: 180,
+  headsUpOffsetDays: 40,
+  rotationThresholdDays: 30,
+  deletionWarningOffsetDays: 15,
+  gracePeriodDays: 0,
+};
+
 /** Creates a Team in the Organization open in page, and opens it. Returns its path. */
 export async function createTeam(page: Page, name: string) {
   await orgTab(page, "Teams").click();

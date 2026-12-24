@@ -1,0 +1,2434 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Defaults never break bindings: mockup</title>
+    <style>
+      /* Token values copied from docs/design/direction.md §2.1 (Tidewater), light and dark. */
+      :root {
+        --bg: #f3f5f4;
+        --surface: #ffffff;
+        --surface-2: #eef1f0;
+        --surface-3: #e3e8e6;
+        --border: #dde3e0;
+        --border-strong: #c3ccc8;
+        --fg: #14201d;
+        --fg-2: #4a5753;
+        --fg-3: #62706b;
+        --accent: #0e5f7d;
+        --accent-fg: #ffffff;
+        --accent-hover: #0a4a63;
+        --accent-soft: #dceef6;
+        --accent-soft-fg: #0b4f69;
+        --link: #0c5673;
+        --ring: #1d8fb8;
+        --danger: #a61b26;
+        --danger-soft: #fde5e2;
+        --danger-soft-fg: #7d121b;
+        --warning-soft: #fbeebb;
+        --warning-soft-fg: #8a5700;
+        --success-soft: #dff3e6;
+        --success-soft-fg: #136a45;
+        --info-soft: #ebe9fb;
+        --info-soft-fg: #4a3fa8;
+        --neutral-soft: #eaeeec;
+        --neutral-soft-fg: #3f4b47;
+        --scrim: rgba(20, 32, 29, 0.45);
+        --shadow-sm: 0 1px 2px rgba(20, 32, 29, 0.06);
+        --shadow-md: 0 4px 12px -2px rgba(20, 32, 29, 0.1), 0 1px 3px rgba(20, 32, 29, 0.06);
+        --shadow-lg: 0 20px 40px -12px rgba(20, 32, 29, 0.25);
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --bg: #0c1211;
+        --surface: #141c1a;
+        --surface-2: #1b2523;
+        --surface-3: #24302d;
+        --border: #26322f;
+        --border-strong: #384743;
+        --fg: #e9efed;
+        --fg-2: #a7b4b0;
+        --fg-3: #84928d;
+        --accent: #19779b;
+        --accent-fg: #ffffff;
+        --accent-hover: #1b7da5;
+        --accent-soft: #0f2c3a;
+        --accent-soft-fg: #8fd3f0;
+        --link: #8fd3f0;
+        --ring: #5bbbe3;
+        --danger: #f47a72;
+        --danger-soft: #3d1512;
+        --danger-soft-fg: #f99aa0;
+        --warning-soft: #3a2c05;
+        --warning-soft-fg: #f7d154;
+        --success-soft: #17301a;
+        --success-soft-fg: #9ade8f;
+        --info-soft: #231f4d;
+        --info-soft-fg: #bcb4fa;
+        --neutral-soft: #24302d;
+        --neutral-soft-fg: #cfd8d5;
+        --scrim: rgba(0, 0, 0, 0.6);
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+        --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+        --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          14px/21px "Inter Variable",
+          Inter,
+          ui-sans-serif,
+          system-ui,
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 24px 32px 96px;
+      }
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 22px;
+        line-height: 28px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .mono {
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-size: 0.86em;
+      }
+      .num {
+        font-variant-numeric: tabular-nums;
+      }
+      a.link,
+      button.link {
+        color: var(--link);
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 2px;
+        font: inherit;
+        background: none;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+      }
+      a.link:hover,
+      button.link:hover {
+        text-decoration-thickness: 2px;
+      }
+      a.data {
+        color: var(--fg);
+        font-weight: 500;
+        text-decoration: underline;
+        text-decoration-color: var(--fg-3);
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+      }
+      a.data:hover {
+        color: var(--link);
+        text-decoration-color: var(--link);
+        text-decoration-thickness: 2px;
+      }
+      :focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+      }
+      svg.i {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.6;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      svg.i.s12 {
+        width: 12px;
+        height: 12px;
+        vertical-align: -1.5px;
+      }
+
+      /* The mockup's own chrome: not part of Lookout. */
+      .top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      .lede {
+        color: var(--fg-2);
+        font-size: 13px;
+        line-height: 19px;
+        max-width: 76ch;
+        margin-top: 6px;
+      }
+      .rule {
+        margin-top: 16px;
+        border-left: 3px solid var(--accent);
+        padding: 2px 0 2px 14px;
+        max-width: 78ch;
+        font-size: 15px;
+        line-height: 23px;
+      }
+      .seg {
+        display: inline-flex;
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      .seg button {
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        height: 30px;
+        padding: 0 12px;
+        border: 0;
+        background: var(--surface);
+        color: var(--fg-2);
+        cursor: pointer;
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--surface-3);
+        color: var(--fg);
+      }
+      .frame {
+        margin-top: 44px;
+      }
+      .frame > .tag {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .frame > .tag b {
+        font-size: 11px;
+        line-height: 16px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--accent-soft-fg);
+        background: var(--accent-soft);
+        border-radius: 999px;
+        padding: 2px 9px;
+      }
+      .frame > .tag h2 {
+        font-size: 15px;
+        line-height: 22px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .frame > .note {
+        color: var(--fg-2);
+        font-size: 13px;
+        line-height: 19px;
+        max-width: 78ch;
+        margin: 4px 0 12px;
+      }
+      .screen {
+        border: 1px dashed var(--border-strong);
+        border-radius: 14px;
+        padding: 24px;
+      }
+      .screen + .screen {
+        margin-top: 12px;
+      }
+      .screen > .cap {
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        color: var(--fg-3);
+        margin: -8px 0 14px;
+      }
+      .stage {
+        background: var(--scrim);
+        border-radius: 10px;
+        padding: 28px 16px;
+        display: flex;
+        justify-content: center;
+      }
+
+      /* Page header */
+      .ph {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px 24px;
+        flex-wrap: wrap;
+        margin-bottom: 20px;
+      }
+      .ph .above {
+        font-size: 13px;
+        line-height: 19px;
+        color: var(--fg-3);
+      }
+      .ph .above b {
+        font-weight: 500;
+        color: var(--fg);
+      }
+      .ph .titleline {
+        display: flex;
+        align-items: center;
+        gap: 6px 8px;
+        flex-wrap: wrap;
+      }
+      .ph .desc {
+        color: var(--fg-2);
+        font-size: 13px;
+        line-height: 19px;
+        max-width: 70ch;
+        margin-top: 4px;
+      }
+      .crumbs {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--fg-3);
+        margin-bottom: 14px;
+      }
+      .crumbs b {
+        color: var(--fg-2);
+        font-weight: 500;
+      }
+
+      /* Buttons */
+      .actions {
+        display: inline-flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .btn {
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--fg);
+        cursor: pointer;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        text-decoration: none;
+      }
+      .btn:hover {
+        background: var(--surface-2);
+      }
+      .btn.sm {
+        height: 28px;
+        padding: 0 10px;
+        font-size: 12.5px;
+      }
+      .btn.xs {
+        height: 24px;
+        padding: 0 8px;
+        font-size: 12px;
+      }
+      .btn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-fg);
+      }
+      .btn.primary:hover {
+        background: var(--accent-hover);
+      }
+      .btn.ghost {
+        border-color: transparent;
+        background: none;
+        color: var(--fg-2);
+      }
+      .btn.ghost:hover {
+        background: var(--surface-2);
+      }
+      .btn[disabled] {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      /* Pills */
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        background: var(--neutral-soft);
+        color: var(--neutral-soft-fg);
+      }
+      .pill.dot::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      .pill.success {
+        background: var(--success-soft);
+        color: var(--success-soft-fg);
+      }
+      .pill.warning {
+        background: var(--warning-soft);
+        color: var(--warning-soft-fg);
+      }
+      .pill.danger {
+        background: var(--danger-soft);
+        color: var(--danger-soft-fg);
+      }
+      .pill.outline {
+        background: none;
+        color: var(--fg-2);
+        box-shadow: inset 0 0 0 1px var(--border-strong);
+      }
+      .pills {
+        display: flex;
+        gap: 4px 6px;
+        flex-wrap: wrap;
+      }
+
+      /* Cards and settings */
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--shadow-sm);
+        container-type: inline-size;
+      }
+      .card + .card {
+        margin-top: 16px;
+      }
+      .card > .cb {
+        padding: 18px;
+      }
+      .card h3 {
+        font-size: 14px;
+        line-height: 20px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .card .cdesc {
+        color: var(--fg-2);
+        font-size: 13px;
+        line-height: 19px;
+        margin: 2px 0 16px;
+      }
+      .card > .cf {
+        border-top: 1px solid var(--border);
+        background: var(--surface-2);
+        border-radius: 0 0 13px 13px;
+        padding: 10px 18px;
+        font-size: 13px;
+        line-height: 19px;
+        color: var(--fg-2);
+      }
+      .card > .cf b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .setting {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 76px;
+        column-gap: 16px;
+        border-top: 1px solid var(--border);
+        padding: 14px 0;
+      }
+      .setting.nolock {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .setting:last-child {
+        padding-bottom: 0;
+      }
+      .setting .body {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+      .setting .name {
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        color: var(--fg-2);
+      }
+      .mark {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--fg);
+        margin-right: 6px;
+        vertical-align: 1px;
+      }
+      .notsaved {
+        font-weight: 400;
+        color: var(--fg-3);
+      }
+      .control {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+      }
+      .control .unit {
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      input.days,
+      input.text {
+        font: inherit;
+        height: 34px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--fg);
+        padding: 0 10px;
+      }
+      input.days {
+        width: 76px;
+        font-variant-numeric: tabular-nums;
+      }
+      input.text {
+        width: 100%;
+      }
+      input:disabled {
+        background: var(--surface-2);
+        color: var(--fg-2);
+      }
+      input::placeholder {
+        color: var(--fg-3);
+      }
+      .help {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--fg-3);
+      }
+      .help.src {
+        color: var(--fg-2);
+      }
+      /* The mockup's own caption inside a card. */
+      .which {
+        font-size: 11px;
+        line-height: 16px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--fg-3);
+        margin-bottom: 4px;
+      }
+      .lockcol {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        padding-top: 27px;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--fg-2);
+      }
+      .lockcol input,
+      .box {
+        width: 16px;
+        height: 16px;
+        margin: 0;
+        accent-color: var(--accent);
+      }
+      .nested {
+        margin-top: 8px;
+        border-radius: 6px;
+        background: var(--surface-2);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .nested input.days {
+        background: var(--surface);
+      }
+      @container (max-width: 420px) {
+        .setting {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .lockcol {
+          padding-top: 6px;
+        }
+      }
+
+      /* Rotation schedule: the existing control, drawn still. */
+      .sched {
+        position: relative;
+        height: 70px;
+        margin: 4px 8px 6px;
+      }
+      .sched.dated {
+        height: 92px;
+        padding-top: 22px;
+      }
+      .sched .track {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 6px;
+        height: 3px;
+        border-radius: 2px;
+        background: var(--border-strong);
+      }
+      .sched.dated .track {
+        top: 28px;
+      }
+      .sched .track i {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        background: var(--accent);
+      }
+      .sched .brk {
+        position: absolute;
+        top: -5px;
+        left: 5%;
+        width: 12px;
+        height: 13px;
+        background: var(--surface);
+      }
+      .sched .brk::before,
+      .sched .brk::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        width: 2px;
+        height: 13px;
+        background: var(--border-strong);
+        transform: skewX(-20deg);
+      }
+      .sched .brk::before {
+        left: 2px;
+      }
+      .sched .brk::after {
+        left: 8px;
+      }
+      .sched .pt {
+        position: absolute;
+        top: 0;
+        width: 14px;
+        height: 14px;
+        margin-left: -7px;
+        border-radius: 50%;
+        box-shadow: 0 0 0 3px var(--surface);
+        background: var(--fg-3);
+      }
+      .sched.dated .pt {
+        top: 22px;
+      }
+      .sched .pt.end {
+        background: var(--fg);
+      }
+      .sched .pt.rot {
+        background: var(--accent);
+      }
+      .sched .pt.hollow {
+        background: var(--surface);
+        border: 2.5px solid var(--fg-3);
+      }
+      .sched .pt.rot.hollow {
+        border-color: var(--accent);
+      }
+      .sched .lb {
+        position: absolute;
+        top: 24px;
+        transform: translateX(-50%);
+        text-align: center;
+        font-size: 12px;
+        line-height: 16px;
+        white-space: nowrap;
+        color: var(--fg-2);
+      }
+      .sched.dated .lb {
+        top: 46px;
+      }
+      .sched .lb b {
+        display: block;
+        font-weight: 600;
+        color: var(--fg);
+      }
+      .sched .lb.first {
+        transform: none;
+        text-align: left;
+        margin-left: -7px;
+      }
+      .sched .lb.last {
+        transform: translateX(-100%);
+        text-align: right;
+        margin-left: 7px;
+      }
+      .sched .today {
+        position: absolute;
+        top: 0;
+        transform: translateX(-50%);
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 600;
+      }
+      .sched .today::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 17px;
+        width: 1px;
+        height: 22px;
+        background: var(--fg);
+      }
+      .sched .short {
+        display: none;
+      }
+      /* A name that would cover its neighbour sits a row lower, at any width. */
+      .sched.tworows {
+        height: 108px;
+      }
+      .sched.dated.tworows {
+        height: 130px;
+      }
+      .sched .lb.drop {
+        top: 62px;
+      }
+      .sched.dated .lb.drop {
+        top: 84px;
+      }
+      @container (max-width: 560px) {
+        .sched {
+          height: 108px;
+        }
+        .sched.dated {
+          height: 130px;
+        }
+        .sched .lb.low {
+          top: 62px;
+        }
+        .sched.dated .lb.low {
+          top: 84px;
+        }
+        .sched .long {
+          display: none;
+        }
+        .sched .short {
+          display: inline;
+        }
+      }
+      .overlap {
+        font-size: 13px;
+        line-height: 19px;
+        color: var(--fg-2);
+        margin: 0 0 14px;
+      }
+      .overlap b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      /* Callouts */
+      .callout {
+        display: flex;
+        gap: 10px;
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 13px;
+        line-height: 19px;
+        background: var(--info-soft);
+        color: var(--info-soft-fg);
+      }
+      .callout svg {
+        margin-top: 1.5px;
+      }
+      .callout b {
+        font-weight: 600;
+      }
+      .callout.warning {
+        background: var(--warning-soft);
+        color: var(--warning-soft-fg);
+      }
+      .callout.danger {
+        background: var(--danger-soft);
+        color: var(--danger-soft-fg);
+      }
+      .callout .link {
+        color: inherit;
+      }
+      .callout ul {
+        margin: 4px 0 0;
+        padding-left: 18px;
+      }
+      .stack > * + * {
+        margin-top: 12px;
+      }
+
+      /* Tables */
+      .status {
+        min-height: 40px;
+        display: flex;
+        align-items: center;
+        gap: 6px 12px;
+        flex-wrap: wrap;
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      .status b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .selbar {
+        min-height: 40px;
+        display: flex;
+        align-items: center;
+        gap: 6px 12px;
+        flex-wrap: wrap;
+        font-size: 13px;
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        padding: 5px 10px;
+        margin-bottom: 6px;
+      }
+      .selbar b {
+        font-weight: 600;
+      }
+      .selbar .grow {
+        flex: 1;
+        min-width: 0;
+        color: var(--fg-2);
+      }
+      .tablewrap {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--shadow-sm);
+        overflow: hidden;
+        container-type: inline-size;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th {
+        text-align: left;
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        color: var(--fg-3);
+        background: var(--surface-2);
+        padding: 9px 10px;
+        white-space: nowrap;
+      }
+      td {
+        padding: 9px 10px;
+        border-top: 1px solid var(--border);
+        vertical-align: top;
+      }
+      tr.sel {
+        background: var(--surface-2);
+      }
+      td.boxcell,
+      th.boxcell {
+        width: 40px;
+        padding-right: 0;
+      }
+      td.act {
+        text-align: right;
+        white-space: nowrap;
+      }
+      .sub {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--fg-2);
+      }
+      .sub.dim {
+        color: var(--fg-3);
+      }
+      .sub.bad {
+        color: var(--danger);
+      }
+      .vault {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--fg-2);
+      }
+      .chg {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        font-size: 13px;
+        line-height: 19px;
+      }
+      .chg li span {
+        color: var(--fg-2);
+      }
+      .more td {
+        text-align: center;
+        font-size: 12px;
+        color: var(--fg-3);
+        border-top-style: dashed;
+      }
+      .foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 16px;
+        flex-wrap: wrap;
+        margin-top: 10px;
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      .foot b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .foot label {
+        font-size: 12px;
+        color: var(--fg-3);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      select {
+        font: inherit;
+        font-size: 12px;
+        height: 26px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--fg);
+        padding: 0 6px;
+      }
+      .filters {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        align-items: center;
+        margin-bottom: 4px;
+      }
+      .search {
+        position: relative;
+        flex: 0 1 320px;
+        min-width: 200px;
+      }
+      .search svg {
+        position: absolute;
+        left: 10px;
+        top: 9px;
+        color: var(--fg-3);
+      }
+      .search input {
+        padding-left: 32px;
+      }
+      .chipbtn {
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 500;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--fg-2);
+        cursor: pointer;
+      }
+      .chipbtn[aria-pressed="true"] {
+        background: var(--accent-soft);
+        color: var(--accent-soft-fg);
+        border-color: transparent;
+      }
+      .under {
+        font-size: 13px;
+        line-height: 19px;
+        color: var(--fg-2);
+        margin-top: 10px;
+      }
+
+      /* Detail layout */
+      .detail {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 16px;
+        container-type: inline-size;
+      }
+      .detail > .cols {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 16px;
+      }
+      .detail > .cols > .card {
+        margin-top: 0;
+      }
+      @container (min-width: 860px) {
+        .detail > .cols {
+          grid-template-columns: minmax(0, 1fr) 320px;
+          align-items: start;
+        }
+      }
+      dl {
+        margin: 0;
+      }
+      dt {
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        color: var(--fg-3);
+        margin-top: 12px;
+      }
+      dt:first-child {
+        margin-top: 0;
+      }
+      dd {
+        margin: 2px 0 0;
+      }
+      dd .src {
+        color: var(--fg-3);
+      }
+      dd .now {
+        display: block;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--fg-2);
+      }
+
+      /* Dialog */
+      .dialog {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--shadow-lg);
+        padding: 20px;
+        width: 100%;
+        max-width: 560px;
+        container-type: inline-size;
+      }
+      .dialog h3 {
+        font-size: 15px;
+        line-height: 22px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .dialog h3 span {
+        display: block;
+        font-size: 13px;
+        line-height: 19px;
+        font-weight: 500;
+        color: var(--fg-2);
+        overflow-wrap: anywhere;
+      }
+      .dialog .para {
+        font-size: 13px;
+        line-height: 19px;
+        color: var(--fg-2);
+        margin: 10px 0 14px;
+      }
+      .dialog .para b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .dialog .dfoot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 18px;
+      }
+      .dialog table {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        border-collapse: separate;
+        border-spacing: 0;
+        overflow: hidden;
+      }
+      .dialog td:first-child,
+      .dialog th:first-child {
+        padding-left: 12px;
+      }
+      .field label {
+        display: block;
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        color: var(--fg-2);
+        margin-bottom: 4px;
+      }
+      .savebar {
+        display: flex;
+        align-items: center;
+        gap: 8px 12px;
+        flex-wrap: wrap;
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 14px;
+        box-shadow: var(--shadow-md);
+        padding: 10px 14px;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .savebar .grow {
+        flex: 1;
+        min-width: 120px;
+      }
+
+      /* A phone: 390px. */
+      @media (max-width: 640px) {
+        main {
+          padding: 16px 16px 72px;
+        }
+        .screen {
+          border-width: 1px 0 0;
+          border-radius: 0;
+          padding: 18px 0;
+        }
+        .screen + .screen {
+          margin-top: 0;
+        }
+        .dialog table.blocks td:first-child {
+          padding-left: 0;
+        }
+        .stage {
+          padding: 16px 8px;
+        }
+        .ph .actions {
+          width: 100%;
+        }
+        .search {
+          flex: 1 1 100%;
+        }
+        /* A table that would scroll shows each row as a block. */
+        table.blocks,
+        table.blocks tbody,
+        table.blocks tr,
+        table.blocks td {
+          display: block;
+        }
+        table.blocks thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+        table.blocks tr {
+          position: relative;
+          border-top: 1px solid var(--border);
+          padding: 10px 12px;
+        }
+        table.blocks tbody tr:first-child {
+          border-top: 0;
+        }
+        table.blocks td {
+          border: 0;
+          padding: 0;
+          margin-top: 6px;
+        }
+        table.blocks td:first-child {
+          margin-top: 0;
+        }
+        table.blocks.pick tr {
+          padding-left: 44px;
+        }
+        table.blocks td.boxcell {
+          position: absolute;
+          left: 12px;
+          top: 12px;
+          width: auto;
+        }
+        table.blocks.pick td.boxcell + td {
+          margin-top: 0;
+        }
+        table.blocks td.act {
+          position: absolute;
+          right: 8px;
+          top: 8px;
+          margin: 0;
+        }
+        table.blocks td.hasact {
+          padding-right: 40px;
+        }
+        table.blocks td[data-l]::before {
+          content: attr(data-l) ": ";
+          font-size: 12px;
+          color: var(--fg-3);
+        }
+        .foot {
+          flex-direction: column;
+          text-align: center;
+        }
+        .foot .btn {
+          width: 100%;
+          justify-content: center;
+        }
+      }
+
+      /* Added for the final spec. */
+      .card > .cf .s3 {
+        display: block;
+        margin-top: 4px;
+      }
+      .error {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--danger);
+      }
+      input[aria-invalid="true"] {
+        border-color: var(--danger);
+      }
+      .f13 {
+        font-size: 13px;
+      }
+      a.data.plain {
+        font-weight: 400;
+      }
+      input.teamf {
+        width: 160px;
+      }
+      .selectl {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--fg-2);
+      }
+      select.md {
+        height: 34px;
+        font-size: 13px;
+        max-width: 100%;
+      }
+      .tickl {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 500;
+      }
+      .tickl.nobox {
+        padding-left: 24px;
+        font-weight: 400;
+      }
+      table.ticks td {
+        vertical-align: middle;
+      }
+      table.ticks tr.same td {
+        color: var(--fg-3);
+      }
+      fieldset.fields {
+        border: 0;
+        padding: 0;
+        margin: 0 0 12px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 16px;
+      }
+      fieldset.fields legend {
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        color: var(--fg-2);
+        padding: 0;
+        margin-bottom: 8px;
+      }
+      fieldset.fields label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      ul.effects {
+        margin: 0 0 14px;
+        padding-left: 18px;
+        font-size: 13px;
+        line-height: 19px;
+        color: var(--fg-2);
+      }
+      ul.effects b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      ul.effects li + li {
+        margin-top: 4px;
+      }
+      ul.effects li.bad {
+        color: var(--danger);
+      }
+      .callout.success {
+        background: var(--success-soft);
+        color: var(--success-soft-fg);
+      }
+      .sub.warn {
+        color: var(--warning-soft-fg);
+      }
+      .empty {
+        border: 1px dashed var(--border-strong);
+        border-radius: 14px;
+        padding: 28px 16px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      .empty b {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--fg);
+      }
+      .empty .btn {
+        margin-top: 6px;
+      }
+      svg.i.big {
+        width: 24px;
+        height: 24px;
+        color: var(--fg-3);
+      }
+      .phonepick {
+        display: none;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      @media (max-width: 640px) {
+        /* The header row goes, so the box that selects the rows shown moves above the list. */
+        table.blocks thead {
+          display: none;
+        }
+        .phonepick {
+          display: inline-flex;
+        }
+        .status {
+          justify-content: space-between;
+        }
+        input.teamf {
+          flex: 1 1 120px;
+          width: auto;
+        }
+        fieldset.fields {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-info" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6.3" />
+        <path d="M8 7.3v3.6M8 5.1v.1" />
+      </symbol>
+      <symbol id="i-warn" viewBox="0 0 16 16">
+        <path d="M8 2.2 14.3 13H1.7L8 2.2zM8 6.6v3M8 11.2v.1" />
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 16 16">
+        <rect x="3.2" y="7.2" width="9.6" height="6.4" rx="1.4" />
+        <path d="M5.4 7.2V5.3a2.6 2.6 0 0 1 5.2 0v1.9" />
+      </symbol>
+      <symbol id="i-search" viewBox="0 0 16 16">
+        <circle cx="7" cy="7" r="4.4" />
+        <path d="m10.4 10.4 3.2 3.2" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 16 16">
+        <path d="m3.2 8.4 3 3 6.6-6.8" />
+      </symbol>
+    </svg>
+
+    <main>
+      <div class="top">
+        <div>
+          <h1>Defaults never break bindings</h1>
+          <p class="lede">
+            Mockup for <span class="mono">docs/design/proposals/defaults-grandfathering.md</span>, as approved on
+            24 Dec 2026. Seven frames, each a screen or a dialog as it reads. Placeholder names throughout. The
+            rotation schedule is the existing control, drawn still. A caption says which slice brings each part.
+          </p>
+        </div>
+        <div class="seg" role="group" aria-label="Theme">
+          <button type="button" data-theme-set="light">Light</button>
+          <button type="button" data-theme-set="dark">Dark</button>
+        </div>
+      </div>
+      <p class="rule">
+        A Rotation binding keeps the five values it was last saved with. Defaults fill in a new binding; changing
+        one changes no binding that exists. Only someone editing a binding, or updating it to the current
+        defaults, changes its values.
+      </p>
+
+      <!-- ───────────────────────── Frame 1 ───────────────────────── -->
+      <section class="frame" id="defaults">
+        <div class="tag">
+          <b>Frame 1</b>
+          <h2>Organization defaults</h2>
+        </div>
+        <p class="note">
+          As today, but for its one line, its footer, and what a save does: it never touches a Rotation binding.
+          The footer’s first sentence ships with slice 1. Its count and “Review them” arrive with slice 3. Last
+          week this Organization moved the Heads-up email from 40 to 60 days and the Rotation from 30 to 45.
+        </p>
+        <div class="screen">
+          <div class="crumbs">Contoso › <b>Defaults</b></div>
+          <div class="ph">
+            <div>
+              <h1>Organization defaults</h1>
+              <p class="desc">
+                What a new Rotation binding starts with, unless its Team sets its own. A Rotation binding that
+                exists keeps its values.
+              </p>
+            </div>
+          </div>
+
+          <div class="card" style="max-width: 768px">
+            <div class="cb">
+              <h3>Rotation schedule</h3>
+              <p class="cdesc">
+                The life of one managed client secret, from the day it’s created to the day it’s deleted.
+              </p>
+              <div class="sched tworows" aria-hidden="true">
+                <div class="track"><i style="left: 55%; right: 0"></i><span class="brk"></span></div>
+                <span class="pt end" style="left: 0"></span>
+                <span class="pt" style="left: 40%"></span>
+                <span class="pt rot" style="left: 55%"></span>
+                <span class="pt" style="left: 85%"></span>
+                <span class="pt end" style="left: 100%"></span>
+                <span class="lb first" style="left: 0"
+                  ><b>Created</b><span class="long">lasts 180 days</span><span class="short">180 days</span></span
+                >
+                <span class="lb low" style="left: 40%"
+                  ><b><span class="long">Heads-up email</span><span class="short">Heads-up</span></b
+                  >60 days</span
+                >
+                <span class="lb" style="left: 55%"><b>Rotates</b>45 days</span>
+                <span class="lb drop" style="left: 85%"><b>Deletion warning</b>15 days</span>
+                <span class="lb last" style="left: 100%"><b>Expires</b>deleted that day</span>
+              </div>
+              <p class="overlap">
+                Applications have <b>45 days</b> to pick up the new client secret: from the rotation until the
+                superseded one expires, both work.
+              </p>
+
+              <div class="setting">
+                <div class="body">
+                  <label class="name" for="o-life">Lifetime</label>
+                  <div class="control">
+                    <input class="days" id="o-life" value="180" inputmode="numeric" />
+                    <span class="unit">days</span>
+                    <span class="actions" role="group" aria-label="Common Lifetimes">
+                      <button class="btn xs" type="button">90</button>
+                      <button class="btn xs" type="button">180</button>
+                      <button class="btn xs" type="button">365</button>
+                      <button class="btn xs" type="button">730</button>
+                    </span>
+                  </div>
+                  <p class="help">
+                    How long a new client secret stays valid, from the day it’s created: 7 to 730 days.
+                  </p>
+                  <p class="help src">
+                    3 Teams set their own: <a class="link" href="#defaults">Analytics</a> (120 days),
+                    <a class="link" href="#defaults">Identity</a> (365 days) and
+                    <a class="link" href="#defaults">Fabrikam Apps</a> (300 days).
+                  </p>
+                  <div class="nested">
+                    <label class="name" for="o-max">Longest Lifetime a Team or Rotation binding may choose</label>
+                    <div class="control">
+                      <input class="days" id="o-max" value="365" inputmode="numeric" />
+                      <span class="unit">days</span>
+                    </div>
+                    <p class="help">
+                      A Team or a Rotation binding can choose its own Lifetime in place of the default, but never
+                      longer than this. A Rotation binding that already has a longer one keeps it.
+                    </p>
+                  </div>
+                </div>
+                <label class="lockcol"><input type="checkbox" /> Locked</label>
+              </div>
+              <div class="setting">
+                <div class="body">
+                  <label class="name" for="o-hu">Heads-up email</label>
+                  <div class="control">
+                    <input class="days" id="o-hu" value="60" inputmode="numeric" />
+                    <span class="unit">days before expiry</span>
+                  </div>
+                  <p class="help">Tells the Team that a rotation is coming.</p>
+                </div>
+                <label class="lockcol"><input type="checkbox" /> Locked</label>
+              </div>
+              <div class="setting">
+                <div class="body">
+                  <label class="name" for="o-rot">Rotation</label>
+                  <div class="control">
+                    <input class="days" id="o-rot" value="45" inputmode="numeric" />
+                    <span class="unit">days before expiry</span>
+                  </div>
+                  <p class="help">
+                    Lookout creates a new client secret and writes it to Key Vault. The one it replaces is now
+                    superseded, and keeps working until it expires.
+                  </p>
+                </div>
+                <label class="lockcol"><input type="checkbox" /> Locked</label>
+              </div>
+              <div class="setting">
+                <div class="body">
+                  <label class="name" for="o-dw">Deletion warning email</label>
+                  <div class="control">
+                    <input class="days" id="o-dw" value="15" inputmode="numeric" />
+                    <span class="unit">days before expiry</span>
+                  </div>
+                  <p class="help">Says the superseded client secret is about to expire and be deleted.</p>
+                </div>
+                <label class="lockcol"><input type="checkbox" /> Locked</label>
+              </div>
+              <div class="setting">
+                <div class="body">
+                  <label class="name" for="o-gp">Grace period</label>
+                  <div class="control">
+                    <input class="days" id="o-gp" value="0" inputmode="numeric" />
+                    <span class="unit">days after expiry</span>
+                  </div>
+                  <p class="help">
+                    How long Lookout leaves the superseded client secret in Entra after it expires: 0 to 7 days.
+                  </p>
+                </div>
+                <label class="lockcol"><input type="checkbox" /> Locked</label>
+              </div>
+            </div>
+            <div class="cf">
+              Lookout’s own connections always rotate by these values.
+              <span class="s3"
+                ><b class="num">412</b> of 2,318 Rotation bindings differ from the current defaults.
+                <a class="link" href="#list">Review them</a></span
+              >
+            </div>
+          </div>
+        </div>
+
+        <div class="screen">
+          <p class="cap">A Team’s Defaults tab says the same, for its own bindings. Its count is slice 3 too.</p>
+          <div class="card" style="max-width: 768px">
+            <div class="cb">
+              <h3>Rotation bindings</h3>
+              <p class="cdesc" style="margin-bottom: 0">
+                What a new Rotation binding of this Team starts with. One that exists keeps its values.
+              </p>
+              <div class="setting" style="margin-top: 14px">
+                <div class="body">
+                  <label class="name" for="t-rot">Rotation</label>
+                  <div class="control">
+                    <input
+                      class="days"
+                      id="t-rot"
+                      value=""
+                      placeholder="Organization default: 45"
+                      style="width: 192px"
+                      inputmode="numeric"
+                    />
+                    <span class="unit">days before expiry</span>
+                  </div>
+                  <p class="help">Lookout creates a new client secret and writes it to Key Vault.</p>
+                </div>
+                <label class="lockcol"><input type="checkbox" /> Locked</label>
+              </div>
+            </div>
+            <div class="cf">
+              Last changed by Avery Operator, 17 Dec 2026, 10:12.
+              <span class="s3"
+                ><b class="num">38</b> of this Team’s 212 Rotation bindings differ from the current defaults.
+                <a class="link" href="#list">Review them</a></span
+              >
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────────────────── Frame 2 ───────────────────────── -->
+      <section class="frame" id="binding">
+        <div class="tag">
+          <b>Frame 2</b>
+          <h2>A Rotation binding that differs</h2>
+        </div>
+        <p class="note">
+          No Pill, no status, and nothing in the app registration’s table of bindings. Details shows the five
+          values with no “· Organization default” or “· this binding’s own” after them, and one quiet line only
+          beside a value that differs (slice 1). “Update to current defaults…” is in the header only while one
+          does (slice 2). Every point on a binding’s line is filled: each value is the binding’s.
+        </p>
+        <div class="screen">
+          <div class="crumbs">App registrations › Payments API › <b>payments-api-secret</b></div>
+          <div class="ph">
+            <div>
+              <div class="above">Key Vault <b>contoso-prod</b></div>
+              <div class="titleline">
+                <h1>payments-api-secret</h1>
+                <span class="pill success dot">Active</span>
+              </div>
+              <p class="desc">A Rotation binding of <a class="link" href="#binding">Payments API</a>.</p>
+            </div>
+            <div class="actions">
+              <button class="btn" type="button">Force rotation…</button>
+              <a class="btn" href="#one">Update to current defaults…</a>
+              <button class="btn ghost" type="button">Edit…</button>
+            </div>
+          </div>
+          <div class="detail">
+            <div class="cols">
+              <div class="card">
+                <div class="cb">
+                  <h3>Rotation</h3>
+                  <p class="cdesc">The current client secret of Payments API.</p>
+                  <div class="sched dated tworows" aria-hidden="true">
+                    <div class="track"><i style="left: 55%; right: 0"></i><span class="brk"></span></div>
+                    <span class="today" style="left: 38.5%">Today</span>
+                    <span class="pt end" style="left: 0"></span>
+                    <span class="pt" style="left: 40%"></span>
+                    <span class="pt rot" style="left: 55%"></span>
+                    <span class="pt" style="left: 77.5%"></span>
+                    <span class="pt end" style="left: 100%"></span>
+                    <span class="lb first" style="left: 0"><b>Created</b>3 Feb 2026</span>
+                    <span class="lb low" style="left: 40%"><b>Heads-up</b>25 Dec 2026</span>
+                    <span class="lb" style="left: 55%"><b>Rotates</b>4 Jan 2027</span>
+                    <span class="lb drop" style="left: 77.5%"><b>Deletion warning</b>19 Jan 2027</span>
+                    <span class="lb last" style="left: 100%"
+                      ><b>Expires</b>3 Feb 2027<span class="long">, deleted</span></span
+                    >
+                  </div>
+                  <p class="overlap">
+                    Applications have <b>30 days</b> to pick up the new client secret: from the rotation until the
+                    superseded one expires, both work.
+                  </p>
+                  <dl>
+                    <dt>Next rotation</dt>
+                    <dd>4 Jan 2027</dd>
+                    <dt>Last rotation</dt>
+                    <dd>3 Feb 2026, 09:46</dd>
+                  </dl>
+                </div>
+              </div>
+              <div class="card">
+                <div class="cb">
+                  <h3>Details</h3>
+                  <dl style="margin-top: 12px">
+                    <dt>Lifetime</dt>
+                    <dd>365 days <span class="now">New bindings use 180 days.</span></dd>
+                    <dt>Heads-up email</dt>
+                    <dd>40 days before expiry <span class="now">New bindings use 60 days.</span></dd>
+                    <dt>Rotation</dt>
+                    <dd>30 days before expiry <span class="now">New bindings use 45 days.</span></dd>
+                    <dt>Deletion warning email</dt>
+                    <dd>15 days before expiry</dd>
+                    <dt>Grace period</dt>
+                    <dd>0 days after expiry</dd>
+                  </dl>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="screen">
+          <p class="cap">Where a Lock holds the value new bindings use, the line says who Locks it.</p>
+          <div class="card" style="max-width: 320px">
+            <div class="cb">
+              <dl>
+                <dt>Lifetime</dt>
+                <dd>
+                  180 days
+                  <span class="now"
+                    ><svg class="i s12"><use href="#i-lock" /></svg> New bindings use 90 days, Locked by the
+                    Organization.</span
+                  >
+                </dd>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────────────────── Frame 3 ───────────────────────── -->
+      <section class="frame" id="one">
+        <div class="tag">
+          <b>Frame 3</b>
+          <h2>Update one Rotation binding</h2>
+        </div>
+        <p class="note">
+          Slice 2. “Update to current defaults…”, on the binding’s page and in its row’s ⋯. Every value that
+          differs starts ticked; untick one to keep it. The dialog says what happens, and nothing unticked ever
+          changes. Try unticking Heads-up email: the numbers no longer fit, it says why, and it can’t be saved.
+          Untick Rotation and nothing rotates early.
+        </p>
+        <div class="screen">
+          <div class="stage">
+            <div class="dialog" role="dialog" aria-labelledby="d1-title">
+              <h3 id="d1-title">Update to current defaults <span>contoso-prod / payments-api-secret</span></h3>
+              <p class="para">
+                Tick the values to copy from what a new Rotation binding of Payments would get. This binding then
+                keeps them, whatever the defaults do next.
+              </p>
+              <table class="blocks ticks" aria-label="Values to update">
+                <thead>
+                  <tr>
+                    <th>Value</th>
+                    <th>Saved</th>
+                    <th>New bindings use</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <label class="tickl"><input class="box" type="checkbox" checked data-one="lifetime" /> Lifetime</label>
+                    </td>
+                    <td data-l="Saved" class="num">365 days</td>
+                    <td data-l="New bindings use" class="num">180 days</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <label class="tickl"><input class="box" type="checkbox" checked data-one="headsUp" /> Heads-up email</label>
+                    </td>
+                    <td data-l="Saved" class="num">40 days before expiry</td>
+                    <td data-l="New bindings use" class="num">60 days</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <label class="tickl"><input class="box" type="checkbox" checked data-one="rotation" /> Rotation</label>
+                    </td>
+                    <td data-l="Saved" class="num">30 days before expiry</td>
+                    <td data-l="New bindings use" class="num">45 days</td>
+                  </tr>
+                  <tr class="same">
+                    <td><span class="tickl nobox">Deletion warning email</span></td>
+                    <td data-l="Saved" class="num">15 days before expiry</td>
+                    <td data-l="New bindings use" class="num">15 days</td>
+                  </tr>
+                  <tr class="same">
+                    <td><span class="tickl nobox">Grace period</span></td>
+                    <td data-l="Saved" class="num">0 days after expiry</td>
+                    <td data-l="New bindings use" class="num">0 days</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div id="one-effects" class="stack" style="margin-top: 12px" role="status"></div>
+              <div class="dfoot">
+                <button class="btn" type="button">Cancel</button>
+                <button class="btn primary" type="button" id="one-go">Update 3 values</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────────────────── Frame 4 ───────────────────────── -->
+      <section class="frame" id="list">
+        <div class="tag">
+          <b>Frame 4</b>
+          <h2>The list</h2>
+        </div>
+        <p class="note">
+          Slice 3. “Review them” opens it, for the Organization or one Team. It lists only Rotation bindings that
+          differ from the current defaults, 25 at a time, each value that differs beside what a new binding would
+          get. Three filters: the search, the Team, and which value differs. Tick a row, or “Select the rows
+          shown”, to see the selection bar.
+        </p>
+        <div class="screen">
+          <div class="crumbs">Contoso › Defaults › <b>Rotation bindings that differ</b></div>
+          <div class="ph">
+            <div>
+              <h1>Rotation bindings that differ from the current defaults</h1>
+              <p class="desc">Each keeps its values until someone edits it or updates it.</p>
+            </div>
+          </div>
+          <div class="filters">
+            <div class="search" role="search" aria-label="Search Rotation bindings">
+              <svg class="i"><use href="#i-search" /></svg>
+              <input class="text" type="search" aria-label="Search Rotation bindings" placeholder="Search Rotation bindings" />
+            </div>
+            <input class="text teamf" aria-label="Team" placeholder="All Teams" />
+            <label class="selectl"
+              >Differs in
+              <select class="md" aria-label="Differs in">
+                <option>Any value</option>
+                <option>Lifetime</option>
+                <option>Lifetime over the longest allowed</option>
+                <option>Heads-up email</option>
+                <option>Rotation</option>
+                <option>Deletion warning email</option>
+                <option>Grace period</option>
+              </select></label
+            >
+          </div>
+
+          <div class="status" id="liststatus" role="status">
+            <label class="phonepick"><input class="box" type="checkbox" data-pickall /> Select the rows shown</label>
+            <span><b class="num">412</b> Rotation bindings · any value differs</span>
+          </div>
+          <div class="selbar" id="selbar" hidden>
+            <label class="phonepick"><input class="box" type="checkbox" data-pickall aria-label="Select the rows shown" /></label>
+            <span><b class="num" id="selcount">1</b> selected</span>
+            <button class="link" type="button" id="selclear">Clear</button>
+            <span class="grow" id="selall" hidden
+              >All <b>25</b> shown are selected.
+              <button class="link" type="button" id="selmatch">Select all 412 that match</button></span
+            >
+            <span class="grow" id="selgap"></span>
+            <a class="btn sm" href="#many">Update to current defaults…</a>
+          </div>
+
+          <div class="tablewrap">
+            <table class="blocks pick" id="bulk" aria-label="Rotation bindings that differ from the current defaults">
+              <thead>
+                <tr>
+                  <th class="boxcell"><input class="box" type="checkbox" data-pickall aria-label="Select the rows shown" /></th>
+                  <th>Rotation binding</th>
+                  <th>Team</th>
+                  <th>Differs</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="boxcell"><input class="box" type="checkbox" aria-label="Select contoso-prod / payments-api-secret" /></td>
+                  <td>
+                    <div class="vault">contoso-prod</div>
+                    <a class="data mono" href="#binding">payments-api-secret</a>
+                    <div class="sub dim">Payments API</div>
+                  </td>
+                  <td data-l="Team"><a class="data plain" href="#list">Payments</a></td>
+                  <td>
+                    <ul class="chg num">
+                      <li><b>Lifetime</b> 365 days <span>· new bindings use 180</span></li>
+                      <li><b>Heads-up email</b> 40 days <span>· new bindings use 60</span></li>
+                      <li>
+                        <b>Rotation</b> 30 days <span>· new bindings use 45</span>
+                        <div class="sub warn">Would rotate straight away: it expires in 41 days</div>
+                      </li>
+                    </ul>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="boxcell"><input class="box" type="checkbox" aria-label="Select contoso-prod / billing-worker" /></td>
+                  <td>
+                    <div class="vault">contoso-prod</div>
+                    <a class="data mono" href="#list">billing-worker</a>
+                    <div class="sub dim">Billing worker</div>
+                  </td>
+                  <td data-l="Team"><a class="data plain" href="#list">Payments</a></td>
+                  <td>
+                    <ul class="chg num">
+                      <li><b>Heads-up email</b> 40 days <span>· new bindings use 60</span></li>
+                      <li><b>Rotation</b> 30 days <span>· new bindings use 45</span></li>
+                    </ul>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="boxcell"><input class="box" type="checkbox" aria-label="Select analytics-kv / etl-runner" /></td>
+                  <td>
+                    <div class="vault">analytics-kv</div>
+                    <a class="data mono" href="#list">etl-runner</a>
+                    <div class="sub dim">ETL runner</div>
+                  </td>
+                  <td data-l="Team"><a class="data plain" href="#list">Analytics</a></td>
+                  <td>
+                    <ul class="chg num">
+                      <li>
+                        <b>Lifetime</b> 730 days <span>· new bindings use 120</span>
+                        <div class="sub">Over the longest allowed, 365 days</div>
+                      </li>
+                    </ul>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="boxcell"><input class="box" type="checkbox" aria-label="Select contoso-shared / legacy-import" /></td>
+                  <td>
+                    <div class="vault">contoso-shared</div>
+                    <a class="data mono" href="#list">legacy-import</a>
+                    <div class="sub dim">Legacy import</div>
+                  </td>
+                  <td data-l="Team"><a class="data plain" href="#list">Platform</a></td>
+                  <td>
+                    <ul class="chg num">
+                      <li><b>Rotation</b> 30 days <span>· new bindings use 45</span></li>
+                    </ul>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="boxcell"><input class="box" type="checkbox" aria-label="Select fabrikam-kv / partner-gateway" /></td>
+                  <td>
+                    <div class="vault">fabrikam-kv</div>
+                    <a class="data mono" href="#list">partner-gateway</a>
+                    <div class="sub dim">Partner gateway</div>
+                  </td>
+                  <td data-l="Team"><a class="data plain" href="#list">Platform</a></td>
+                  <td>
+                    <ul class="chg num">
+                      <li><b>Grace period</b> 3 days <span>· new bindings use 0</span></li>
+                    </ul>
+                  </td>
+                </tr>
+                <tr class="more">
+                  <td colspan="4">20 more rows in the real page</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="foot">
+            <span>Showing <b>25</b> of 412</span>
+            <button class="btn sm" type="button">Show 25 more</button>
+            <label
+              >Rows at a time
+              <select aria-label="Rows at a time">
+                <option>25</option>
+                <option>50</option>
+                <option>100</option>
+              </select></label
+            >
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────────────────── Frame 5 ───────────────────────── -->
+      <section class="frame" id="many">
+        <div class="tag">
+          <b>Frame 5</b>
+          <h2>Update many: holding every binding to a Locked Lifetime</h2>
+        </div>
+        <p class="note">
+          Slice 3. An Organization admin has Locked the Lifetime at 90 days (frame 6). They open the list from the
+          footer, choose “Lifetime”, select all that match, update Lifetime alone, and watch the count reach zero.
+          “Lifetime over the longest allowed” does the same for a lowered limit. It’s the existing Bulk action: a typed phrase, progress, Stop, and a result
+          for each binding, each checked as it runs.
+        </p>
+        <div class="screen">
+          <p class="cap">1. The list, filtered to Lifetime, with all that match selected</p>
+          <div class="filters">
+            <div class="search" role="search" aria-label="Search Rotation bindings">
+              <svg class="i"><use href="#i-search" /></svg>
+              <input class="text" type="search" aria-label="Search Rotation bindings" placeholder="Search Rotation bindings" />
+            </div>
+            <input class="text teamf" aria-label="Team" placeholder="All Teams" />
+            <label class="selectl"
+              >Differs in
+              <select class="md" aria-label="Differs in">
+                <option>Any value</option>
+                <option selected>Lifetime</option>
+                <option>Lifetime over the longest allowed</option>
+                <option>Heads-up email</option>
+                <option>Rotation</option>
+                <option>Deletion warning email</option>
+                <option>Grace period</option>
+              </select></label
+            >
+          </div>
+          <div class="selbar">
+            <label class="phonepick"><input class="box" type="checkbox" checked aria-label="Select the rows shown" /></label>
+            <span><b class="num">1,204</b> selected</span>
+            <button class="link" type="button">Clear</button>
+            <span class="grow"></span>
+            <a class="btn sm" href="#many-dialog">Update to current defaults…</a>
+          </div>
+          <div class="tablewrap">
+            <table class="blocks pick" aria-label="Rotation bindings whose Lifetime differs">
+              <thead>
+                <tr>
+                  <th class="boxcell"><input class="box" type="checkbox" checked aria-label="Select the rows shown" /></th>
+                  <th>Rotation binding</th>
+                  <th>Team</th>
+                  <th>Differs</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="sel">
+                  <td class="boxcell"><input class="box" type="checkbox" checked aria-label="Select contoso-prod / billing-worker" /></td>
+                  <td>
+                    <div class="vault">contoso-prod</div>
+                    <a class="data mono" href="#many">billing-worker</a>
+                    <div class="sub dim">Billing worker</div>
+                  </td>
+                  <td data-l="Team"><a class="data plain" href="#many">Payments</a></td>
+                  <td>
+                    <ul class="chg num">
+                      <li>
+                        <b>Lifetime</b> 180 days <span>· new bindings use 90</span>
+                        <div class="sub"><svg class="i s12"><use href="#i-lock" /></svg> Locked by the Organization</div>
+                      </li>
+                    </ul>
+                  </td>
+                </tr>
+                <tr class="sel">
+                  <td class="boxcell"><input class="box" type="checkbox" checked aria-label="Select analytics-kv / etl-runner" /></td>
+                  <td>
+                    <div class="vault">analytics-kv</div>
+                    <a class="data mono" href="#many">etl-runner</a>
+                    <div class="sub dim">ETL runner</div>
+                  </td>
+                  <td data-l="Team"><a class="data plain" href="#many">Analytics</a></td>
+                  <td>
+                    <ul class="chg num">
+                      <li>
+                        <b>Lifetime</b> 730 days <span>· new bindings use 90</span>
+                        <div class="sub"><svg class="i s12"><use href="#i-lock" /></svg> Locked by the Organization</div>
+                      </li>
+                    </ul>
+                  </td>
+                </tr>
+                <tr class="more">
+                  <td colspan="4">23 more rows in the real page</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="screen" id="many-dialog">
+          <p class="cap">
+            2. The confirmation. Only Lifetime starts ticked, as the list is filtered to it; from “Any value” all
+            five do. Tick Rotation to see what it would add.
+          </p>
+          <div class="stage">
+            <div class="dialog" role="dialog" aria-labelledby="d2-title">
+              <h3 id="d2-title">Update 1,204 Rotation bindings to current defaults</h3>
+              <p class="para">
+                Each takes its own Team’s current default for the values ticked. Nothing unticked changes.
+              </p>
+              <fieldset class="fields">
+                <legend>Values to update</legend>
+                <label><input class="box" type="checkbox" checked data-many="lifetime" /> Lifetime</label>
+                <label><input class="box" type="checkbox" data-many="headsUp" /> Heads-up email</label>
+                <label><input class="box" type="checkbox" data-many="rotation" /> Rotation</label>
+                <label><input class="box" type="checkbox" data-many="warning" /> Deletion warning email</label>
+                <label><input class="box" type="checkbox" data-many="grace" /> Grace period</label>
+              </fieldset>
+              <ul class="effects" id="many-effects" role="status"></ul>
+              <div class="field">
+                <label for="phrase">Type “update 1,204 rotation bindings” to confirm</label>
+                <input class="text" id="phrase" autocomplete="off" />
+              </div>
+              <div class="dfoot">
+                <button class="btn" type="button">Cancel</button>
+                <button class="btn primary" type="button" id="phrasego" disabled>Update 1,204 Rotation bindings</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="screen">
+          <p class="cap">3. While it runs, above the list</p>
+          <div class="callout" role="status">
+            <svg class="i"><use href="#i-info" /></svg>
+            <div>
+              <b>Updating Rotation bindings to current defaults: 530 of 1,204.</b>
+              <a class="link" href="#many">See each result</a> · <button class="link" type="button">Stop</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="screen">
+          <p class="cap">
+            4. When it ends: the count is zero. A binding whose values wouldn’t fit a 90-day Lifetime would stay
+            in the list instead, with why in its result.
+          </p>
+          <div class="callout success" role="status" style="margin-bottom: 12px">
+            <svg class="i"><use href="#i-check" /></svg>
+            <div>
+              <b>Updated 1,204 Rotation bindings to current defaults.</b>
+              <a class="link" href="#many">See each result</a>
+            </div>
+          </div>
+          <div class="status"><span><b class="num">0</b> Rotation bindings · Lifetime differs</span></div>
+          <div class="empty">
+            <svg class="i big"><use href="#i-check" /></svg>
+            <b>No Rotation binding’s Lifetime differs from the current defaults</b>
+            <p>Every Rotation binding has the Lifetime a new one would get.</p>
+            <button class="btn sm" type="button">Show any value</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────────────────── Frame 6 ───────────────────────── -->
+      <section class="frame" id="lock">
+        <div class="tag">
+          <b>Frame 6</b>
+          <h2>A Lock, and a lower longest Lifetime, before saving</h2>
+        </div>
+        <p class="note">
+          Slice 1. Both are rules for saving a binding, and neither rewrites one. An Organization Lock still
+          clears Teams’ own defaults of that value, listed first, as today. A lower longest Lifetime lowers the
+          Team defaults above it, listed first.
+        </p>
+
+        <div class="screen">
+          <p class="cap">Locking the Lifetime at 90 days</p>
+          <div class="card" style="max-width: 768px">
+            <div class="cb">
+              <h3>Rotation schedule</h3>
+              <div class="setting" style="border-top: 0">
+                <div class="body">
+                  <label class="name" for="l-life"><span class="mark"></span>Lifetime <span class="notsaved">· not saved</span></label>
+                  <div class="control">
+                    <input class="days" id="l-life" value="90" inputmode="numeric" />
+                    <span class="unit">days</span>
+                  </div>
+                  <p class="help">
+                    How long a new client secret stays valid, from the day it’s created: 7 to 730 days.
+                  </p>
+                </div>
+                <label class="lockcol"><input type="checkbox" checked /> <span><span class="mark"></span>Locked</span></label>
+              </div>
+              <div class="stack" style="margin-top: 14px">
+                <div class="callout warning">
+                  <svg class="i"><use href="#i-warn" /></svg>
+                  <div>
+                    <b>Locking clears 3 Teams’ own Lifetime:</b>
+                    <ul>
+                      <li>Analytics: 120 days</li>
+                      <li>Identity: 365 days</li>
+                      <li>Fabrikam Apps: 300 days</li>
+                    </ul>
+                    Their new Rotation bindings then use 90 days. The audit log keeps what each was.
+                  </div>
+                </div>
+                <div class="callout">
+                  <svg class="i"><use href="#i-info" /></svg>
+                  <div>
+                    <b>Saving changes no Rotation binding.</b> From then on a new one, or one whose Lifetime is
+                    edited, must use 90 days. One that has another Lifetime keeps it.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="savebar" style="max-width: 768px; margin-top: 12px" role="region" aria-label="Unsaved changes">
+            <span class="grow"><span class="mark"></span>2 unsaved changes</span>
+            <button class="btn" type="button">Discard</button>
+            <button class="btn primary" type="button">Save</button>
+          </div>
+        </div>
+
+        <div class="screen">
+          <p class="cap">Lowering the longest Lifetime from 365 to 200 days</p>
+          <div class="card" style="max-width: 768px">
+            <div class="cb">
+              <div class="setting" style="border-top: 0; padding-top: 0">
+                <div class="body">
+                  <label class="name" for="m-life">Lifetime</label>
+                  <div class="control">
+                    <input class="days" id="m-life" value="180" inputmode="numeric" />
+                    <span class="unit">days</span>
+                  </div>
+                  <div class="nested">
+                    <label class="name" for="m-max"
+                      ><span class="mark"></span>Longest Lifetime a Team or Rotation binding may choose
+                      <span class="notsaved">· not saved</span></label
+                    >
+                    <div class="control">
+                      <input class="days" id="m-max" value="200" inputmode="numeric" />
+                      <span class="unit">days</span>
+                    </div>
+                    <p class="help">
+                      A Team or a Rotation binding can choose its own Lifetime in place of the default, but never
+                      longer than this. A Rotation binding that already has a longer one keeps it.
+                    </p>
+                  </div>
+                </div>
+                <label class="lockcol"><input type="checkbox" /> Locked</label>
+              </div>
+              <div class="stack" style="margin-top: 14px">
+                <div class="callout warning">
+                  <svg class="i"><use href="#i-warn" /></svg>
+                  <div>
+                    <b>This lowers 2 Teams’ default Lifetime to 200 days:</b>
+                    <ul>
+                      <li>Identity: 365 days</li>
+                      <li>
+                        Fabrikam Apps: 300 days. Its Heads-up email, 250 days, then doesn’t fit, so its new
+                        Rotation bindings need a number changed until a Team owner changes that default.
+                      </li>
+                    </ul>
+                    The audit log keeps what each was.
+                  </div>
+                </div>
+                <div class="callout">
+                  <svg class="i"><use href="#i-info" /></svg>
+                  <div>
+                    <b>Saving changes no Rotation binding.</b> One with a longer Lifetime keeps it, and keeps
+                    rotating.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────────────────── Frame 7 ───────────────────────── -->
+      <section class="frame" id="edit">
+        <div class="tag">
+          <b>Frame 7</b>
+          <h2>Editing a Rotation binding that differs</h2>
+        </div>
+        <p class="note">
+          Slice 1. The Edit dialog opens on the binding’s own numbers. A value that differs has the same quiet
+          line as its page, and one link, “Use 45 days”, which fills the box. A save checks a Lock or the longest
+          Lifetime only on a value it changes, so changing anything else saves these as they are.
+        </p>
+        <div class="screen">
+          <div class="card" style="max-width: 560px">
+            <div class="cb">
+              <div class="setting nolock" style="border-top: 0; padding-top: 0">
+                <div class="body">
+                  <p class="which">A value that differs</p>
+                  <label class="name" for="e-rot">Rotation</label>
+                  <div class="control">
+                    <input class="days" id="e-rot" value="30" inputmode="numeric" />
+                    <span class="unit">days before expiry</span>
+                    <button class="link f13" type="button">Use 45 days</button>
+                  </div>
+                  <p class="help">
+                    Lookout creates a new client secret and writes it to Key Vault. The one it replaces is now
+                    superseded, and keeps working until it expires.
+                  </p>
+                  <p class="help src">New bindings use 45 days.</p>
+                </div>
+              </div>
+              <div class="setting nolock">
+                <div class="body">
+                  <p class="which">Above the longest Lifetime, which became 200 days</p>
+                  <label class="name" for="x-life">Lifetime</label>
+                  <div class="control">
+                    <input class="days" id="x-life" value="365" inputmode="numeric" />
+                    <span class="unit">days</span>
+                    <button class="link f13" type="button">Use 180 days</button>
+                  </div>
+                  <p class="help src">
+                    New bindings use 180 days, and 200 at most. This binding can keep 365 days; to change it,
+                    choose 200 or less.
+                  </p>
+                </div>
+              </div>
+              <div class="setting nolock">
+                <div class="body">
+                  <p class="which">Typing another Lifetime above it</p>
+                  <label class="name" for="z-life">Lifetime</label>
+                  <div class="control">
+                    <input class="days" id="z-life" value="300" inputmode="numeric" aria-invalid="true" />
+                    <span class="unit">days</span>
+                    <button class="link f13" type="button">Use 180 days</button>
+                  </div>
+                  <p class="error">
+                    The Organization defaults don’t allow a Lifetime of 300 days. Choose 200 days or less.
+                  </p>
+                </div>
+              </div>
+              <div class="setting nolock">
+                <div class="body">
+                  <p class="which">A value Locked since the binding was saved</p>
+                  <label class="name" for="y-life">Lifetime</label>
+                  <div class="control">
+                    <input class="days" id="y-life" value="180" disabled />
+                    <span class="unit">days</span>
+                    <button class="link f13" type="button">Use 90 days</button>
+                  </div>
+                  <p class="help src">
+                    <svg class="i s12"><use href="#i-lock" /></svg>
+                    New bindings use 90 days, Locked by the Organization defaults. This binding can keep 180 days.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      // The mockup's own behaviour: the theme, the selection bar, the tick boxes and the phrase.
+      (function () {
+        var root = document.documentElement;
+        var buttons = document.querySelectorAll("[data-theme-set]");
+        function setTheme(t) {
+          root.setAttribute("data-theme", t);
+          buttons.forEach(function (b) {
+            b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-set") === t));
+          });
+        }
+        var fromUrl = new URLSearchParams(location.search).get("theme");
+        setTheme(
+          fromUrl === "light" || fromUrl === "dark"
+            ? fromUrl
+            : matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light",
+        );
+        buttons.forEach(function (b) {
+          b.addEventListener("click", function () {
+            setTheme(b.getAttribute("data-theme-set"));
+          });
+        });
+        function all(sel) {
+          return Array.prototype.slice.call(document.querySelectorAll(sel));
+        }
+        function icon(name) {
+          return '<svg class="i"><use href="#i-' + name + '" /></svg>';
+        }
+
+        // Frame 4. Selection: five rows are drawn of the 25 the page shows.
+        var DRAWN_OF = 25;
+        var table = document.getElementById("bulk");
+        var boxes = Array.prototype.slice.call(table.querySelectorAll("tbody input[type=checkbox]"));
+        var pickAll = all("[data-pickall]");
+        var status = document.getElementById("liststatus");
+        var bar = document.getElementById("selbar");
+        var count = document.getElementById("selcount");
+        var offer = document.getElementById("selall");
+        var gap = document.getElementById("selgap");
+        var matching = false;
+        function draw() {
+          var ticked = boxes.filter(function (b) {
+            return b.checked;
+          }).length;
+          var every = ticked === boxes.length;
+          if (!every) matching = false;
+          boxes.forEach(function (b) {
+            b.closest("tr").classList.toggle("sel", b.checked);
+          });
+          pickAll.forEach(function (p) {
+            p.checked = every;
+            p.indeterminate = ticked > 0 && !every;
+          });
+          status.hidden = ticked > 0;
+          bar.hidden = ticked === 0;
+          count.textContent = matching ? "412" : String(every ? DRAWN_OF : ticked);
+          offer.hidden = !every || matching;
+          gap.hidden = !offer.hidden;
+        }
+        boxes.forEach(function (b) {
+          b.addEventListener("change", draw);
+        });
+        pickAll.forEach(function (p) {
+          p.addEventListener("change", function () {
+            var on = p.checked;
+            boxes.forEach(function (b) {
+              b.checked = on;
+            });
+            draw();
+          });
+        });
+        document.getElementById("selclear").addEventListener("click", function () {
+          boxes.forEach(function (b) {
+            b.checked = false;
+          });
+          draw();
+        });
+        document.getElementById("selmatch").addEventListener("click", function () {
+          matching = true;
+          draw();
+        });
+
+        // Frame 3. One binding: what's saved, what a new binding gets, 41 days to expiry.
+        var saved = { lifetime: 365, headsUp: 40, rotation: 30, warning: 15 };
+        var fresh = { lifetime: 180, headsUp: 60, rotation: 45 };
+        var LEFT = 41;
+        var oneBoxes = all("[data-one]");
+        var oneEffects = document.getElementById("one-effects");
+        var oneGo = document.getElementById("one-go");
+        function drawOne() {
+          var v = { lifetime: saved.lifetime, headsUp: saved.headsUp, rotation: saved.rotation, warning: saved.warning };
+          var on = {};
+          var n = 0;
+          oneBoxes.forEach(function (b) {
+            var k = b.getAttribute("data-one");
+            on[k] = b.checked;
+            if (b.checked) {
+              v[k] = fresh[k];
+              n += 1;
+            }
+          });
+          var why = null;
+          if (v.headsUp <= v.rotation) {
+            why = on.rotation
+              ? "The Heads-up email, " + v.headsUp + " days, must go out before the rotation, " + v.rotation +
+                " days before expiry. Tick Heads-up email too, or untick Rotation."
+              : "The Heads-up email must go out before the rotation.";
+          }
+          var html = "";
+          if (n === 0) {
+            html = '<p class="help">Nothing is ticked, so nothing would change.</p>';
+          } else if (why) {
+            html =
+              '<div class="callout danger">' + icon("warn") +
+              "<div><b>These values don’t fit together.</b> " + why + " Nothing is changed until they do.</div></div>";
+          } else {
+            if (on.rotation && LEFT <= v.rotation) {
+              html +=
+                '<div class="callout warning">' + icon("warn") +
+                "<div><b>It rotates straight away.</b> Its current client secret expires in 41 days, on 3 Feb 2027, " +
+                "which is inside the new 45. The superseded one keeps working until then.</div></div>";
+            }
+            if (on.lifetime) {
+              html +=
+                '<p class="help src">Its next client secret lasts 180 days. The current one still expires on 3 Feb 2027.</p>';
+            }
+          }
+          oneEffects.innerHTML = html;
+          oneGo.textContent = n === 0 ? "Update" : "Update " + n + (n === 1 ? " value" : " values");
+          oneGo.disabled = n === 0 || !!why;
+        }
+        oneBoxes.forEach(function (b) {
+          b.addEventListener("change", drawOne);
+        });
+        drawOne();
+
+        // Frame 5. Many: one line for each value ticked.
+        var manyBoxes = all("[data-many]");
+        var manyEffects = document.getElementById("many-effects");
+        var lines = {
+          lifetime: "A new Lifetime starts with each binding’s next client secret. No client secret that exists changes.",
+          rotation:
+            "<b>212 rotate straight away</b>: their current client secret is already inside the new date. Each superseded one keeps working until it expires.",
+          grace:
+            "Where the Grace period gets shorter, a superseded client secret is deleted sooner.",
+        };
+        var phrase = document.getElementById("phrase");
+        var go = document.getElementById("phrasego");
+        function drawMany() {
+          var html = "";
+          var n = 0;
+          manyBoxes.forEach(function (b) {
+            if (b.checked) {
+              n += 1;
+              var line = lines[b.getAttribute("data-many")];
+              if (line) html += "<li>" + line + "</li>";
+            }
+          });
+          html +=
+            n === 0
+              ? '<li class="bad">Tick at least one value.</li>'
+              : "<li>A binding whose values wouldn’t fit together is left as it is, and its result says why.</li>";
+          manyEffects.innerHTML = html;
+          var typed = phrase.value.toLowerCase().replace(/,/g, "").replace(/\s+/g, " ").trim();
+          go.disabled = n === 0 || typed !== "update 1204 rotation bindings";
+        }
+        manyBoxes.forEach(function (b) {
+          b.addEventListener("change", drawMany);
+        });
+        phrase.addEventListener("input", drawMany);
+        drawMany();
+      })();
+    </script>
+  </body>
+</html>

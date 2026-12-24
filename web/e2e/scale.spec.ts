@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { axeInEachTheme } from "./axe";
-import { fakeContoso, pageReady, signIn, unique } from "./helpers";
+import { builtInSchedule, fakeContoso, pageReady, signIn, unique } from "./helpers";
 
 // No page scrolls sideways when the names in it are long, and no table
 // makes rows that can't be scanned (docs/design/direction.md §3, Names and
@@ -218,6 +218,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
       clientSecretId: secret.id,
       registeredVaultId: vault.id,
       keyVaultSecretName: secretName,
+      schedule: builtInSchedule,
       adoptCurrentValue: true,
     },
   );
@@ -593,7 +594,7 @@ test("on Defaults, the 64 Teams that set their own Lifetime are a count that ope
       await expect(count).toBeVisible(pageReady);
       await expect(count.locator("..")).toHaveText("64 Teams set their own, 6 of them Locked.");
       // The three other defaults name no Team.
-      await expect(main.getByText(/set their own|sets its own/)).toHaveCount(1);
+      await expect(main.getByText(/\d Teams? sets? (its|their) own/)).toHaveCount(1);
 
       await count.click();
       await expect(dialog).toHaveAccessibleDescription("The Organization default is 180 days.");
@@ -677,19 +678,19 @@ test("on Defaults, the 64 Teams that set their own Lifetime are a count that ope
     });
   }
 
-  await test.step("a Lock lists five of what it clears, and the rest in a dialog", async () => {
+  await test.step("a Lock lists five of the Teams it clears, and the rest in a dialog", async () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await main.getByRole("checkbox", { name: "Lock the Lifetime" }).check();
     await expect(bar).toContainText("1 unsaved change");
-    await expect(main.getByText("Locking clears 64 Team defaults:")).toBeVisible();
-    const list = main.getByRole("list", { name: "Team defaults and overrides the Lock clears" });
+    await expect(main.getByText("Locking clears 64 Teams’ own Lifetime:")).toBeVisible();
+    const list = main.getByRole("list", { name: "Teams whose own Lifetime the Lock clears" });
     await expect(list.getByRole("listitem")).toHaveCount(5);
     const more = main.getByRole("button", { name: "and 59 more" });
     await more.click();
     const clears = page.getByRole("dialog", {
-      name: "Team defaults and overrides the Lock clears",
+      name: "Teams whose own Lifetime the Lock clears",
     });
-    await expect(clears.getByRole("status")).toHaveText("64 Team defaults · 6 Locked");
+    await expect(clears.getByRole("status")).toHaveText("64 Teams · 6 Locked");
     await expect(clears.locator("tbody tr")).toHaveCount(64);
     for (const violation of await axeInEachTheme(page, { include: '[role="dialog"]' })) {
       expect(violation, "axe, with what a Lock clears open").toBeUndefined();

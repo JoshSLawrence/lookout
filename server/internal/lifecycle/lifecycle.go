@@ -237,7 +237,7 @@ func (s *Scheduler) fire(ctx context.Context, o occurrence) (bool, error) {
 
 // due lists the occurrences due as of now.
 func (s *Scheduler) due(ctx context.Context, now time.Time) ([]occurrence, error) {
-	b, err := builtinDays()
+	builtin, err := builtinExpiryWarnings()
 	if err != nil {
 		return nil, err
 	}
@@ -246,8 +246,6 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]occurrence, error
 
 	headsUps, err := s.q.ListDueHeadsUps(ctx, dbq.ListDueHeadsUpsParams{
 		Now: now, CatchUpSecs: catchUp, MaxRows: MaxPerRun,
-		BuiltinHeadsUpDays: b.headsUp, BuiltinThresholdDays: b.threshold,
-		BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list due Heads-ups: %w", err)
@@ -264,7 +262,6 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]occurrence, error
 
 	warnings, err := s.q.ListDueDeletionWarnings(ctx, dbq.ListDueDeletionWarningsParams{
 		Now: now, CatchUpSecs: catchUp, MaxRows: MaxPerRun,
-		BuiltinDeletionWarningDays: b.deletionWarning, BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list due Deletion warnings: %w", err)
@@ -279,7 +276,7 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]occurrence, error
 	}
 
 	expiring, err := s.q.ListDueExpiryWarnings(ctx, dbq.ListDueExpiryWarningsParams{
-		Now: now, CatchUpSecs: catchUp, MaxRows: MaxPerRun, BuiltinOffsets: b.expiryWarnings,
+		Now: now, CatchUpSecs: catchUp, MaxRows: MaxPerRun, BuiltinOffsets: builtin,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list due Expiry warnings: %w", err)
@@ -306,35 +303,16 @@ func (s *Scheduler) due(ctx context.Context, now time.Time) ([]occurrence, error
 	return out, nil
 }
 
-// builtin are the built-in defaults' offsets, for Organizations that never
-// saved their own, as the queries take them.
-type builtin struct {
-	headsUp, threshold, deletionWarning int32
-	expiryWarnings                      []int32
-}
-
-func builtinDays() (builtin, error) {
-	b := rotationpolicy.Builtin()
-	var out builtin
-	var err error
-	for _, f := range []struct {
-		days int
-		dst  *int32
-	}{
-		{b.HeadsUpOffset.Days, &out.headsUp},
-		{b.RotationThreshold.Days, &out.threshold},
-		{b.DeletionWarningOffset.Days, &out.deletionWarning},
-	} {
-		if *f.dst, err = days32(f.days); err != nil {
-			return builtin{}, err
-		}
-	}
-	for _, d := range b.UnmanagedExpiryWarningOffsets.Days {
+// builtinExpiryWarnings are the built-in Expiry warning offsets, for
+// Organizations that never saved their own, as the query takes them.
+func builtinExpiryWarnings() ([]int32, error) {
+	var out []int32
+	for _, d := range rotationpolicy.Builtin().UnmanagedExpiryWarningOffsets.Days {
 		v, err := days32(d)
 		if err != nil {
-			return builtin{}, err
+			return nil, err
 		}
-		out.expiryWarnings = append(out.expiryWarnings, v)
+		out = append(out, v)
 	}
 	return out, nil
 }

@@ -69,12 +69,9 @@ WITH apps AS (
     FROM rotation_bindings b
     JOIN apps a ON a.id = b.app_registration_id
     JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-    LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
     WHERE b.organization_id = @organization_id
       AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
-      AND c.end_at - make_interval(hours => 24 * CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
-          ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, @builtin_threshold_days::integer)
-          END) <= @until::timestamptz
+      AND c.end_at - make_interval(hours => 24 * b.rotation_threshold_days) <= @until::timestamptz
 ), bindings AS (
     SELECT b.app_registration_id, b.state
     FROM rotation_bindings b
@@ -138,14 +135,14 @@ type summaryCheck struct {
 func (c *summaryCheck) compare(t *testing.T, what string, org uuid.UUID, team *uuid.UUID) {
 	t.Helper()
 	got, err := dbq.New(c.pool).GetAppRegistrationSummary(t.Context(), dbq.GetAppRegistrationSummaryParams{
-		OrganizationID: org, TeamID: team, Now: c.now, Until: c.until, BuiltinThresholdDays: 30,
+		OrganizationID: org, TeamID: team, Now: c.now, Until: c.until,
 		AttentionStates: entra.AttentionBindingStates(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows, err := c.pool.Query(t.Context(), summaryFromViews, pgx.NamedArgs{
-		"organization_id": org, "team_id": team, "now": c.now, "until": c.until, "builtin_threshold_days": 30,
+		"organization_id": org, "team_id": team, "now": c.now, "until": c.until,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -277,8 +274,9 @@ func (s *summarySeed) clientSecret(app, key uuid.UUID, end *time.Time) {
 
 func (s *summarySeed) binding(org, app uuid.UUID) uuid.UUID {
 	id := uuid.New()
-	s.add(`INSERT INTO rotation_bindings (id, organization_id, app_registration_id, vault_uri, key_vault_secret_name)
-		VALUES ($1, $2, $3, 'https://example.vault.azure.net/', $4)`, id, org, app, s.name("secret"))
+	s.add(`INSERT INTO rotation_bindings (id, organization_id, app_registration_id, vault_uri, key_vault_secret_name,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		VALUES ($1, $2, $3, 'https://example.vault.azure.net/', $4, 180, 40, 30, 15, 0)`, id, org, app, s.name("secret"))
 	return id
 }
 
@@ -559,7 +557,7 @@ func generateOrganizations(s *summarySeed, d *dice, now, until time.Time) []gene
 						failing_since = CASE WHEN $4 THEN now() END, rotation_threshold_days = $5,
 						rotation_requested_at = CASE WHEN $6 THEN now() END
 					WHERE id = $1`, bindings[len(bindings)-1], d.in(5), d.in(5), d.in(4),
-					pick(d, nil, new(1+d.roll(120))), d.in(4))
+					1+d.roll(120), d.in(4))
 				// A rotation that holds the lease, waits for Entra, or was
 				// asked not to: the summary counts none of it.
 				if d.in(3) {

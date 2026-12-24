@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -75,14 +74,10 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 	if expiringWithinDays < 1 || expiringWithinDays > MaxExpiryDays {
 		return Summary{}, fmt.Errorf("%w: expiring within runs from 1 to %d days", ErrInvalidFilter, MaxExpiryDays)
 	}
-	threshold, err := builtinThresholdDays()
-	if err != nil {
-		return Summary{}, err
-	}
 	now := s.Now()
 	r, err := s.q.GetAppRegistrationSummary(ctx, dbq.GetAppRegistrationSummaryParams{
 		OrganizationID: m.OrgID, TeamID: teamID, Now: now, Until: now.AddDate(0, 0, expiringWithinDays),
-		BuiltinThresholdDays: threshold, AttentionStates: AttentionBindingStates(),
+		AttentionStates: AttentionBindingStates(),
 	})
 	if err != nil {
 		return Summary{}, fmt.Errorf("summarise app registrations: %w", err)
@@ -110,16 +105,6 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 		},
 		EntraTenants: int(r.EntraTenants),
 	}, nil
-}
-
-// builtinThresholdDays is the rotation threshold of a binding that neither
-// sets one nor has an Organization default.
-func builtinThresholdDays() (int32, error) {
-	d := rotationpolicy.Builtin().RotationThreshold.Days
-	if d < 1 || d > MaxExpiryDays {
-		return 0, fmt.Errorf("a built-in rotation threshold of %d days is out of range", d)
-	}
-	return int32(d), nil
 }
 
 // StopperSeverity is dbq.ListConnectionAttention's severity for a problem

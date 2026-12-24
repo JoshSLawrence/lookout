@@ -393,7 +393,7 @@ LIMIT sqlc.arg(max_rows);
 -- of them, and of those on its vaults, is due to rotate, as
 -- CountRotationsReaching, or the zero time if none is.
 WITH b AS (
-    SELECT b.paused_at, b.broken_at, p.rotation_threshold_days, c.end_at,
+    SELECT b.paused_at, b.broken_at, b.rotation_threshold_days, c.end_at,
         a.entra_tenant_id = @tenant_id::uuid AS in_tenant,
         coalesce(v.entra_tenant_id = @tenant_id::uuid, false) AS on_vault,
         (b.registered_vault_id IS NULL AND b.vault_key_vault_connection_id IS NULL
@@ -402,10 +402,9 @@ WITH b AS (
     JOIN app_registrations a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
     LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
     LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-    JOIN binding_policy_view p ON p.binding_id = b.id
     WHERE b.organization_id = @organization_id
 ), due AS (
-    SELECT b.*, b.end_at - make_interval(hours => 24 * coalesce(b.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer)) AS rotate_at,
+    SELECT b.*, b.end_at - make_interval(hours => 24 * b.rotation_threshold_days) AS rotate_at,
         b.paused_at IS NULL AND b.broken_at IS NULL AS rotates
     FROM b
     WHERE b.in_tenant OR b.on_vault OR b.on_unregistered

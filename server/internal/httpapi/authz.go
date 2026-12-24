@@ -71,9 +71,6 @@ var OrgMemberRoutes = map[string]bool{
 	// And a Team's defaults for its Rotation bindings (package tenancy,
 	// TeamRotationDefaults).
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/rotation-defaults": true,
-	// What a Team's Locks would clear is for its Team owners and
-	// Organization admins (package tenancy, TeamOverrides).
-	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/rotation-defaults/overrides": true,
 	// Members browse the master list, which names each app registration's
 	// Entra tenant, and its counts, for any Team as its Team filter is.
 	// Changing Entra tenants is for admins.

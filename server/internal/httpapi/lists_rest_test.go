@@ -343,8 +343,9 @@ func TestListRegisteredVaultBindingsRefusals(t *testing.T) {
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
 	o.onVault(v)
 	other := o.registerVault("Empty", "https://contoso-empty.vault.azure.net/", o.contoso)
-	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, registered_vault_id)
-		SELECT organization_id, app_registration_id, vault_uri, 'more-' || n, registered_vault_id FROM rotation_bindings, generate_series(1, 3) n
+	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, registered_vault_id,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		SELECT organization_id, app_registration_id, vault_uri, 'more-' || n, registered_vault_id, 180, 40, 30, 15, 0 FROM rotation_bindings, generate_series(1, 3) n
 		WHERE registered_vault_id = $1`, v.Id)
 	page := o.vaultBindings(v.Id, "limit=1")
 	if page.NextCursor == nil || page.Total != 4 {
@@ -396,8 +397,9 @@ func TestListUnregisteredVaultsRefusals(t *testing.T) {
 	uri := "https://contoso-a.vault.azure.net/"
 	wantStatus(t, o.createBinding(o.avery, o.hr, *o.hr.ClientSecrets[0].DisplayName,
 		api.CreateRotationBindingRequest{VaultUri: &uri, AdoptCurrentValue: new(true)}), http.StatusCreated)
-	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, extra_recipients, created_by)
-		SELECT organization_id, app_registration_id, 'https://kv-' || n || '.vault.azure.net/', 's', '{}', created_by
+	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, extra_recipients, created_by,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		SELECT organization_id, app_registration_id, 'https://kv-' || n || '.vault.azure.net/', 's', '{}', created_by, 180, 40, 30, 15, 0
 		FROM rotation_bindings, generate_series(1, 3) n WHERE app_registration_id = $1`, o.hr.Id)
 	path := "/api/v1/orgs/contoso/unregistered-vaults"
 	page := decode[api.UnregisteredVaultList](t, h.get(o.avery.Client, path+"?limit=1"))

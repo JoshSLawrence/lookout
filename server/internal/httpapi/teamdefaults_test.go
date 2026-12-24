@@ -14,8 +14,8 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 )
 
-// Team defaults (#336): a layer between the Organization defaults and each
-// Rotation binding's own values, inherited live.
+// Team defaults (#336): what a new Rotation binding of a Team starts with,
+// over the Organization defaults (ADR-0016).
 
 func teamDefaultsPath(teamID uuid.UUID) string {
 	return teamPath("contoso", teamID) + "/rotation-defaults"
@@ -86,8 +86,8 @@ func valueString(v api.RotationValue) string {
 	return fmt.Sprintf("%d from %s, Locked by %s", v.Days, v.Source, by)
 }
 
-// organizationValues are what a binding uses where nothing below the
-// Organization sets anything, under the built-in defaults.
+// organizationValues are a Team's defaults where it sets none, under the
+// built-in defaults.
 func organizationValues() api.RotationValues {
 	return api.RotationValues{
 		LifetimeDays:              value(180, api.SourceOrganization),
@@ -217,90 +217,60 @@ func TestTeamRotationDefaults(t *testing.T) {
 	}
 }
 
-// TestBindingsFollowTeamDefaults covers Rotation bindings inheriting their
-// Team's defaults live: a binding that sets nothing follows them as they
-// change, one with its own value keeps it, the binding says where each
-// value comes from, and another Team's bindings never follow them.
-func TestBindingsFollowTeamDefaults(t *testing.T) {
+// TestTeamDefaultsLeaveBindingsAlone covers what a Team's defaults do for
+// its Rotation bindings: a change to them moves none that exists, one that
+// takes them starts with them, each says what a new one would use, and
+// another Team's bindings have nothing to do with them.
+func TestTeamDefaultsLeaveBindingsAlone(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	wantStatus(t, h.claim(o.avery, o.export.Id, o.ops.Id), http.StatusOK)
-	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
-	wantStatus(t, res, http.StatusCreated)
-	hr := decode[api.RotationBinding](t, res)
-	wantValues(t, "a new binding", hr.Sources, organizationValues())
-	res = o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{
-		Overrides: &api.BindingOverrides{RotationThresholdDays: new(25), HeadsUpOffsetDays: new(100)}, AdoptCurrentValue: new(true),
-	})
-	wantStatus(t, res, http.StatusCreated)
-	build := decode[api.RotationBinding](t, res)
-	res = o.createBinding(o.dana, o.export, "export", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	hr := o.adoptHRPortal()
+	res := o.createBinding(o.dana, o.export, "export", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
 	wantStatus(t, res, http.StatusCreated)
 	export := decode[api.RotationBinding](t, res)
 
 	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(365), RotationThresholdDays: new(21)}), http.StatusOK)
-
-	binding := func(app api.AppRegistration, id uuid.UUID) api.RotationBinding {
-		t.Helper()
-		res := h.get(o.blake.Client, bindingPath(app.Id, id))
-		wantStatus(t, res, http.StatusOK)
-		return decode[api.RotationBinding](t, res)
+	got := o.binding(o.hr.Id, hr.Id)
+	if got.Schedule != builtinSchedule() || got.InvalidReason != nil || !got.UpdatedAt.Equal(hr.UpdatedAt) {
+		t.Errorf("HR Portal's binding changed with its Team's defaults: %+v", got.Schedule)
 	}
-	got := binding(o.hr, hr.Id)
-	want := organizationValues()
-	want.LifetimeDays = value(365, api.SourceTeam)
-	want.RotationThresholdDays = value(21, api.SourceTeam)
-	wantValues(t, "HR Portal's binding", got.Sources, want)
-	if got.Effective == nil || got.Effective.RotationThresholdDays != 21 || got.Effective.LifetimeDays != 365 || got.Overrides.RotationThresholdDays != nil {
-		t.Errorf("HR Portal's binding follows the Team: effective %+v, overrides %+v", got.Effective, got.Overrides)
+	want := api.BindingDefaults{
+		LifetimeDays: api.BindingDefault{Days: 365}, RotationThresholdDays: api.BindingDefault{Days: 21},
+		HeadsUpOffsetDays: api.BindingDefault{Days: 40}, DeletionWarningOffsetDays: api.BindingDefault{Days: 15},
+		GracePeriodDays: api.BindingDefault{Days: 0}, MaxLifetimeDays: 730,
 	}
-	got = binding(o.build, build.Id)
-	want.RotationThresholdDays = value(25, api.SourceBinding)
-	want.HeadsUpOffsetDays = value(100, api.SourceBinding)
-	wantValues(t, "Build Pipeline's binding", got.Sources, want)
-	if got.Effective == nil || got.Effective.RotationThresholdDays != 25 || got.Effective.LifetimeDays != 365 {
-		t.Errorf("Build Pipeline's binding keeps its own threshold: %+v", got.Effective)
+	if got.Defaults != want {
+		t.Errorf("HR Portal's binding says a new one uses %+v, want %+v", got.Defaults, want)
 	}
-	// Another Team's binding follows the Organization.
-	res = h.get(o.dana.Client, bindingPath(o.export.Id, export.Id))
-	wantStatus(t, res, http.StatusOK)
-	if got := decode[api.RotationBinding](t, res); got.Effective == nil || got.Effective.RotationThresholdDays != 30 {
-		t.Errorf("Operations' binding = %+v", got.Effective)
-	} else {
-		wantValues(t, "Operations' binding", got.Sources, organizationValues())
-	}
-
-	// A change to the Team default reaches the bindings that follow it.
-	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(365), RotationThresholdDays: new(20)}), http.StatusOK)
-	if got := binding(o.hr, hr.Id); got.Effective == nil || got.Effective.RotationThresholdDays != 20 {
-		t.Errorf("after the change, HR Portal's binding = %+v", got.Effective)
-	}
-	// The app registration's page lists them the same way.
-	if d := o.detail(o.hr.Id); len(d.Bindings) != 1 || !sameValue(d.Bindings[0].Sources.RotationThresholdDays, value(20, api.SourceTeam)) {
+	// The app registration's page lists it the same way.
+	if d := o.detail(o.hr.Id); len(d.Bindings) != 1 || d.Bindings[0].Schedule != got.Schedule || d.Bindings[0].Defaults != want {
 		t.Errorf("the app registration's bindings = %+v", d.Bindings)
 	}
+	// Another Team's says what the Organization's defaults are.
+	if got := o.binding(o.export.Id, export.Id); got.Schedule != builtinSchedule() || got.Defaults.RotationThresholdDays.Days != 30 {
+		t.Errorf("Operations' binding = %+v, and a new one %+v", got.Schedule, got.Defaults)
+	}
 
-	// A Team default that a binding's own values no longer fit leaves the
-	// binding as it is, and says why, as an Organization default does.
-	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(90)}), http.StatusOK)
-	got = binding(o.build, build.Id)
-	if got.Effective != nil || got.InvalidReason == nil || !strings.Contains(*got.InvalidReason, "The Heads-up email must go out after the client secret is created: fewer than 90 days before expiry") ||
-		got.Overrides.HeadsUpOffsetDays == nil || *got.Overrides.HeadsUpOffsetDays != 100 {
-		t.Errorf("Build Pipeline's binding under a 90-day Lifetime: effective %+v, invalid %v", got.Effective, got.InvalidReason)
+	// One created now starts with them, and keeps them.
+	res = o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	ci := decode[api.RotationBinding](t, res)
+	if ci.Schedule != (days{Lifetime: new(365), Rotation: new(21)}.in(builtinSchedule())) {
+		t.Errorf("a new binding = %+v, want the Team's defaults", ci.Schedule)
 	}
-	if !sameValue(got.Sources.LifetimeDays, value(90, api.SourceTeam)) {
-		t.Errorf("its Lifetime = %s", valueString(got.Sources.LifetimeDays))
+	// Even defaults it couldn't be created with now, which refuse only a
+	// new one.
+	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(30), RotationThresholdDays: new(10),
+		HeadsUpOffsetDays: new(20), DeletionWarningOffsetDays: new(5)}), http.StatusOK)
+	if got := o.binding(o.build.Id, ci.Id); got.Schedule != ci.Schedule || got.InvalidReason != nil {
+		t.Errorf("under a 30-day default Lifetime, the binding = %+v, invalid %v", got.Schedule, got.InvalidReason)
 	}
-	// And a binding's values are checked against the Team's when it's saved.
-	res = h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, hr.Id), api.UpdateRotationBindingRequest{
-		VaultUri: new(hr.VaultUri), KeyVaultSecretName: hr.KeyVaultSecretName,
-		Overrides: &api.BindingOverrides{HeadsUpOffsetDays: new(100)},
-	})
+	// A binding's values must fit each other, whatever the defaults.
+	res = o.putHR(o.blake, hr, api.UpdateRotationBindingRequest{VaultUri: &hr.VaultUri, Schedule: days{HeadsUp: new(180)}.in(hr.Schedule)})
 	wantStatus(t, res, http.StatusUnprocessableEntity)
-	if e := decode[api.ValidationError](t, res); !slices.ContainsFunc(e.Violations, func(v api.Violation) bool {
-		return v.Field == "headsUpOffsetDays" && v.Rule == api.HeadsUpBelowLifetime
-	}) {
+	if e := decode[api.ValidationError](t, res); len(e.Violations) != 1 || e.Violations[0].Field != "headsUpOffsetDays" || e.Violations[0].Rule != api.HeadsUpBelowLifetime {
 		t.Errorf("422 = %+v", e)
 	}
 
@@ -311,10 +281,11 @@ func TestBindingsFollowTeamDefaults(t *testing.T) {
 
 // TestOrganizationLockClearsTeamDefaults covers an Organization admin
 // locking a default that Teams set their own values of: nothing below a
-// Locked Organization default keeps a value of it, so each Team's goes,
+// Locked Organization default keeps a default of it, so each Team's goes,
 // its other values stay, and each Team gets an audit entry in its
-// Activity. Afterwards a Team can't set its own, though a value equal to
-// the Organization's is accepted and not kept.
+// Activity. A Rotation binding keeps its values. Afterwards a Team can't set
+// its own, though a value equal to the Organization's is accepted and not
+// kept.
 func TestOrganizationLockClearsTeamDefaults(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -353,9 +324,8 @@ func TestOrganizationLockClearsTeamDefaults(t *testing.T) {
 	}
 	res = h.get(o.blake.Client, bindingPath(o.hr.Id, hr.Id))
 	wantStatus(t, res, http.StatusOK)
-	if b := decode[api.RotationBinding](t, res); !sameValue(b.Sources.RotationThresholdDays, value(30, api.SourceOrganization, api.LockedByOrganization)) ||
-		!sameValue(b.Sources.HeadsUpOffsetDays, value(35, api.SourceTeam)) {
-		t.Errorf("HR Portal's binding = %s, %s", valueString(b.Sources.RotationThresholdDays), valueString(b.Sources.HeadsUpOffsetDays))
+	if b := decode[api.RotationBinding](t, res); b.Schedule != hr.Schedule || b.Schedule.RotationThresholdDays != 21 || b.Schedule.HeadsUpOffsetDays != 35 {
+		t.Errorf("HR Portal's binding = %+v, want the Team's defaults it was created with", b.Schedule)
 	}
 
 	// The Organization's entry lists each Team's value it cleared...
@@ -444,42 +414,57 @@ func (o *bindingsOrg) expiresIn(bindingID uuid.UUID, days int) {
 		WHERE binding_id = $1 AND role = 'current'`, bindingID, days)
 }
 
-// TestRotatorFollowsTheTeamThreshold covers the rotation itself, not only
-// the scheduler's query, deciding a binding is due by its Team's rotation
-// threshold: with the Organization's 30 days, a client secret 40 days from
-// expiry isn't due; with the Team's 45, it is, and Rotate rotates it.
-func TestRotatorFollowsTheTeamThreshold(t *testing.T) {
+// editSchedule changes hr-portal's binding's schedule, and nothing else.
+func (o *bindingsOrg) editSchedule(b api.RotationBinding, d days) api.RotationBinding {
+	o.h.t.Helper()
+	res := o.putHR(o.blake, b, api.UpdateRotationBindingRequest{VaultUri: &b.VaultUri, Schedule: d.in(b.Schedule)})
+	wantStatus(o.h.t, res, http.StatusOK)
+	return decode[api.RotationBinding](o.h.t, res)
+}
+
+// TestRotatorFollowsTheBindingsThreshold covers the rotation itself, not
+// only the scheduler's query, deciding a binding is due by its own rotation
+// threshold: a client secret 40 days from expiry isn't due with its 30 days,
+// whatever its Team's default becomes; with 45 of its own, it is, and Rotate
+// rotates it.
+func TestRotatorFollowsTheBindingsThreshold(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.adoptHRPortal()
 	o.expiresIn(b.Id, 40)
-
-	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeSkipped || err != nil {
-		t.Fatalf("under the Organization's threshold of 30 days: %s, %v", out, err)
+	notDue := func(when string) {
+		t.Helper()
+		if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeSkipped || err != nil {
+			t.Fatalf("%s: %s, %v", when, out, err)
+		}
+		if due, err := bindings.DueBindings(t.Context(), dbqOf(h)); err != nil || slices.Contains(due, b.Id) {
+			t.Fatalf("due %s: %v, %v", when, due, err)
+		}
 	}
-	if due, err := bindings.DueBindings(t.Context(), dbqOf(h)); err != nil || slices.Contains(due, b.Id) {
-		t.Fatalf("due under the Organization's threshold: %v, %v", due, err)
-	}
-
+	notDue("with its threshold of 30 days")
 	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{
 		RotationThresholdDays: new(45), HeadsUpOffsetDays: new(50),
 	}), http.StatusOK)
+	notDue("once the Team's default is 45 days")
+
+	o.editSchedule(b, days{Rotation: new(45), HeadsUp: new(50)})
 	if due, err := bindings.DueBindings(t.Context(), dbqOf(h)); err != nil || !slices.Contains(due, b.Id) {
-		t.Fatalf("not due under the Team's threshold: %v, %v", due, err)
+		t.Fatalf("not due with its threshold of 45 days: %v, %v", due, err)
 	}
 	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeRotated || err != nil {
-		t.Fatalf("under the Team's threshold of 45 days: %s, %v", out, err)
+		t.Fatalf("with its threshold of 45 days: %s, %v", out, err)
 	}
 	if got := o.binding(o.hr.Id, b.Id).CurrentClientSecret; got == nil || got.KeyId == b.CurrentClientSecret.KeyId {
 		t.Errorf("the current client secret is still %v", got)
 	}
 }
 
-// TestLifecycleFollowsTeamDefaults covers the Heads-up and the Deletion
-// warning going out at the Team's offsets, 50 and 10 days, not the
-// Organization's 40 and 15.
-func TestLifecycleFollowsTeamDefaults(t *testing.T) {
+// TestLifecycleFollowsTheBinding covers the Heads-up and the Deletion
+// warning going out at the offsets a binding was created with, its Team's
+// 50 and 10 days then, not the Organization's 40 and 15, nor its Team's
+// since.
+func TestLifecycleFollowsTheBinding(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
@@ -487,29 +472,32 @@ func TestLifecycleFollowsTeamDefaults(t *testing.T) {
 		HeadsUpOffsetDays: new(50), DeletionWarningOffsetDays: new(10),
 	}), http.StatusOK)
 	b := o.adoptHRPortal()
+	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{
+		HeadsUpOffsetDays: new(60), DeletionWarningOffsetDays: new(20),
+	}), http.StatusOK)
 	key, end := b.CurrentClientSecret.KeyId, *b.CurrentClientSecret.EndAt
 	clock := h.useClock()
 
-	// A day before the Team's heads-up offset: nothing.
+	// A day before its heads-up offset: nothing.
 	clock.Set(end.Add(-51 * day))
 	h.fire(h.lifecycle)
 	if got := h.occurrences(key); len(got) != 0 {
 		t.Fatalf("51 days before expiry: %v", got)
 	}
-	// At the Team's heads-up offset, 10 days before the Organization's.
+	// At its heads-up offset, 10 days before the Organization's.
 	clock.Set(end.Add(-50*day + time.Hour))
 	h.fire(h.lifecycle)
 	if got := h.occurrences(key); !slices.Equal(got, []string{"heads_up:50"}) {
-		t.Fatalf("at the Team's heads-up offset: %v", got)
+		t.Fatalf("at its heads-up offset: %v", got)
 	}
 
-	// The Organization's rotation threshold, which the Team keeps, trips.
+	// Its rotation threshold, the Organization's, trips.
 	clock.Set(end.Add(-30*day + time.Hour))
 	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeRotated || err != nil {
 		t.Fatalf("rotate: %s, %v", out, err)
 	}
-	// The Organization's deletion-warning offset passes, and nothing goes
-	// out; the Team's comes, and the Deletion warning does.
+	// The Team's deletion-warning offset now and the Organization's pass, and
+	// nothing goes out; its own comes, and the Deletion warning does.
 	clock.Set(end.Add(-11 * day))
 	h.fire(h.lifecycle)
 	if got := h.occurrences(key); !slices.Equal(got, []string{"heads_up:50"}) {
@@ -518,15 +506,15 @@ func TestLifecycleFollowsTeamDefaults(t *testing.T) {
 	clock.Set(end.Add(-10*day + time.Hour))
 	h.fire(h.lifecycle)
 	if got := h.occurrences(key); !slices.Equal(got, []string{"deletion_warning:10", "heads_up:50"}) {
-		t.Fatalf("at the Team's deletion-warning offset: %v", got)
+		t.Fatalf("at its deletion-warning offset: %v", got)
 	}
 }
 
-// TestRotatingFilterFollowsTeamThreshold covers the master list's "rotating
-// within" filter by the Team's rotation threshold: a client secret 40 days
-// from expiry rotates in 10 days under the Organization's 30, and is due
-// already under the Team's 45.
-func TestRotatingFilterFollowsTeamThreshold(t *testing.T) {
+// TestRotatingFilterFollowsTheBinding covers the master list's "rotating
+// within" filter by each binding's own rotation threshold: a client secret 40
+// days from expiry rotates in 10 days with its 30, whatever its Team's
+// default becomes, and is due already with 45 of its own.
+func TestRotatingFilterFollowsTheBinding(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
@@ -541,12 +529,16 @@ func TestRotatingFilterFollowsTeamThreshold(t *testing.T) {
 		return names
 	}
 	if got := rotating(); len(got) != 0 {
-		t.Fatalf("rotating within 5 days under the Organization's threshold: %v", got)
+		t.Fatalf("rotating within 5 days with a threshold of 30: %v", got)
 	}
 	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{
 		RotationThresholdDays: new(45), HeadsUpOffsetDays: new(50),
 	}), http.StatusOK)
+	if got := rotating(); len(got) != 0 {
+		t.Errorf("rotating within 5 days once the Team's default is 45: %v", got)
+	}
+	o.editSchedule(b, days{Rotation: new(45), HeadsUp: new(50)})
 	if got := rotating(); !slices.Equal(got, []string{"Contoso HR Portal"}) {
-		t.Errorf("rotating within 5 days under the Team's threshold: %v", got)
+		t.Errorf("rotating within 5 days with a threshold of 45: %v", got)
 	}
 }

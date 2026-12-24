@@ -43,7 +43,6 @@ function preview(over: Partial<TransferPreview> = {}): TransferPreview {
     settingsShown: true,
     fingerprint: "fp1",
     exemptions: 1,
-    blocked: [],
     bindings: [
       {
         id: "b1b1b1b1-0000-4000-8000-000000000001",
@@ -55,14 +54,6 @@ function preview(over: Partial<TransferPreview> = {}): TransferPreview {
         keyVaultSecretName: "payments-api-client-secret",
         state: "failing",
         vaultShared: false,
-        changes: [
-          {
-            value: "heads_up_offset",
-            from: { days: 14, source: "binding", lockedBy: null },
-            to: { days: 21, source: "team", lockedBy: "team" },
-            ownValueCleared: true,
-          },
-        ],
       },
     ],
     ...over,
@@ -88,7 +79,7 @@ async function chooseOperations() {
 }
 
 describe("TransferDialog", () => {
-  it("offers the other Teams, lists what changes, and transfers with the preview's fingerprint", async () => {
+  it("offers the other Teams, lists what moves, and transfers with the preview's fingerprint", async () => {
     const sent: unknown[] = [];
     server.use(
       handlers.getOrganization(contoso),
@@ -123,12 +114,12 @@ describe("TransferDialog", () => {
     const table = within(dialog).getByRole("table", { name: "Rotation bindings that move" });
     expect(within(table).getByText("Not shared with Operations")).toBeInTheDocument();
     expect(within(table).getByText("Failing")).toBeInTheDocument();
-    expect(within(table).getByRole("term")).toHaveTextContent("Heads-up email");
-    const changes = within(table).getByRole("definition");
-    expect(changes).toHaveTextContent("21 days before expiry · Locked by Operations");
-    expect(changes).toHaveTextContent(
-      "was 14 days before expiry · this binding’s own, which is cleared",
+    expect(table).toHaveTextContent(
+      "It keeps rotating into this vault; the Operations Team can’t move a binding there or add another on it.",
     );
+    expect(
+      within(dialog).getByText("Its Rotation bindings keep their values."),
+    ).toBeInTheDocument();
 
     await waitFor(() => {
       expect(transfer).toBeEnabled();
@@ -137,38 +128,6 @@ describe("TransferDialog", () => {
     await waitFor(() => {
       expect(sent).toEqual([{ teamId: operations.id, fingerprint: "fp1" }]);
     });
-  });
-
-  it("names a binding that stops the transfer, and the fix, and won't transfer", async () => {
-    server.use(
-      handlers.getOrganization(contoso),
-      handlers.teams({ teams: [payments, operations] }),
-      http.get(previewPath, () =>
-        HttpResponse.json(
-          preview({
-            blocked: [
-              {
-                bindingId: "b1b1b1b1-0000-4000-8000-000000000001",
-                message: "The rotation threshold must be less than the Lifetime.",
-              },
-            ],
-          }),
-        ),
-      ),
-    );
-    renderDialog();
-    await chooseOperations();
-    const dialog = screen.getByRole("dialog");
-    expect(
-      await within(dialog).findByText("It can’t go to the Operations Team as it is."),
-    ).toBeInTheDocument();
-    expect(
-      within(dialog).getByText(
-        /1 Rotation binding wouldn’t be able to rotate under the Operations Team’s defaults/,
-      ),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText(/must be less than the Lifetime/)).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Transfer" })).toBeDisabled();
   });
 
   it("shows the transfer as it is now when it changed meanwhile", async () => {
@@ -211,14 +170,14 @@ describe("TransferDialog", () => {
     });
   });
 
-  it("sends a Transfer request, with a note, to a Team the person can't manage, showing none of its settings", async () => {
+  it("sends a Transfer request, with a note, to a Team the person can't manage, showing none of its vault sharing", async () => {
     const sent: unknown[] = [];
     const sender = preview({
       immediate: false,
       settingsShown: false,
       fingerprint: "fp-sender",
     });
-    sender.bindings = sender.bindings.map((b) => ({ ...b, changes: [], vaultShared: null }));
+    sender.bindings = sender.bindings.map((b) => ({ ...b, vaultShared: null }));
     server.use(
       handlers.getOrganization(contoso),
       handlers.teams({ teams: [payments, { ...operations, myRole: null, canManage: false }] }),
@@ -242,10 +201,9 @@ describe("TransferDialog", () => {
       ),
     ).toHaveTextContent("Its 1 Rotation binding, 1 exemption and its Notes would go with it.");
     const table = within(dialog).getByRole("table", { name: "Rotation bindings that move" });
-    expect(within(table).queryByRole("columnheader", { name: /Under Operations/ })).toBeNull();
     expect(within(table).queryByText("Not shared with Operations")).toBeNull();
     expect(
-      within(dialog).getByText(/Their settings may change under the Operations Team’s defaults/),
+      within(dialog).getByText("Its Rotation bindings keep their values."),
     ).toBeInTheDocument();
     expect(
       within(dialog).getByText(/You aren’t a Team owner of the Operations Team/),
@@ -293,7 +251,7 @@ describe("AcceptTransferDialog", () => {
     canCancel: false,
   };
 
-  it("shows the note and every setting that changes, and accepts with the preview's fingerprint", async () => {
+  it("shows the note and what moves, and accepts with the preview's fingerprint", async () => {
     const sent: unknown[] = [];
     server.use(
       http.get("*/api/v1/orgs/contoso/transfer-requests/:id/preview", () =>
@@ -331,9 +289,10 @@ describe("AcceptTransferDialog", () => {
       ),
     ).toHaveTextContent("Take it from the Payments Team for the Operations Team?");
     const table = within(dialog).getByRole("table", { name: "Rotation bindings that move" });
-    expect(within(table).getByRole("definition")).toHaveTextContent(
-      "21 days before expiry · Locked by Operations",
-    );
+    expect(within(table).getByText("Not shared with Operations")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Its Rotation bindings keep their values."),
+    ).toBeInTheDocument();
     const accept = within(dialog).getByRole("button", { name: "Accept" });
     await waitFor(() => {
       expect(accept).toBeEnabled();

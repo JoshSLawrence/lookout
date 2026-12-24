@@ -14,7 +14,6 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 )
 
 // Interval is how often the worker runs the Scheduler, so a digest goes out
@@ -378,16 +377,6 @@ func (s *Scheduler) sendIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, t tar
 		return false, fmt.Errorf("record that %s was sent: %w", t.describe, err)
 	}
 	return true, nil
-}
-
-// builtinThresholdDays is the built-in rotation threshold, for
-// Organizations that never saved their own defaults.
-func builtinThresholdDays() (int32, error) {
-	d := rotationpolicy.Builtin().RotationThreshold.Days
-	if d < 1 || d > 3650 {
-		return 0, fmt.Errorf("a built-in rotation threshold of %d days is out of range", d)
-	}
-	return int32(d), nil
 }
 
 // Args are the (empty) arguments of the periodic job that runs the

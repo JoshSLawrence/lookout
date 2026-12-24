@@ -4,12 +4,14 @@
 // themselves.
 //
 //   - Service is what the API uses: create and edit bindings, and force a
-//     rotation. A new binding starts from its Team's defaults (package
-//     tenancy); a Team that Locks its default Key Vault holds new and
-//     moved bindings to it. Team owners of the claiming Team and
-//     Organization admins can; each change locks the Organization
-//     (tenancy.LockTeam) and checks the Account's role and the app
-//     registration's state again inside its transaction.
+//     rotation. Each binding keeps its own Rotation schedule (ADR-0016):
+//     its Team's defaults (package tenancy) are what the form for a new one
+//     starts with, and a Lock holds only a value that's being saved. A Team
+//     that Locks its default Key Vault holds new and moved bindings to it.
+//     Team owners of the claiming Team and Organization admins can; each
+//     change locks the Organization (tenancy.LockTeam) and checks the
+//     Account's role and the app registration's state again inside its
+//     transaction.
 //   - Rotator is what the worker uses: one rotation of one binding, run by
 //     the RotateArgs job, which is unique per binding, and scheduled by
 //     the ScheduleRotationsArgs job when a current client secret comes
@@ -253,15 +255,14 @@ type Binding struct {
 	Current *ManagedClientSecret
 	// Superseded are the client secrets it replaced, newest first.
 	Superseded []ManagedClientSecret
-	// Effective are the values it rotates with, resolved against its
-	// Team's defaults and the Organization defaults as they are now, or nil
-	// if they no longer resolve, in which case Invalid says why.
-	Effective *rotationpolicy.Effective
-	Invalid   rotationpolicy.Violations
-	// Values are its five values, and where each comes from: the
-	// Organization, its Team or itself. They're there even when Effective
-	// is nil.
-	Values rotationpolicy.Values
+	// Invalid is why it can't rotate with the values it keeps, if it can't:
+	// they're out of order, or its Entra tenant refuses its Lifetime.
+	Invalid rotationpolicy.Violations
+	// Defaults are what a new binding of its Team would start with now, and
+	// MaxLifetimeDays the longest Lifetime it could choose. They change
+	// nothing about this one.
+	Defaults        rotationpolicy.Values
+	MaxLifetimeDays int
 	// BlockedRecipients are its extra addresses outside the Organization's
 	// Allowed domains, which get nothing until a domain is allowed or they
 	// are removed.
@@ -352,10 +353,10 @@ func (b Binding) AwaitingFirst() bool {
 	return b.Current == nil && b.BrokenAt == nil
 }
 
-// Overrides are the binding's own values; nil takes its Team's default,
-// or the Organization's.
-func (b Binding) Overrides() rotationpolicy.Overrides {
-	return overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays, b.GracePeriodDays)
+// Schedule is its Rotation schedule: the five values it keeps, whatever its
+// Team's or the Organization's defaults become.
+func (b Binding) Schedule() rotationpolicy.Schedule {
+	return scheduleOf(b.RotationBinding)
 }
 
 // AppBindings are an app registration's bindings.
@@ -447,9 +448,8 @@ func (s *Service) counts(ctx context.Context, q *dbq.Queries, m tenancy.Membersh
 }
 
 // inSnapshot runs fn in a read-only transaction that reads one snapshot,
-// so that what it reads agrees: a binding's overrides and the Organization
-// defaults they resolve against are read as they were at one moment, and
-// a Lock that clears the overrides meanwhile never shows half done.
+// so that what it reads agrees: a binding, its client secrets and the
+// defaults shown beside it are read as they were at one moment.
 func (s *Service) inSnapshot(ctx context.Context, fn func(q *dbq.Queries) error) error {
 	return s.inSnapshotTx(ctx, func(tx pgx.Tx) error {
 		return fn(s.q.WithTx(tx))
@@ -489,8 +489,8 @@ func (s *Service) forApp(ctx context.Context, q *dbq.Queries, m tenancy.Membersh
 	return out, nil
 }
 
-// withClientSecrets adds each binding's client secrets and effective
-// values.
+// withClientSecrets adds each binding's client secrets, whether it can
+// rotate with its values, and what a new one would start with.
 func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView, rows []dbq.RotationBinding) ([]Binding, error) {
 	out := make([]Binding, len(rows))
 	if len(rows) == 0 {
@@ -580,18 +580,16 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 				b.Superseded = append(b.Superseded, mcs)
 			}
 		}
-		own := overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays, r.GracePeriodDays)
-		b.Values = rotationpolicy.Layer(d.Defaults, team, own)
 		for j, cs := range b.Superseded {
 			if cs.EndAt != nil {
-				at := rotationpolicy.CleanupAt(*cs.EndAt, b.Values.GracePeriod.Days)
+				at := rotationpolicy.CleanupAt(*cs.EndAt, int(b.GracePeriodDays))
 				b.Superseded[j].CleanupAt = &at
 			}
 		}
-		b.Effective, b.Invalid, err = resolveEffective(d.Defaults, team, own, policy)
-		if err != nil {
+		if b.Invalid, err = invalid(b.Schedule(), policy); err != nil {
 			return nil, err
 		}
+		b.Defaults, b.MaxLifetimeDays = rotationpolicy.ForTeam(d.Defaults, team), d.Lifetime.MaxDays
 		out[i] = b
 	}
 	return out, nil
@@ -607,9 +605,10 @@ type Schedule struct {
 	RotationQueued bool
 	// Rotation is the rotation of it that's in progress, or nil.
 	Rotation *RotationInProgress
-	// Effective are the values it rotates with, or nil if they no longer
-	// resolve (Binding.Effective).
-	Effective *rotationpolicy.Effective
+	// Values are the five values it keeps, and Invalid why it can't rotate
+	// with them, if it can't (Binding.Invalid).
+	Values  rotationpolicy.Schedule
+	Invalid rotationpolicy.Violations
 	// Current is its current client secret.
 	Current *ManagedClientSecret
 }
@@ -639,10 +638,6 @@ func (s *Service) Schedules(ctx context.Context, m tenancy.Membership, ids []uui
 		for i, r := range rows {
 			own[i] = r.ID
 		}
-		d, err := tenancy.LoadDefaults(ctx, q, m.OrgID)
-		if err != nil {
-			return err
-		}
 		secrets, err := q.ListBindingClientSecretsOf(ctx, own)
 		if err != nil {
 			return fmt.Errorf("list the client secrets of Rotation bindings: %w", err)
@@ -658,27 +653,15 @@ func (s *Service) Schedules(ctx context.Context, m tenancy.Membership, ids []uui
 		if err != nil {
 			return err
 		}
-		teams := map[uuid.UUID]rotationpolicy.TeamDefaults{}
 		for _, r := range rows {
-			var team rotationpolicy.TeamDefaults
-			if r.TeamID != nil {
-				t, ok := teams[*r.TeamID]
-				if !ok {
-					if t, err = tenancy.LoadTeamDefaults(ctx, q, m.OrgID, r.TeamID); err != nil {
-						return err
-					}
-					teams[*r.TeamID] = t
-				}
-				team = t
-			}
-			policy := tenantPolicy(r.EntraTenantName, r.PasswordLifetimeStatus, r.PasswordLifetimeDays)
-			effective, _, err := resolveEffective(d.Defaults, team, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays, r.GracePeriodDays), policy)
+			values := scheduleFrom(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays, r.GracePeriodDays)
+			cant, err := invalid(values, tenantPolicy(r.EntraTenantName, r.PasswordLifetimeStatus, r.PasswordLifetimeDays))
 			if err != nil {
 				return err
 			}
 			out[r.ID] = Schedule{
 				FailingSince: r.FailingSince, ConsecutiveFailures: int(r.ConsecutiveFailures), RotationQueued: r.RotationRequestedAt != nil,
-				Rotation: rotations[r.ID], Effective: effective, Current: current[r.ID],
+				Rotation: rotations[r.ID], Values: values, Invalid: cant, Current: current[r.ID],
 			}
 		}
 		return nil
@@ -686,18 +669,13 @@ func (s *Service) Schedules(ctx context.Context, m tenancy.Membership, ids []uui
 	return out, err
 }
 
-// resolveEffective returns the values a binding's overrides resolve to,
-// under its Team's defaults t, or nil and why they don't.
-func resolveEffective(d rotationpolicy.Defaults, t rotationpolicy.TeamDefaults, o rotationpolicy.Overrides, policy rotationpolicy.TenantPolicy) (*rotationpolicy.Effective, rotationpolicy.Violations, error) {
-	e, err := rotationpolicy.ResolveTeam(d, t, o, policy)
-	var v rotationpolicy.Violations
-	switch {
-	case errors.As(err, &v):
-		return nil, v, nil
-	case err != nil:
-		return nil, nil, err
+// invalid is why a binding can't rotate with the values s, or nil if it can.
+func invalid(s rotationpolicy.Schedule, policy rotationpolicy.TenantPolicy) (rotationpolicy.Violations, error) {
+	err := s.Check(policy)
+	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
+		return v, nil
 	}
-	return &e, nil, nil
+	return nil, err
 }
 
 func managedClientSecret(cs dbq.ListBindingClientSecretsOfRow) ManagedClientSecret {
@@ -842,8 +820,8 @@ func (n NewBinding) startedFrom() string {
 // (StartFresh). The Account must be a Team
 // owner of the claiming Team or an Organization admin. The app registration
 // must be claimed, not a connection's, exist in Entra, and be writable in
-// its Entra tenant's write mode. The overrides must resolve against the
-// Organization defaults and the Entra tenant's policy. Lookout pre-checks
+// its Entra tenant's write mode. Its Rotation schedule must pass
+// rotationpolicy.ValidateSchedule, as a new binding's. Lookout pre-checks
 // the vault first, with a real data-plane call, and refuses if it fails
 // (*PrecheckError), but never one that isn't available to the Team
 // (*VaultNotAvailableError), or unregistered where the Organization allows
@@ -904,7 +882,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err := checkTeamVault(ctx, q, m, app, vault, nil); err != nil {
 			return err
 		}
-		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
+		if err := s.checkSchedule(ctx, q, m, app, c.schedule, nil); err != nil {
 			return err
 		}
 		var secret *dbq.ClientSecret
@@ -925,9 +903,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		created, err = q.InsertBinding(ctx, dbq.InsertBindingParams{
 			OrganizationID: m.OrgID, AppRegistrationID: app.ID, VaultUri: vault.uri.String(),
 			RegisteredVaultID: vault.id(), VaultEntraTenantID: entraTenant, VaultKeyVaultConnectionID: keyVaultConnection, KeyVaultSecretName: c.name,
-			LifetimeDays: int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
-			HeadsUpOffsetDays: int32Ptr(c.overrides.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Ptr(c.overrides.DeletionWarningOffsetDays),
-			GracePeriodDays: int32Ptr(c.overrides.GracePeriodDays),
+			LifetimeDays: int32Of(c.schedule.LifetimeDays), RotationThresholdDays: int32Of(c.schedule.RotationThresholdDays),
+			HeadsUpOffsetDays: int32Of(c.schedule.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Of(c.schedule.DeletionWarningOffsetDays),
+			GracePeriodDays: int32Of(c.schedule.GracePeriodDays),
 			ExtraRecipients: c.recipients, RequestRotation: !n.AdoptCurrentValue, CreatedBy: &m.AccountID,
 		})
 		if isUniqueViolation(err, "rotation_bindings_vault_secret_key") {
@@ -1008,7 +986,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 }
 
 // Update changes a Rotation binding's settings. As for Create, the
-// Account must manage the claiming Team, and the overrides must resolve.
+// Account must manage the claiming Team, and its Rotation schedule must pass
+// rotationpolicy.ValidateSchedule: a value this save doesn't change stays,
+// whatever a Lock, the longest Lifetime or the Entra tenant's policy says now.
 // A new vault or Key Vault secret name moves it: the vault must be available
 // to the Team, as for Create, and is pre-checked, and a rotation is queued
 // so the new Key Vault secret holds the current value. Any other edit leaves
@@ -1083,7 +1063,8 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			}
 			uri, registered, connection = to.uri.String(), to.id(), to.connection
 		}
-		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
+		saved := scheduleOf(old)
+		if err := s.checkSchedule(ctx, q, m, app, c.schedule, &saved); err != nil {
 			return err
 		}
 		// Only the addresses it didn't have are checked: one saved before
@@ -1100,9 +1081,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		updated, err := q.UpdateBinding(ctx, dbq.UpdateBindingParams{
 			ID: old.ID, VaultUri: uri, RegisteredVaultID: registered, VaultEntraTenantID: entraTenant, VaultKeyVaultConnectionID: keyVaultConnection,
 			KeyVaultSecretName: c.name,
-			LifetimeDays:       int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
-			HeadsUpOffsetDays: int32Ptr(c.overrides.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Ptr(c.overrides.DeletionWarningOffsetDays),
-			GracePeriodDays: int32Ptr(c.overrides.GracePeriodDays),
+			LifetimeDays:       int32Of(c.schedule.LifetimeDays), RotationThresholdDays: int32Of(c.schedule.RotationThresholdDays),
+			HeadsUpOffsetDays: int32Of(c.schedule.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Of(c.schedule.DeletionWarningOffsetDays),
+			GracePeriodDays: int32Of(c.schedule.GracePeriodDays),
 			ExtraRecipients: c.recipients, RequestRotation: move,
 		})
 		if isUniqueViolation(err, "rotation_bindings_vault_secret_key") {
@@ -1422,29 +1403,24 @@ func lockClaimed(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appR
 	return access, app, nil
 }
 
-// resolve checks overrides against the defaults of the Team that claims
-// the app registration, the Organization defaults and the Entra tenant's
-// policy, as they are under the Organization's lock, and returns the
-// overrides to keep. An override of a Locked value, the Organization's or
-// the Team's, is refused, unless it equals the value, when it isn't kept:
-// Lookout keeps no override of a Locked value.
-func (s *Service) resolve(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView, o rotationpolicy.Overrides) (rotationpolicy.Overrides, error) {
+// checkSchedule checks the Rotation schedule being saved, over saved, the one
+// the binding has, or nil for a new one, against the defaults of the Team that
+// claims the app registration, the Organization defaults and the Entra
+// tenant's policy, as they are under the Organization's lock.
+func (s *Service) checkSchedule(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView, next rotationpolicy.Schedule, saved *rotationpolicy.Schedule) error {
 	d, err := tenancy.LoadDefaults(ctx, q, m.OrgID)
 	if err != nil {
-		return rotationpolicy.Overrides{}, err
+		return err
 	}
 	team, err := tenancy.LoadTeamDefaults(ctx, q, m.OrgID, app.TeamID)
 	if err != nil {
-		return rotationpolicy.Overrides{}, err
+		return err
 	}
 	pol, err := q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
 	if err != nil {
-		return rotationpolicy.Overrides{}, fmt.Errorf("read the Entra tenant's policy: %w", err)
+		return fmt.Errorf("read the Entra tenant's policy: %w", err)
 	}
-	if _, err := rotationpolicy.ResolveTeam(d.Defaults, team, o, tenantPolicy(pol.DisplayName, pol.PasswordLifetimeStatus, pol.PasswordLifetimeDays)); err != nil {
-		return rotationpolicy.Overrides{}, err
-	}
-	return o.WithoutLockedBy(d.Defaults, team), nil
+	return rotationpolicy.ValidateSchedule(d.Defaults, team, next, saved, tenantPolicy(pol.DisplayName, pol.PasswordLifetimeStatus, pol.PasswordLifetimeDays))
 }
 
 // precheck makes a real data-plane call to the vault with the connection a
@@ -1659,7 +1635,7 @@ func settingsDetails(ctx context.Context, q *dbq.Queries, m tenancy.Membership, 
 	d := map[string]any{
 		"vaultUri":           b.VaultUri,
 		"keyVaultSecretName": b.KeyVaultSecretName,
-		"overrides":          overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays, b.GracePeriodDays),
+		"schedule":           scheduleOf(b),
 		"extraRecipients":    b.ExtraRecipients,
 	}
 	vault, err := registeredVaultName(ctx, q, m.OrgID, b.RegisteredVaultID)

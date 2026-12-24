@@ -25,7 +25,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
@@ -296,8 +295,8 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	jobCtx := ctx
 	lease := uuid.New()
 	var row dbq.LockBindingForRotationRow
-	var eff rotationpolicy.Effective
-	var effErr error
+	var schedule rotationpolicy.Schedule
+	var scheduleErr error
 	var attempt, interrupted *orphans.Attempt
 	taken := false
 	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
@@ -317,18 +316,9 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 			return nil
 		}
 		now := r.Now().UTC()
-		d, err := tenancy.LoadDefaults(ctx, q, row.OrganizationID)
-		if err != nil {
-			return err
-		}
-		team, err := tenancy.LoadTeamDefaults(ctx, q, row.OrganizationID, row.TeamID)
-		if err != nil {
-			return err
-		}
-		own := overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays, row.GracePeriodDays)
-		// As ListBindingsDueForRotation finds it, by binding_policy_view.
-		threshold := rotationpolicy.Layer(d.Defaults, team, own).RotationThreshold.Days
-		due := row.RotationRequestedAt != nil || (row.CurrentEndAt != nil && !row.CurrentEndAt.After(now.AddDate(0, 0, threshold)))
+		schedule = scheduleFrom(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays, row.GracePeriodDays)
+		// As ListBindingsDueForRotation finds it.
+		due := row.RotationRequestedAt != nil || (row.CurrentEndAt != nil && !row.CurrentEndAt.After(now.AddDate(0, 0, schedule.RotationThresholdDays)))
 		if !due {
 			// A request to write without waiting was for a rotation, such as
 			// one interrupted since, that isn't due any more.
@@ -353,17 +343,16 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 				return fmt.Errorf("read the interrupted rotation's attempt: %w", err)
 			}
 		}
-		policy := tenantPolicy(row.EntraTenantName, row.PasswordLifetimeStatus, row.PasswordLifetimeDays)
-		eff, effErr = rotationpolicy.ResolveTeam(d.Defaults, team, own, policy)
+		scheduleErr = schedule.Check(tenantPolicy(row.EntraTenantName, row.PasswordLifetimeStatus, row.PasswordLifetimeDays))
 		params := dbq.TakeRotationLeaseParams{ID: row.ID, Lease: &lease, LeaseSecs: LeaseSecs(r.propagationWait)}
-		if effErr == nil {
+		if scheduleErr == nil {
 			// Its display name names this one attempt. It's recorded just
 			// before Graph is asked (recordAttempt).
 			id := uuid.New()
 			attempt = &orphans.Attempt{
 				ID:          id,
 				DisplayName: orphans.DisplayName(fmt.Sprintf("Lookout: %s %s", row.KeyVaultSecretName, now.Format(time.DateOnly)), id),
-				End:         now.AddDate(0, 0, eff.LifetimeDays).Truncate(time.Second),
+				End:         now.AddDate(0, 0, schedule.LifetimeDays).Truncate(time.Second),
 			}
 			params.AttemptName, params.AttemptEnd = &attempt.DisplayName, &attempt.End
 		}
@@ -380,9 +369,9 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 
 	// The lease is ours. Everything from here records its outcome, which
 	// ends the lease.
-	if effErr != nil {
-		return r.fail(ctx, log, row, lease, "This Rotation binding's values no longer meet the Organization defaults or the Entra tenant's policy: "+
-			effErr.Error()+" Edit the binding so they do.", effErr)
+	if scheduleErr != nil {
+		return r.fail(ctx, log, row, lease, "This Rotation binding can't rotate with the values it has: "+
+			scheduleErr.Error()+" Edit the binding to change them.", scheduleErr)
 	}
 	if err := rotatableRow(row); err != nil {
 		return r.fail(ctx, log, row, lease, describe(err), err)
@@ -1591,15 +1580,7 @@ func (w *ScheduleRotationsWorker) Work(ctx context.Context, _ *river.Job[Schedul
 // DueBindings lists the bindings a rotation is due for, as the scheduler
 // queues them.
 func DueBindings(ctx context.Context, q *dbq.Queries) ([]uuid.UUID, error) {
-	builtin := rotationpolicy.Builtin().RotationThreshold.Days
-	threshold := int32Ptr(&builtin)
-	if threshold == nil {
-		return nil, errors.New("the built-in rotation threshold is out of range")
-	}
-	ids, err := q.ListBindingsDueForRotation(ctx, dbq.ListBindingsDueForRotationParams{
-		BuiltinThresholdDays: *threshold,
-		RetryFailingSecs:     int32(RetryFailingEvery / time.Second),
-	})
+	ids, err := q.ListBindingsDueForRotation(ctx, int32(RetryFailingEvery/time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("list Rotation bindings due a rotation: %w", err)
 	}

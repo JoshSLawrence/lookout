@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { axeInBothThemes } from "./axe";
 import {
+  builtInSchedule,
   allowUnregisteredVaults,
   createOrganization,
   fakeContoso,
@@ -60,6 +61,7 @@ async function bind(page: Page, slug: string, team: string, app: string, vaultUr
         clientSecretId: secret.id,
         vaultUri,
         keyVaultSecretName: "contoso-payroll",
+        schedule: builtInSchedule,
         adoptCurrentValue: true,
       },
     },
@@ -900,6 +902,7 @@ test("four bindings named test-secret, in four vaults, each say which vault firs
     const b = await api<{ id: string }>(`${o}/app-registrations/${app.id}/bindings`, {
       registeredVaultId: vaultId(vault),
       keyVaultSecretName: "test-secret",
+      schedule: builtInSchedule,
       ...start,
     });
     return { vault, path: `/o/${org.slug}/app-registrations/${app.id}/bindings/${b.id}` };

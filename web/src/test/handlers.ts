@@ -84,23 +84,17 @@ type RotationValues = ResponseBody<
   200
 >["effective"];
 
+type Binding = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
+  "get",
+  200
+>;
+
 type TeamDefaultLocks = ResponseBody<
   "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults",
   "get",
   200
 >["locked"];
-
-type RotationOverride = ResponseBody<
-  "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides",
-  "get",
-  200
->["overrides"][number];
-
-type TeamBindingVault = ResponseBody<
-  "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides",
-  "get",
-  200
->["bindingVaults"][number];
 
 type SelfRotation = ResponseBody<
   "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation",
@@ -145,6 +139,37 @@ export function organizationSources(): RotationValues {
     headsUpOffsetDays: org(40),
     deletionWarningOffsetDays: org(15),
     gracePeriodDays: org(0),
+  };
+}
+
+/**
+ * A Rotation binding's own values, the built-in defaults but for own, and what
+ * a new binding of its Team starts with, those defaults but for defaults.
+ */
+export function bindingValues(
+  own: Partial<Binding["schedule"]> = {},
+  defaults: Partial<Binding["defaults"]> = {},
+): Pick<Binding, "schedule" | "defaults" | "invalidReason"> {
+  const now = (days: number) => ({ days, lockedBy: null });
+  return {
+    schedule: {
+      lifetimeDays: 180,
+      rotationThresholdDays: 30,
+      headsUpOffsetDays: 40,
+      deletionWarningOffsetDays: 15,
+      gracePeriodDays: 0,
+      ...own,
+    },
+    defaults: {
+      lifetimeDays: now(180),
+      rotationThresholdDays: now(30),
+      headsUpOffsetDays: now(40),
+      deletionWarningOffsetDays: now(15),
+      gracePeriodDays: now(0),
+      maxLifetimeDays: 730,
+      ...defaults,
+    },
+    invalidReason: null,
   };
 }
 
@@ -953,16 +978,6 @@ export const handlers = {
       ...body,
     }),
 
-  /** What locking a Team's defaults would clear: by default, nothing. */
-  teamRotationOverrides: (
-    overrides: RotationOverride[] = [],
-    bindingVaults: TeamBindingVault[] = [],
-  ) =>
-    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", 200, {
-      overrides,
-      bindingVaults,
-    }),
-
   /** Answers each PUT with what it was sent, as the Team's own values. */
   setTeamRotationDefaults: (
     respond: (body: {
@@ -1227,12 +1242,14 @@ export const handlers = {
   orgDefaults: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/defaults", 200, body),
 
-  rotationOverrides: (
-    body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults/overrides", "get", 200> = {
-      overrides: [],
-      teamDefaults: [],
-    },
-  ) => json("get", "/api/v1/orgs/{orgSlug}/defaults/overrides", 200, body),
+  /** The values Teams set of their own: by default, none. */
+  teamDefaultOverrides: (
+    teamDefaults: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/defaults/overrides",
+      "get",
+      200
+    >["teamDefaults"] = [],
+  ) => json("get", "/api/v1/orgs/{orgSlug}/defaults/overrides", 200, { teamDefaults }),
 
   /** Answers each PUT with the defaults it was sent. */
   setOrgDefaults: (onRequest: (body: unknown, request: Request) => void = () => undefined) =>

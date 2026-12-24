@@ -15,10 +15,10 @@ const (
 	// and Notes (#408). Its Team is the receiving Team and its other Team
 	// the giving one (Related.OtherTeam), so it's in both Teams' Activity;
 	// details.teamId and details.team are from and to pairs.
-	// details.bindings lists each binding that moved, with the settings that
-	// changed under the receiving Team's defaults (changes), and
-	// details.ownValuesCleared how many of the bindings' own values the
-	// receiving Team's Locks cleared.
+	// details.bindings lists each binding that moved. In an entry from when
+	// bindings followed their Team's defaults (ADR-0015), each may say what
+	// changed under the receiving Team's (changes), and
+	// details.ownValuesCleared how many of their own values its Locks cleared.
 	AppRegistrationTransferred Action = "app_registration.transferred"
 	// ClaimRequestSubmitted is a Team asking to claim an app registration.
 	ClaimRequestSubmitted Action = "claim_request.submitted"

@@ -66,19 +66,17 @@ func (h *harness) emailOf(accountID uuid.UUID) string {
 
 // TestTransfer covers a Team owner of both Teams transferring an app
 // registration: its binding, on a Registered vault the receiving Team
-// isn't shared, its exemption and its Note go with it, with the settings
-// that change under the receiving Team's defaults shown first and its own
-// value of one that Team Locks cleared. The entry is in both Teams'
-// Activity, and both Teams' owners are emailed.
+// isn't shared, its exemption and its Note go with it. The binding keeps
+// its values, whatever the receiving Team's defaults and Locks. The entry is
+// in both Teams' Activity, and both Teams' owners are emailed.
 func TestTransfer(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
 	b := o.onVault(v)
-	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{
-		RegisteredVaultId: &v.Id, Overrides: &api.BindingOverrides{HeadsUpOffsetDays: new(45)},
-	}), http.StatusOK)
+	own := days{HeadsUp: new(45)}.in(b.Schedule)
+	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, Schedule: own}), http.StatusOK)
 	wantStatus(t, h.call(o.blake, http.MethodPut, appPath(o.hr.Id)+"/exemption",
 		api.SetExemptionRequest{Reason: "Rotated by the vendor", ExpiryWarnings: true}), http.StatusOK)
 	wantStatus(t, h.setNote(o.blake, "contoso", o.hr.Id, nil, "Pager: platform on-call.", 0), http.StatusOK)
@@ -86,24 +84,12 @@ func TestTransfer(t *testing.T) {
 	o.ownsOperations()
 
 	p := o.transferPreview(o.blake, o.hr.Id, o.ops.Id)
-	if !p.Immediate || p.FromTeam.Id != o.payments.Id || p.ToTeam.Name != "Operations" || p.Exemptions != 1 || len(p.Blocked) != 0 {
+	if !p.Immediate || p.FromTeam.Id != o.payments.Id || p.ToTeam.Name != "Operations" || p.Exemptions != 1 || !p.SettingsShown {
 		t.Fatalf("preview: %+v", p)
 	}
 	if len(p.Bindings) != 1 || p.Bindings[0].Id != b.Id || p.Bindings[0].VaultShared == nil || *p.Bindings[0].VaultShared ||
 		p.Bindings[0].RegisteredVault == nil || p.Bindings[0].RegisteredVault.Name != "Payments production" {
 		t.Fatalf("preview's binding: %+v", p.Bindings)
-	}
-	changes := map[api.TransferValueChangeValue]api.TransferValueChange{}
-	for _, c := range p.Bindings[0].Changes {
-		changes[c.Value] = c
-	}
-	if c := changes[api.TransferValueLifetime]; len(changes) != 2 || c.From.Days != 180 || c.From.Source != api.SourceOrganization ||
-		c.To.Days != 90 || c.To.Source != api.SourceTeam || c.OwnValueCleared {
-		t.Errorf("changes: %+v", p.Bindings[0].Changes)
-	}
-	if c := changes[api.TransferValueHeadsUpOffset]; c.From.Days != 45 || c.From.Source != api.SourceBinding ||
-		c.To.Days != 50 || c.To.LockedBy == nil || *c.To.LockedBy != api.LockedByTeam || !c.OwnValueCleared {
-		t.Errorf("heads-up offset change: %+v", c)
 	}
 
 	res := o.transfer(o.blake, o.hr.Id, o.ops.Id, p.Fingerprint)
@@ -116,8 +102,8 @@ func TestTransfer(t *testing.T) {
 	if a.Note.Body != "Pager: platform on-call." || a.AppRegistration.Exemption == nil {
 		t.Errorf("the Note or the exemption didn't stay: %+v, %+v", a.Note, a.AppRegistration.Exemption)
 	}
-	if len(a.Bindings) != 1 || a.Bindings[0].Id != b.Id || a.Bindings[0].Overrides.HeadsUpOffsetDays != nil ||
-		a.Bindings[0].Effective == nil || a.Bindings[0].Effective.LifetimeDays != 90 || a.Bindings[0].Effective.HeadsUpOffsetDays != 50 {
+	if len(a.Bindings) != 1 || a.Bindings[0].Id != b.Id || a.Bindings[0].Schedule != own || a.Bindings[0].InvalidReason != nil ||
+		a.Bindings[0].Defaults.LifetimeDays.Days != 90 || a.Bindings[0].Defaults.HeadsUpOffsetDays.Days != 50 {
 		t.Errorf("the binding after the transfer: %+v", a.Bindings)
 	}
 	if n := h.count(`SELECT count(*) FROM exemptions WHERE app_registration_id = $1 AND team_id = $2`, o.hr.Id, o.ops.Id); n != 1 {
@@ -134,7 +120,7 @@ func TestTransfer(t *testing.T) {
 
 	// One entry, in both Teams' Activity and the app registration's.
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'app_registration.transferred' AND target_id = $1
-		AND acting_role = 'team_owner' AND team_id = $2 AND other_team_id = $3 AND details->>'ownValuesCleared' = '1'
+		AND acting_role = 'team_owner' AND team_id = $2 AND other_team_id = $3 AND NOT details ? 'ownValuesCleared'
 		AND details->'team'->>'from' = 'Payments' AND details->'team'->>'to' = 'Operations' AND details->>'exemptions' = '1'
 		AND details->'bindings'->0->>'registeredVault' = 'Payments production' AND details->'bindings'->0->>'vaultShared' = 'false'`,
 		o.hr.Id.String(), o.ops.Id, o.payments.Id); n != 1 {
@@ -182,14 +168,16 @@ func TestTransferAuthorization(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
+	// HR Portal's client secret goes to a Registered vault that isn't shared
+	// with Operations.
+	o.onVault(o.paymentsVault(selectedTeams(o.payments.Id)))
 
 	// Dana owns only Operations: not the claiming Team.
 	wantError(t, h.get(o.dana.Client, transferPreviewPath(o.hr.Id, o.ops.Id)), http.StatusForbidden, "forbidden")
 	wantError(t, o.transfer(o.dana, o.hr.Id, o.ops.Id, "x"), http.StatusForbidden, "forbidden")
-	// Blake owns only Payments: not the receiving Team, whose defaults,
-	// Locks and vault sharing the preview doesn't show him, and to which he
-	// can only send a Transfer request (TestTransferRequest). The full
-	// preview's fingerprint isn't his.
+	// Blake owns only Payments: not the receiving Team, whose vault sharing
+	// the preview doesn't show him, and to which he can only send a Transfer
+	// request (TestTransferRequest). The full preview's fingerprint isn't his.
 	if p := o.transferPreview(o.blake, o.hr.Id, o.ops.Id); p.Immediate || p.SettingsShown {
 		t.Errorf("the preview of someone who can't manage the receiving Team: %+v", p)
 	}
@@ -223,33 +211,25 @@ func TestTransferAuthorization(t *testing.T) {
 }
 
 // TestTransferRefusals covers a transfer that the preview no longer
-// describes, and one that would leave a binding unable to rotate. Neither
-// changes anything. A rotation in progress doesn't stop one.
+// describes, which changes nothing. The receiving Team's defaults never
+// refuse one, nor change its preview, even when its binding's values
+// couldn't be chosen there; nor does a rotation in progress.
 func TestTransferRefusals(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.ownsOperations()
-	res := o.onHR(o.blake, api.CreateRotationBindingRequest{
-		Overrides: &api.BindingOverrides{RotationThresholdDays: new(100), HeadsUpOffsetDays: new(120)},
-	})
+	own := days{Rotation: new(100), HeadsUp: new(120)}.in(builtinSchedule())
+	res := o.onHR(o.blake, api.CreateRotationBindingRequest{Schedule: own})
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
 
-	// Operations' defaults change after the preview.
+	// A binding it doesn't show is added after the preview.
 	p := o.transferPreview(o.blake, o.hr.Id, o.ops.Id)
-	if len(p.Blocked) != 0 || len(p.Bindings[0].Changes) != 0 {
-		t.Fatalf("preview under Operations' defaults as they were: %+v", p)
-	}
-	wantStatus(t, o.setTeamDefaults(o.dana, o.ops.Id, api.TeamDefaultValues{LifetimeDays: new(90)}), http.StatusOK)
+	req := startFresh()
+	req.VaultUri, req.KeyVaultSecretName = new(otherVault), "hr-portal-second"
+	wantStatus(t, o.createBinding(o.blake, o.hr, "", req), http.StatusCreated)
 	wantError(t, o.transfer(o.blake, o.hr.Id, o.ops.Id, p.Fingerprint), http.StatusConflict, "transfer_changed")
-
-	// Its own threshold, 100 days, isn't under Operations' Lifetime, 90.
-	p = o.transferPreview(o.blake, o.hr.Id, o.ops.Id)
-	if len(p.Blocked) != 1 || p.Blocked[0].BindingId != b.Id || p.Blocked[0].Message == "" {
-		t.Fatalf("blocked: %+v", p.Blocked)
-	}
-	wantError(t, o.transfer(o.blake, o.hr.Id, o.ops.Id, p.Fingerprint), http.StatusConflict, "transfer_blocked")
 	if n := h.count(`SELECT count(*) FROM claims WHERE app_registration_id = $1 AND team_id = $2`, o.hr.Id, o.payments.Id); n != 1 {
 		t.Fatal("a refused transfer moved the claim")
 	}
@@ -257,16 +237,15 @@ func TestTransferRefusals(t *testing.T) {
 		t.Fatalf("%d entries for refused transfers", n)
 	}
 
-	// With its own Lifetime, it fits, and goes even mid-rotation.
-	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{
-		VaultUri: new(testVault), Overrides: &api.BindingOverrides{LifetimeDays: new(180), RotationThresholdDays: new(100), HeadsUpOffsetDays: new(120)},
-	}), http.StatusOK)
-	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() WHERE id = $1`, b.Id)
+	// Its threshold, 100 days, isn't under Operations' Lifetime, 90, which
+	// Operations sets once the preview is made.
 	p = o.transferPreview(o.blake, o.hr.Id, o.ops.Id)
-	if len(p.Blocked) != 0 {
-		t.Fatalf("still blocked: %+v", p.Blocked)
-	}
+	wantStatus(t, o.lockTeamDefaults(o.dana, o.ops.Id, api.TeamDefaultValues{LifetimeDays: new(90)}, api.TeamDefaultLocks{LifetimeDays: true}), http.StatusOK)
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() WHERE id = $1`, b.Id)
 	wantStatus(t, o.transfer(o.blake, o.hr.Id, o.ops.Id, p.Fingerprint), http.StatusOK)
+	if got := o.binding(o.hr.Id, b.Id); got.Schedule != own || got.InvalidReason != nil {
+		t.Errorf("after the transfer: %+v, invalid %v", got.Schedule, got.InvalidReason)
+	}
 }
 
 // TestCleanUpExpiredRacingATransfer covers a Clean up of an Expired client

@@ -770,7 +770,7 @@ func TestRemoveRegisteredVault(t *testing.T) {
 		t.Errorf("message = %q", msg)
 	}
 	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.build.Id, build.Id),
-		api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: build.KeyVaultSecretName}), http.StatusOK)
+		api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: build.KeyVaultSecretName, Schedule: build.Schedule}), http.StatusOK)
 	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Sharing: new(selectedTeams(o.payments.Id, o.ops.Id))}), http.StatusOK)
 	wantStatus(t, h.claim(o.avery, o.fabrOrders.Id, o.ops.Id), http.StatusOK)
 	orders := o.detail(o.fabrOrders.Id).AppRegistration
@@ -1280,7 +1280,7 @@ func TestRegisteredVaultDetail(t *testing.T) {
 	// It wrote to its vault before it was moved to this one, not since.
 	o.mustRotate()
 	wantStatus(t, h.call(o.avery, http.MethodPut, bindingPath(orders.Id, failing.Id),
-		api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: failing.KeyVaultSecretName}), http.StatusOK)
+		api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: failing.KeyVaultSecretName, Schedule: failing.Schedule}), http.StatusOK)
 	h.exec(`UPDATE rotation_bindings SET failing_since = now() WHERE id = $1`, failing.Id)
 	// A binding on another vault isn't there.
 	wantStatus(t, h.claim(o.avery, o.payroll.Id, o.ops.Id), http.StatusOK)
@@ -1331,8 +1331,9 @@ func TestRegisteredVaultDetail(t *testing.T) {
 
 	// 25 a page unless asked, the unregistered first, and every one is
 	// reached once, in order, page by page.
-	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, registered_vault_id)
-		SELECT organization_id, app_registration_id, vault_uri, 'more-' || n, $2 FROM rotation_bindings, generate_series(1, 250) n WHERE id = $1`, b.Id, v.Id)
+	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, registered_vault_id,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		SELECT organization_id, app_registration_id, vault_uri, 'more-' || n, $2, 180, 40, 30, 15, 0 FROM rotation_bindings, generate_series(1, 250) n WHERE id = $1`, b.Id, v.Id)
 	first25 := o.vaultBindings(v.Id, "")
 	if len(first25.Bindings) != keyvaults.DefaultLimit || first25.Total != 253 || first25.NextCursor == nil || first25.Bindings[0].Id != unregistered.Id {
 		t.Errorf("listed %d of %d, first %s", len(first25.Bindings), first25.Total, first25.Bindings[0].Id)
@@ -1399,7 +1400,7 @@ func TestRegisteredVaultBindingSchedules(t *testing.T) {
 		return decode[api.RotationBinding](t, res)
 	}
 	waiting := on(o.blake, o.hr, "waiting", api.CreateRotationBindingRequest{
-		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)},
+		Schedule: days{Rotation: new(21)}.in(builtinSchedule()),
 	})
 	if err := o.rotateNow(waiting.Id); err != nil {
 		t.Fatal(err)
@@ -1428,17 +1429,17 @@ func TestRegisteredVaultBindingSchedules(t *testing.T) {
 		have := got[b.Id]
 		if !reflect.DeepEqual(have.FailingSince, want.FailingSince) || have.ConsecutiveFailures != want.ConsecutiveFailures ||
 			have.RotationQueued != want.RotationQueued || !reflect.DeepEqual(have.Rotation, want.Rotation) ||
-			!reflect.DeepEqual(have.Effective, want.Effective) || !reflect.DeepEqual(have.CurrentClientSecret, want.CurrentClientSecret) {
+			have.Schedule != want.Schedule || !reflect.DeepEqual(have.InvalidReason, want.InvalidReason) || !reflect.DeepEqual(have.CurrentClientSecret, want.CurrentClientSecret) {
 			t.Errorf("%s is listed as %+v, and its app registration says %+v", b.KeyVaultSecretName, have, want)
 		}
 	}
-	if b := got[waiting.Id]; b.Rotation == nil || b.Rotation.WriteNow == nil || !b.RotationQueued || b.Effective.RotationThresholdDays != 21 || b.CurrentClientSecret == nil {
+	if b := got[waiting.Id]; b.Rotation == nil || b.Rotation.WriteNow == nil || !b.RotationQueued || b.Schedule.RotationThresholdDays != 21 || b.CurrentClientSecret == nil {
 		t.Errorf("waiting is %+v", b)
 	}
 	if b := got[failing.Id]; b.State != api.Failing || b.ConsecutiveFailures != 1 || b.FailingSince == nil {
 		t.Errorf("failing is %+v", b)
 	}
-	if b := got[invalid.Id]; b.Effective != nil {
+	if b := got[invalid.Id]; b.InvalidReason == nil || b.Schedule != builtinSchedule() {
 		t.Errorf("invalid is %+v", b)
 	}
 }

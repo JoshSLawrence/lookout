@@ -766,7 +766,7 @@ func TestWriteNowAfterAMoveIsForTheRotationWriting(t *testing.T) {
 	o.h.hooks.beforeSetSecret = func() {
 		o.h.hooks.beforeSetSecret = nil
 		wantStatus(t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
-			api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName}), http.StatusOK)
+			api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName, Schedule: o.b.Schedule}), http.StatusOK)
 		if n := o.h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_at IS NULL`); n != 1 {
 			t.Error("the move didn't withdraw Avery's request")
 		}
@@ -1204,11 +1204,11 @@ func TestBindingChangedDuringTheWait(t *testing.T) {
 		}, false, false},
 		{"moved to another Key Vault secret", func(o *waitingOrg) {
 			wantStatus(o.h.t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
-				api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName}), http.StatusOK)
+				api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName, Schedule: o.b.Schedule}), http.StatusOK)
 		}, true, false},
 		{"moved to another vault", func(o *waitingOrg) {
 			wantStatus(o.h.t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
-				api.UpdateRotationBindingRequest{VaultUri: new("https://contoso-other.vault.azure.net/"), KeyVaultSecretName: o.b.KeyVaultSecretName}), http.StatusOK)
+				api.UpdateRotationBindingRequest{VaultUri: new("https://contoso-other.vault.azure.net/"), KeyVaultSecretName: o.b.KeyVaultSecretName, Schedule: o.b.Schedule}), http.StatusOK)
 		}, true, false},
 		{"moved onto a Registered vault at the same vault URI", func(o *waitingOrg) {
 			v := o.registerOn("Payments production", testVault, entraRef(o.contoso))
@@ -1361,14 +1361,14 @@ func TestMoveWithdrawsWriteNow(t *testing.T) {
 	o := newWaitingOrg(t)
 	wantStatus(t, o.h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)}), http.StatusAccepted)
 	wantStatus(t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
-		api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName}), http.StatusOK)
+		api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName, Schedule: o.b.Schedule}), http.StatusOK)
 	if n := o.leftover(); n != 0 {
 		t.Error("the request outlived the move")
 	}
 	// An edit that isn't a move doesn't withdraw it.
 	wantStatus(t, o.h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)}), http.StatusAccepted)
 	wantStatus(t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
-		api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName, Overrides: &api.BindingOverrides{LifetimeDays: new(90)}}), http.StatusOK)
+		api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName, Schedule: days{Lifetime: new(90)}.in(o.b.Schedule)}), http.StatusOK)
 	if n := o.h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_at IS NOT NULL`); n != 1 {
 		t.Error("an edit that moves nothing withdrew the request")
 	}

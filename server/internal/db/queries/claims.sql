@@ -180,12 +180,11 @@ SELECT EXISTS (
 
 -- name: ListTransferBindings :many
 -- An app registration's Rotation bindings as a transfer to the Team
--- to_team_id lists them, oldest first: each one's own values, its state,
+-- to_team_id lists them, oldest first: each one's state,
 -- the Registered vault it's on, if it's on one, and whether that vault is
 -- shared with the receiving Team: false for an unregistered vault, which
 -- isn't shared with anyone.
 SELECT b.id, b.vault_uri, b.key_vault_secret_name, b.state,
-    b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.grace_period_days,
     b.registered_vault_id, v.name AS registered_vault_name,
     coalesce(v.shared_with_all_teams OR EXISTS (
         SELECT 1 FROM registered_vault_teams s
@@ -201,23 +200,6 @@ ORDER BY b.created_at, b.id;
 -- secrets'.
 SELECT count(*)::integer FROM exemptions
 WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id;
-
--- name: ClearAppBindingOverrides :execrows
--- Clears, from an app registration's Rotation bindings, their own values of
--- those the flags name: on a transfer, the values its receiving Team
--- Locks, as locking a Team default clears them (ClearTeamLockedBindingOverrides).
-UPDATE rotation_bindings b SET
-    lifetime_days = CASE WHEN @lifetime::boolean THEN NULL ELSE b.lifetime_days END,
-    rotation_threshold_days = CASE WHEN @rotation_threshold::boolean THEN NULL ELSE b.rotation_threshold_days END,
-    heads_up_offset_days = CASE WHEN @heads_up_offset::boolean THEN NULL ELSE b.heads_up_offset_days END,
-    deletion_warning_offset_days = CASE WHEN @deletion_warning_offset::boolean THEN NULL ELSE b.deletion_warning_offset_days END,
-    grace_period_days = CASE WHEN @grace_period::boolean THEN NULL ELSE b.grace_period_days END
-WHERE b.organization_id = @organization_id AND b.app_registration_id = @app_registration_id
-  AND ((@lifetime::boolean AND b.lifetime_days IS NOT NULL)
-    OR (@rotation_threshold::boolean AND b.rotation_threshold_days IS NOT NULL)
-    OR (@heads_up_offset::boolean AND b.heads_up_offset_days IS NOT NULL)
-    OR (@deletion_warning_offset::boolean AND b.deletion_warning_offset_days IS NOT NULL)
-    OR (@grace_period::boolean AND b.grace_period_days IS NOT NULL));
 
 -- name: TransferClaim :execrows
 -- Moves a claim from the Team from_team_id to the Team to_team_id, which

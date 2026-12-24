@@ -115,7 +115,7 @@ func (s *Server) ListRegisteredVaultBindings(ctx context.Context, req api.ListRe
 			EntraTenantId: b.EntraTenantID, EntraTenantName: b.EntraTenantName, TeamId: b.TeamID, TeamName: b.TeamName,
 			KeyVaultSecretName: b.KeyVaultSecretName, State: api.BindingState(b.State), Registered: b.Registered,
 			FailingSince: sched.FailingSince, ConsecutiveFailures: sched.ConsecutiveFailures, RotationQueued: sched.RotationQueued,
-			Rotation: rotationJSON(sched.Rotation), Effective: effectiveJSON(sched.Effective), CurrentClientSecret: currentJSON(sched.Current),
+			Rotation: rotationJSON(sched.Rotation), Schedule: scheduleJSON(sched.Values), InvalidReason: invalidReason(sched.Invalid), CurrentClientSecret: currentJSON(sched.Current),
 		}
 	}
 	return api.ListRegisteredVaultBindings200JSONResponse(out), nil

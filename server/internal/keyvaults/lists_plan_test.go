@@ -57,10 +57,11 @@ func TestListPlansReadOnlyTheirBindings(t *testing.T) {
 			// Half at the busy vault URI, the rest two to a URI, each on one
 			// of the 20 app registrations.
 			_, err := tx.Exec(ctx, `
-				INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, extra_recipients, created_by)
+				INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, extra_recipients, created_by,
+					lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
 				SELECT $1, a.id,
 					CASE WHEN n <= $2::integer / 2 THEN $3 ELSE 'https://kv-' || (n / 2) || '.vault.azure.net/' END,
-					'secret-' || n, '{}', $4
+					'secret-' || n, '{}', $4, 180, 40, 30, 15, 0
 				FROM generate_series(1, $2::integer) n
 				JOIN LATERAL (SELECT id FROM app_registrations WHERE organization_id = $1 ORDER BY id OFFSET n % 20 LIMIT 1) a ON true`,
 				org, n, busy, creator)

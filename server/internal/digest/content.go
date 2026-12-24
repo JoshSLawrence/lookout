@@ -18,7 +18,6 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
@@ -644,10 +643,6 @@ func sinceKey(k notify.Kind, raw []byte) (app, disc string, err error) {
 // scheduled rotations, cleanups and unmanaged expiries are due before t's
 // next send time, each linking to the master list filtered to match.
 func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestSection, error) {
-	threshold, err := builtinThresholdDays()
-	if err != nil {
-		return notify.DigestSection{}, err
-	}
 	// Each query returns its first row only: with how many there are in
 	// all, and the latest expiry among them.
 	type found struct {
@@ -656,7 +651,7 @@ func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, now 
 	}
 	var counts [3]found
 	rotations, err := q.ListUpcomingRotations(ctx, dbq.ListUpcomingRotationsParams{
-		OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt, BuiltinThresholdDays: threshold, MaxRows: 1,
+		OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt, MaxRows: 1,
 	})
 	if err != nil {
 		return notify.DigestSection{}, fmt.Errorf("list upcoming rotations: %w", err)
@@ -665,7 +660,7 @@ func (s *Scheduler) upcoming(ctx context.Context, q *dbq.Queries, t target, now 
 		counts[0] = found{int(rotations[0].Total), rotations[0].LatestEndAt}
 	}
 	cleanups, err := q.ListUpcomingCleanups(ctx, dbq.ListUpcomingCleanupsParams{
-		OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt, BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays, MaxRows: 1,
+		OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt, MaxRows: 1,
 	})
 	if err != nil {
 		return notify.DigestSection{}, fmt.Errorf("list upcoming cleanups: %w", err)

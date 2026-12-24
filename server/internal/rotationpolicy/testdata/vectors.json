@@ -4,39 +4,75 @@
     "Both server/internal/rotationpolicy (Go) and web/src/rotationPolicy.ts (TypeScript) run every vector, so the two implementations can't drift apart. Every rule in openapi.yaml's ViolationRule enum must be broken by at least one vector.",
     "defaults: each top-level key replaces the built-in Organization default of that name whole, so give the whole object. Missing keys keep the built-in value.",
     "policies (validateDefaults): the app management policies of the Organization's Entra tenants, each with the display name its messages name the Entra tenant by. One without maxPasswordLifetimeDays is a policy Lookout doesn't know, and is skipped.",
-    "policy (resolve): the app management policy of the Rotation binding's Entra tenant, if any.",
+    "policy (validateSchedule): the app management policy of the Rotation binding's Entra tenant, if any.",
+    "team: the Team's own defaults, by the field names of a Rotation schedule, and in locked which of them it Locks. name is the Team's name, which messages name it by.",
+    "values (forTeam): what a new Rotation binding of the Team starts with: each value's days, source (organization or team) and lockedBy (organization, team or none).",
+    "saved (validateSchedule): the Rotation schedule the binding has, given as what differs from the built-in defaults. Without it, the binding is new.",
+    "schedule (validateSchedule): the Rotation schedule being saved, given as what differs from saved, or for a new binding from what forTeam gives.",
     "violations: [field, rule] pairs, in any order. Messages aren't compared, except that no message may contain any of forbiddenHints and some message must contain each of requiredHints, ignoring case.",
-    "effective: Resolve's result when violations is empty.",
-    "team (resolveTeam, validateTeamDefaults): the Team's own defaults, by the field names of overrides, and in locked which of them it Locks. name is the Team's name, which messages name it by.",
-    "values (resolveTeam): Layer's result, each value's days, source (organization, team or binding) and lockedBy (organization, team or none), checked even when there are violations. effective is ResolveTeam's result when violations is empty.",
     "lockedByOrganization (validateTeamDefaults): the fields the Team sets that the Organization Locks to another value, which fail before any rule is checked."
   ],
   "validateDefaults": [
-    { "name": "the built-in defaults are valid", "defaults": {}, "violations": [] },
+    {
+      "name": "the built-in defaults are valid",
+      "defaults": {},
+      "violations": []
+    },
     {
       "name": "the longest Lifetime is valid",
-      "defaults": { "lifetime": { "days": 730, "locked": false, "maxDays": 730 } },
+      "defaults": {
+        "lifetime": {
+          "days": 730,
+          "locked": false,
+          "maxDays": 730
+        }
+      },
       "violations": []
     },
     {
       "name": "a Lifetime over 730 days is refused",
-      "defaults": { "lifetime": { "days": 731, "locked": false, "maxDays": 730 } },
+      "defaults": {
+        "lifetime": {
+          "days": 731,
+          "locked": false,
+          "maxDays": 730
+        }
+      },
       "violations": [["lifetime.days", "lifetime_range"]],
       "requiredHints": ["A Lifetime must be 7 to 730 days. Choose 730 days or less."]
     },
     {
       "name": "the shortest Lifetime is valid, with emails and a rotation that fit in it",
       "defaults": {
-        "lifetime": { "days": 7, "locked": false, "maxDays": 7 },
-        "rotationThreshold": { "days": 5, "locked": false },
-        "headsUpOffset": { "days": 6, "locked": false },
-        "deletionWarningOffset": { "days": 1, "locked": false }
+        "lifetime": {
+          "days": 7,
+          "locked": false,
+          "maxDays": 7
+        },
+        "rotationThreshold": {
+          "days": 5,
+          "locked": false
+        },
+        "headsUpOffset": {
+          "days": 6,
+          "locked": false
+        },
+        "deletionWarningOffset": {
+          "days": 1,
+          "locked": false
+        }
       },
       "violations": []
     },
     {
       "name": "the built-in rotation and Heads-up email don't fit the shortest Lifetime",
-      "defaults": { "lifetime": { "days": 7, "locked": false, "maxDays": 730 } },
+      "defaults": {
+        "lifetime": {
+          "days": 7,
+          "locked": false,
+          "maxDays": 730
+        }
+      },
       "violations": [
         ["rotationThreshold.days", "threshold_below_lifetime"],
         ["headsUpOffset.days", "heads_up_below_lifetime"]
@@ -48,38 +84,91 @@
     },
     {
       "name": "a Lifetime under 7 days is refused, and nothing is compared with it",
-      "defaults": { "lifetime": { "days": 6, "locked": true, "maxDays": 730 } },
+      "defaults": {
+        "lifetime": {
+          "days": 6,
+          "locked": true,
+          "maxDays": 730
+        }
+      },
       "violations": [["lifetime.days", "lifetime_range"]],
       "requiredHints": ["A Lifetime must be 7 to 730 days. Choose 7 days or more."]
     },
     {
       "name": "any whole number of days in the range is a Lifetime",
-      "defaults": { "lifetime": { "days": 200, "locked": false, "maxDays": 201 } },
+      "defaults": {
+        "lifetime": {
+          "days": 200,
+          "locked": false,
+          "maxDays": 201
+        }
+      },
       "violations": []
     },
     {
       "name": "a Lifetime over an Entra tenant's passwordLifetime policy is refused, naming the Entra tenant",
-      "defaults": { "lifetime": { "days": 180, "locked": true, "maxDays": 730 } },
-      "policies": [{ "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 100 }],
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 730
+        }
+      },
+      "policies": [
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 100
+        }
+      ],
       "violations": [["lifetime.days", "lifetime_policy_cap"]],
-      "requiredHints": ["Entra tenant \"Contoso production\"", "choose a Lifetime of 100 days or less"]
+      "requiredHints": [
+        "Entra tenant \"Contoso production\"",
+        "choose a Lifetime of 100 days or less"
+      ]
     },
     {
       "name": "a Lifetime equal to the passwordLifetime policy is valid",
-      "defaults": { "lifetime": { "days": 180, "locked": false, "maxDays": 180 } },
-      "policies": [{ "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 180 }],
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 180
+        }
+      },
+      "policies": [
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 180
+        }
+      ],
       "violations": []
     },
     {
       "name": "a Lifetime under the passwordLifetime policy is valid",
-      "defaults": { "lifetime": { "days": 90, "locked": false, "maxDays": 90 } },
-      "policies": [{ "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 100 }],
+      "defaults": {
+        "lifetime": {
+          "days": 90,
+          "locked": false,
+          "maxDays": 90
+        }
+      },
+      "policies": [
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 100
+        }
+      ],
       "violations": []
     },
     {
       "name": "an unlocked Lifetime's longest over an Entra tenant's passwordLifetime policy is refused, naming the Entra tenant",
       "defaults": {},
-      "policies": [{ "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 545 }],
+      "policies": [
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 545
+        }
+      ],
       "violations": [["lifetime.maxDays", "max_lifetime_policy_cap"]],
       "requiredHints": [
         "Entra tenant \"Contoso production\"",
@@ -89,16 +178,33 @@
     },
     {
       "name": "a Locked Lifetime's longest, which isn't used, isn't checked against the passwordLifetime policy",
-      "defaults": { "lifetime": { "days": 180, "locked": true, "maxDays": 730 } },
-      "policies": [{ "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 365 }],
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 730
+        }
+      },
+      "policies": [
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 365
+        }
+      ],
       "violations": []
     },
     {
       "name": "every Entra tenant's passwordLifetime policy is checked, and each violation names its Entra tenant",
       "defaults": {},
       "policies": [
-        { "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 365 },
-        { "entraTenant": "Fabrikam", "maxPasswordLifetimeDays": 100 }
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 365
+        },
+        {
+          "entraTenant": "Fabrikam",
+          "maxPasswordLifetimeDays": 100
+        }
       ],
       "violations": [
         ["lifetime.days", "lifetime_policy_cap"],
@@ -113,10 +219,22 @@
     },
     {
       "name": "with several Entra tenants, the Lifetime suggested meets the strictest passwordLifetime policy",
-      "defaults": { "lifetime": { "days": 545, "locked": true, "maxDays": 730 } },
+      "defaults": {
+        "lifetime": {
+          "days": 545,
+          "locked": true,
+          "maxDays": 730
+        }
+      },
       "policies": [
-        { "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 365 },
-        { "entraTenant": "Fabrikam", "maxPasswordLifetimeDays": 180 }
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 365
+        },
+        {
+          "entraTenant": "Fabrikam",
+          "maxPasswordLifetimeDays": 180
+        }
       ],
       "violations": [
         ["lifetime.days", "lifetime_policy_cap"],
@@ -129,8 +247,14 @@
       "name": "with several Entra tenants, the longest Lifetime suggested meets the strictest passwordLifetime policy",
       "defaults": {},
       "policies": [
-        { "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 365 },
-        { "entraTenant": "Fabrikam", "maxPasswordLifetimeDays": 180 }
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 365
+        },
+        {
+          "entraTenant": "Fabrikam",
+          "maxPasswordLifetimeDays": 180
+        }
       ],
       "violations": [
         ["lifetime.maxDays", "max_lifetime_policy_cap"],
@@ -142,13 +266,22 @@
     {
       "name": "Entra tenants whose passwordLifetime policy isn't known are skipped",
       "defaults": {},
-      "policies": [{ "entraTenant": "Tailspin Toys" }],
+      "policies": [
+        {
+          "entraTenant": "Tailspin Toys"
+        }
+      ],
       "violations": []
     },
     {
       "name": "when no Lifetime meets the passwordLifetime policy, the fix is to relax the policy",
       "defaults": {},
-      "policies": [{ "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 6 }],
+      "policies": [
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 6
+        }
+      ],
       "violations": [
         ["lifetime.days", "lifetime_policy_cap"],
         ["lifetime.maxDays", "max_lifetime_policy_cap"]
@@ -159,13 +292,29 @@
     {
       "name": "no longer Lifetime is suggested when the strictest Entra tenant's passwordLifetime policy rules out every longer one",
       "defaults": {
-        "lifetime": { "days": 180, "locked": true, "maxDays": 730 },
-        "rotationThreshold": { "days": 180, "locked": false },
-        "headsUpOffset": { "days": 200, "locked": false }
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 730
+        },
+        "rotationThreshold": {
+          "days": 180,
+          "locked": false
+        },
+        "headsUpOffset": {
+          "days": 200,
+          "locked": false
+        }
       },
       "policies": [
-        { "entraTenant": "Contoso production", "maxPasswordLifetimeDays": 730 },
-        { "entraTenant": "Fabrikam", "maxPasswordLifetimeDays": 180 }
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 730
+        },
+        {
+          "entraTenant": "Fabrikam",
+          "maxPasswordLifetimeDays": 180
+        }
       ],
       "violations": [
         ["rotationThreshold.days", "threshold_below_lifetime"],
@@ -177,52 +326,107 @@
     {
       "name": "the rotation threshold must be less than the Lifetime",
       "defaults": {
-        "lifetime": { "days": 90, "locked": false, "maxDays": 730 },
-        "rotationThreshold": { "days": 90, "locked": false },
-        "headsUpOffset": { "days": 89, "locked": false }
+        "lifetime": {
+          "days": 90,
+          "locked": false,
+          "maxDays": 730
+        },
+        "rotationThreshold": {
+          "days": 90,
+          "locked": false
+        },
+        "headsUpOffset": {
+          "days": 89,
+          "locked": false
+        }
       },
       "violations": [
         ["rotationThreshold.days", "threshold_below_lifetime"],
         ["headsUpOffset.days", "heads_up_above_threshold"]
       ],
-      "requiredHints": ["The rotation must come after the client secret is created: fewer than 90 days before expiry, its Lifetime."]
+      "requiredHints": [
+        "The rotation must come after the client secret is created: fewer than 90 days before expiry, its Lifetime."
+      ]
     },
     {
       "name": "the heads-up offset must be more than the rotation threshold",
-      "defaults": { "headsUpOffset": { "days": 30, "locked": false } },
+      "defaults": {
+        "headsUpOffset": {
+          "days": 30,
+          "locked": false
+        }
+      },
       "violations": [["headsUpOffset.days", "heads_up_above_threshold"]],
-      "requiredHints": ["The Heads-up email must go out before the rotation: more than 30 days before expiry."]
+      "requiredHints": [
+        "The Heads-up email must go out before the rotation: more than 30 days before expiry."
+      ]
     },
     {
       "name": "the heads-up offset must be less than the Lifetime",
       "defaults": {
-        "lifetime": { "days": 90, "locked": false, "maxDays": 730 },
-        "headsUpOffset": { "days": 90, "locked": false }
+        "lifetime": {
+          "days": 90,
+          "locked": false,
+          "maxDays": 730
+        },
+        "headsUpOffset": {
+          "days": 90,
+          "locked": false
+        }
       },
       "violations": [["headsUpOffset.days", "heads_up_below_lifetime"]],
-      "requiredHints": ["The Heads-up email must go out after the client secret is created: fewer than 90 days before expiry, its Lifetime."]
+      "requiredHints": [
+        "The Heads-up email must go out after the client secret is created: fewer than 90 days before expiry, its Lifetime."
+      ]
     },
     {
       "name": "the heads-up offset can sit just between the rotation threshold and the Lifetime",
       "defaults": {
-        "lifetime": { "days": 90, "locked": false, "maxDays": 730 },
-        "rotationThreshold": { "days": 88, "locked": false },
-        "headsUpOffset": { "days": 89, "locked": false }
+        "lifetime": {
+          "days": 90,
+          "locked": false,
+          "maxDays": 730
+        },
+        "rotationThreshold": {
+          "days": 88,
+          "locked": false
+        },
+        "headsUpOffset": {
+          "days": 89,
+          "locked": false
+        }
       },
       "violations": []
     },
     {
       "name": "the deletion-warning offset must be less than the rotation threshold",
-      "defaults": { "deletionWarningOffset": { "days": 30, "locked": false } },
+      "defaults": {
+        "deletionWarningOffset": {
+          "days": 30,
+          "locked": false
+        }
+      },
       "violations": [["deletionWarningOffset.days", "deletion_warning_below_threshold"]],
-      "requiredHints": ["The Deletion warning email must go out after the rotation: fewer than 30 days before expiry."]
+      "requiredHints": [
+        "The Deletion warning email must go out after the rotation: fewer than 30 days before expiry."
+      ]
     },
     {
       "name": "an Organization admin is offered every fix, Locked or not",
       "defaults": {
-        "lifetime": { "days": 90, "locked": true, "maxDays": 730 },
-        "rotationThreshold": { "days": 90, "locked": true },
-        "headsUpOffset": { "days": 120, "locked": false }
+        "lifetime": {
+          "days": 90,
+          "locked": true,
+          "maxDays": 730
+        },
+        "rotationThreshold": {
+          "days": 90,
+          "locked": true
+        },
+        "headsUpOffset": {
+          "days": 120,
+          "locked": false
+        }
       },
       "violations": [
         ["rotationThreshold.days", "threshold_below_lifetime"],
@@ -233,7 +437,12 @@
     },
     {
       "name": "the rotation threshold must be at least a day",
-      "defaults": { "rotationThreshold": { "days": 0, "locked": false } },
+      "defaults": {
+        "rotationThreshold": {
+          "days": 0,
+          "locked": false
+        }
+      },
       "violations": [
         ["rotationThreshold.days", "days_positive"],
         ["deletionWarningOffset.days", "deletion_warning_below_threshold"]
@@ -242,13 +451,23 @@
     },
     {
       "name": "the deletion-warning offset must be at least a day",
-      "defaults": { "deletionWarningOffset": { "days": 0, "locked": false } },
+      "defaults": {
+        "deletionWarningOffset": {
+          "days": 0,
+          "locked": false
+        }
+      },
       "violations": [["deletionWarningOffset.days", "days_positive"]],
       "requiredHints": ["The Deletion warning email must be at least 1 day before expiry."]
     },
     {
       "name": "the heads-up offset must be at least a day",
-      "defaults": { "headsUpOffset": { "days": -1, "locked": false } },
+      "defaults": {
+        "headsUpOffset": {
+          "days": -1,
+          "locked": false
+        }
+      },
       "violations": [
         ["headsUpOffset.days", "days_positive"],
         ["headsUpOffset.days", "heads_up_above_threshold"]
@@ -257,196 +476,753 @@
     },
     {
       "name": "Expiry warning offsets must be positive",
-      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [30, 0] } },
+      "defaults": {
+        "unmanagedExpiryWarningOffsets": {
+          "days": [30, 0]
+        }
+      },
       "violations": [["unmanagedExpiryWarningOffsets.days", "unmanaged_offset_range"]],
       "requiredHints": ["Each Expiry warning email must be 1 to 730 days before expiry."]
     },
     {
       "name": "Expiry warning offsets can't exceed 730 days",
-      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [731, 30] } },
+      "defaults": {
+        "unmanagedExpiryWarningOffsets": {
+          "days": [731, 30]
+        }
+      },
       "violations": [["unmanagedExpiryWarningOffsets.days", "unmanaged_offset_range"]]
     },
     {
       "name": "an Expiry warning offset of 730 days is valid",
-      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [730, 1] } },
+      "defaults": {
+        "unmanagedExpiryWarningOffsets": {
+          "days": [730, 1]
+        }
+      },
       "violations": []
     },
     {
       "name": "Expiry warning offsets must be unique",
-      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [30, 14, 30] } },
+      "defaults": {
+        "unmanagedExpiryWarningOffsets": {
+          "days": [30, 14, 30]
+        }
+      },
       "violations": [["unmanagedExpiryWarningOffsets.days", "unmanaged_offset_duplicate"]],
       "requiredHints": ["Two Expiry warning emails are on the same day. Change or empty one."]
     },
     {
       "name": "no Expiry warning offsets turns Expiry warnings off",
-      "defaults": { "unmanagedExpiryWarningOffsets": { "days": [] } },
+      "defaults": {
+        "unmanagedExpiryWarningOffsets": {
+          "days": []
+        }
+      },
       "violations": []
     },
     {
       "name": "the longest Lifetime must be at least 7 days, even while the Lifetime is Locked",
-      "defaults": { "lifetime": { "days": 180, "locked": true, "maxDays": 6 } },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 6
+        }
+      },
       "violations": [["lifetime.maxDays", "max_lifetime_range"]],
       "requiredHints": ["The longest Lifetime must be 7 to 730 days."]
     },
     {
       "name": "the longest Lifetime can't exceed 730 days",
-      "defaults": { "lifetime": { "days": 180, "locked": false, "maxDays": 731 } },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 731
+        }
+      },
       "violations": [["lifetime.maxDays", "max_lifetime_range"]]
     },
     {
       "name": "an unlocked Lifetime's longest must be at least the default",
-      "defaults": { "lifetime": { "days": 180, "locked": false, "maxDays": 179 } },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 179
+        }
+      },
       "violations": [["lifetime.maxDays", "max_lifetime_below_default"]],
-      "requiredHints": ["The longest Lifetime (179 days) is shorter than the default (180 days). Raise it, or lower the default."]
+      "requiredHints": [
+        "The longest Lifetime (179 days) is shorter than the default (180 days). Raise it, or lower the default."
+      ]
     },
     {
       "name": "an unlocked Lifetime's longest can be the default",
-      "defaults": { "lifetime": { "days": 180, "locked": false, "maxDays": 180 } },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 180
+        }
+      },
       "violations": []
     },
     {
       "name": "a Locked Lifetime's longest can be shorter, as it isn't used",
-      "defaults": { "lifetime": { "days": 180, "locked": true, "maxDays": 90 } },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 90
+        }
+      },
       "violations": []
     },
     {
       "name": "every default but the Expiry warning offsets can be Locked",
       "defaults": {
-        "lifetime": { "days": 180, "locked": true, "maxDays": 730 },
-        "rotationThreshold": { "days": 30, "locked": true },
-        "headsUpOffset": { "days": 40, "locked": true },
-        "deletionWarningOffset": { "days": 15, "locked": true },
-        "gracePeriod": { "days": 0, "locked": true }
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 730
+        },
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        },
+        "headsUpOffset": {
+          "days": 40,
+          "locked": true
+        },
+        "deletionWarningOffset": {
+          "days": 15,
+          "locked": true
+        },
+        "gracePeriod": {
+          "days": 0,
+          "locked": true
+        }
       },
       "violations": []
     },
     {
       "name": "the longest Grace period is valid, and nothing ties it to the other values",
       "defaults": {
-        "rotationThreshold": { "days": 3, "locked": false },
-        "deletionWarningOffset": { "days": 1, "locked": false },
-        "gracePeriod": { "days": 7, "locked": false }
+        "rotationThreshold": {
+          "days": 3,
+          "locked": false
+        },
+        "deletionWarningOffset": {
+          "days": 1,
+          "locked": false
+        },
+        "gracePeriod": {
+          "days": 7,
+          "locked": false
+        }
       },
       "violations": []
     },
     {
       "name": "a Grace period over 7 days is refused",
-      "defaults": { "gracePeriod": { "days": 8, "locked": true } },
+      "defaults": {
+        "gracePeriod": {
+          "days": 8,
+          "locked": true
+        }
+      },
       "violations": [["gracePeriod.days", "grace_period_range"]],
       "requiredHints": ["The Grace period must be 0 to 7 days after expiry."]
     },
     {
       "name": "a Grace period under 0 days is refused",
-      "defaults": { "gracePeriod": { "days": -1, "locked": false } },
+      "defaults": {
+        "gracePeriod": {
+          "days": -1,
+          "locked": false
+        }
+      },
       "violations": [["gracePeriod.days", "grace_period_range"]]
     }
   ],
-  "resolve": [
+  "forTeam": [
     {
-      "name": "no overrides takes the Organization defaults",
-      "defaults": {},
-      "overrides": {},
-      "violations": [],
-      "effective": { "lifetimeDays": 180, "rotationThresholdDays": 30, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0 }
+      "name": "with nothing set by the Team, the Organization defaults apply",
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 730
+        },
+        "rotationThreshold": {
+          "days": 30,
+          "locked": false
+        },
+        "headsUpOffset": {
+          "days": 40,
+          "locked": false
+        },
+        "deletionWarningOffset": {
+          "days": 15,
+          "locked": false
+        },
+        "gracePeriod": {
+          "days": 2,
+          "locked": false
+        }
+      },
+      "team": {},
+      "values": {
+        "lifetimeDays": {
+          "days": 180,
+          "source": "organization"
+        },
+        "rotationThresholdDays": {
+          "days": 30,
+          "source": "organization"
+        },
+        "headsUpOffsetDays": {
+          "days": 40,
+          "source": "organization"
+        },
+        "deletionWarningOffsetDays": {
+          "days": 15,
+          "source": "organization"
+        },
+        "gracePeriodDays": {
+          "days": 2,
+          "source": "organization"
+        }
+      }
     },
     {
-      "name": "overrides of unlocked defaults apply",
+      "name": "an Organization that never saved its own has the built-in defaults",
       "defaults": {},
-      "overrides": { "lifetimeDays": 365, "rotationThresholdDays": 90, "headsUpOffsetDays": 100, "deletionWarningOffsetDays": 30 },
-      "violations": [],
-      "effective": { "lifetimeDays": 365, "rotationThresholdDays": 90, "headsUpOffsetDays": 100, "deletionWarningOffsetDays": 30, "gracePeriodDays": 0 }
+      "team": {},
+      "values": {
+        "lifetimeDays": {
+          "days": 180,
+          "source": "organization"
+        },
+        "rotationThresholdDays": {
+          "days": 30,
+          "source": "organization"
+        },
+        "headsUpOffsetDays": {
+          "days": 40,
+          "source": "organization"
+        },
+        "deletionWarningOffsetDays": {
+          "days": 15,
+          "source": "organization"
+        },
+        "gracePeriodDays": {
+          "days": 0,
+          "source": "organization"
+        }
+      }
+    },
+    {
+      "name": "the Team's own values win over the Organization defaults",
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 730
+        },
+        "rotationThreshold": {
+          "days": 30,
+          "locked": false
+        },
+        "headsUpOffset": {
+          "days": 40,
+          "locked": false
+        },
+        "deletionWarningOffset": {
+          "days": 15,
+          "locked": false
+        },
+        "gracePeriod": {
+          "days": 2,
+          "locked": false
+        }
+      },
+      "team": {
+        "name": "Payments",
+        "lifetimeDays": 365,
+        "rotationThresholdDays": 60,
+        "headsUpOffsetDays": 70,
+        "deletionWarningOffsetDays": 20,
+        "gracePeriodDays": 5
+      },
+      "values": {
+        "lifetimeDays": {
+          "days": 365,
+          "source": "team"
+        },
+        "rotationThresholdDays": {
+          "days": 60,
+          "source": "team"
+        },
+        "headsUpOffsetDays": {
+          "days": 70,
+          "source": "team"
+        },
+        "deletionWarningOffsetDays": {
+          "days": 20,
+          "source": "team"
+        },
+        "gracePeriodDays": {
+          "days": 5,
+          "source": "team"
+        }
+      }
+    },
+    {
+      "name": "a Team Lock says who Locks each value",
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 730
+        },
+        "rotationThreshold": {
+          "days": 30,
+          "locked": false
+        },
+        "headsUpOffset": {
+          "days": 40,
+          "locked": false
+        },
+        "deletionWarningOffset": {
+          "days": 15,
+          "locked": false
+        },
+        "gracePeriod": {
+          "days": 2,
+          "locked": false
+        }
+      },
+      "team": {
+        "name": "Payments",
+        "lifetimeDays": 365,
+        "rotationThresholdDays": 60,
+        "headsUpOffsetDays": 70,
+        "deletionWarningOffsetDays": 20,
+        "gracePeriodDays": 5,
+        "locked": {
+          "lifetimeDays": true,
+          "rotationThresholdDays": true,
+          "headsUpOffsetDays": true,
+          "deletionWarningOffsetDays": true,
+          "gracePeriodDays": true
+        }
+      },
+      "values": {
+        "lifetimeDays": {
+          "days": 365,
+          "source": "team",
+          "lockedBy": "team"
+        },
+        "rotationThresholdDays": {
+          "days": 60,
+          "source": "team",
+          "lockedBy": "team"
+        },
+        "headsUpOffsetDays": {
+          "days": 70,
+          "source": "team",
+          "lockedBy": "team"
+        },
+        "deletionWarningOffsetDays": {
+          "days": 20,
+          "source": "team",
+          "lockedBy": "team"
+        },
+        "gracePeriodDays": {
+          "days": 5,
+          "source": "team",
+          "lockedBy": "team"
+        }
+      }
+    },
+    {
+      "name": "an Organization Lock wins over the Team's own values and Locks",
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 730
+        },
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        },
+        "headsUpOffset": {
+          "days": 40,
+          "locked": true
+        },
+        "deletionWarningOffset": {
+          "days": 15,
+          "locked": true
+        },
+        "gracePeriod": {
+          "days": 2,
+          "locked": true
+        }
+      },
+      "team": {
+        "name": "Payments",
+        "lifetimeDays": 365,
+        "rotationThresholdDays": 60,
+        "headsUpOffsetDays": 70,
+        "deletionWarningOffsetDays": 20,
+        "gracePeriodDays": 5,
+        "locked": {
+          "lifetimeDays": true,
+          "rotationThresholdDays": true,
+          "headsUpOffsetDays": true,
+          "deletionWarningOffsetDays": true,
+          "gracePeriodDays": true
+        }
+      },
+      "values": {
+        "lifetimeDays": {
+          "days": 180,
+          "source": "organization",
+          "lockedBy": "organization"
+        },
+        "rotationThresholdDays": {
+          "days": 30,
+          "source": "organization",
+          "lockedBy": "organization"
+        },
+        "headsUpOffsetDays": {
+          "days": 40,
+          "source": "organization",
+          "lockedBy": "organization"
+        },
+        "deletionWarningOffsetDays": {
+          "days": 15,
+          "source": "organization",
+          "lockedBy": "organization"
+        },
+        "gracePeriodDays": {
+          "days": 2,
+          "source": "organization",
+          "lockedBy": "organization"
+        }
+      }
+    },
+    {
+      "name": "a Team Lock holds only a value the Team sets",
+      "defaults": {},
+      "team": {
+        "locked": {
+          "rotationThresholdDays": true
+        }
+      },
+      "values": {
+        "lifetimeDays": {
+          "days": 180,
+          "source": "organization"
+        },
+        "rotationThresholdDays": {
+          "days": 30,
+          "source": "organization"
+        },
+        "headsUpOffsetDays": {
+          "days": 40,
+          "source": "organization"
+        },
+        "deletionWarningOffsetDays": {
+          "days": 15,
+          "source": "organization"
+        },
+        "gracePeriodDays": {
+          "days": 0,
+          "source": "organization"
+        }
+      }
+    },
+    {
+      "name": "a Team's Grace period of 0 wins over a longer Organization default",
+      "defaults": {
+        "gracePeriod": {
+          "days": 5,
+          "locked": false
+        }
+      },
+      "team": {
+        "name": "Payments",
+        "gracePeriodDays": 0
+      },
+      "values": {
+        "lifetimeDays": {
+          "days": 180,
+          "source": "organization"
+        },
+        "rotationThresholdDays": {
+          "days": 30,
+          "source": "organization"
+        },
+        "headsUpOffsetDays": {
+          "days": 40,
+          "source": "organization"
+        },
+        "deletionWarningOffsetDays": {
+          "days": 15,
+          "source": "organization"
+        },
+        "gracePeriodDays": {
+          "days": 0,
+          "source": "team"
+        }
+      }
+    },
+    {
+      "name": "an Organization Lock on one value and a Team Lock on another each hold their own",
+      "defaults": {
+        "headsUpOffset": {
+          "days": 60,
+          "locked": true
+        }
+      },
+      "team": {
+        "name": "Payments",
+        "rotationThresholdDays": 45,
+        "locked": {
+          "rotationThresholdDays": true
+        }
+      },
+      "values": {
+        "lifetimeDays": {
+          "days": 180,
+          "source": "organization"
+        },
+        "rotationThresholdDays": {
+          "days": 45,
+          "source": "team",
+          "lockedBy": "team"
+        },
+        "headsUpOffsetDays": {
+          "days": 60,
+          "source": "organization",
+          "lockedBy": "organization"
+        },
+        "deletionWarningOffsetDays": {
+          "days": 15,
+          "source": "organization"
+        },
+        "gracePeriodDays": {
+          "days": 0,
+          "source": "organization"
+        }
+      }
+    }
+  ],
+  "validateSchedule": [
+    {
+      "name": "a new binding may keep every value it starts with",
+      "defaults": {},
+      "schedule": {},
+      "violations": []
+    },
+    {
+      "name": "a new binding may choose its own of every unlocked value",
+      "defaults": {},
+      "schedule": {
+        "lifetimeDays": 365,
+        "rotationThresholdDays": 90,
+        "headsUpOffsetDays": 100,
+        "deletionWarningOffsetDays": 30
+      },
+      "violations": []
     },
     {
       "name": "a Locked Lifetime refuses a longer one, even one under the longest allowed",
-      "defaults": { "lifetime": { "days": 180, "locked": true, "maxDays": 730 } },
-      "overrides": { "lifetimeDays": 730 },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 730
+        }
+      },
+      "schedule": {
+        "lifetimeDays": 730
+      },
       "violations": [["lifetimeDays", "locked"]]
     },
     {
       "name": "a Locked Lifetime refuses a shorter one",
-      "defaults": { "lifetime": { "days": 180, "locked": true, "maxDays": 180 } },
-      "overrides": { "lifetimeDays": 90 },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 180
+        }
+      },
+      "schedule": {
+        "lifetimeDays": 90
+      },
       "violations": [["lifetimeDays", "locked"]]
     },
     {
       "name": "a Locked Lifetime accepts its own value",
-      "defaults": { "lifetime": { "days": 180, "locked": true, "maxDays": 730 } },
-      "overrides": { "lifetimeDays": 180 },
-      "violations": [],
-      "effective": { "lifetimeDays": 180, "rotationThresholdDays": 30, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0 }
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 730
+        }
+      },
+      "schedule": {
+        "lifetimeDays": 180
+      },
+      "violations": []
     },
     {
       "name": "an unlocked Lifetime refuses one a day over the longest it allows",
-      "defaults": { "lifetime": { "days": 180, "locked": false, "maxDays": 365 } },
-      "overrides": { "lifetimeDays": 366 },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 365
+        }
+      },
+      "schedule": {
+        "lifetimeDays": 366
+      },
       "violations": [["lifetimeDays", "lifetime_not_allowed"]],
-      "requiredHints": ["The Organization defaults don't allow a Lifetime of 366 days. Choose 365 days or less."]
+      "requiredHints": [
+        "The Organization defaults don't allow a Lifetime of 366 days. Choose 365 days or less."
+      ]
     },
     {
       "name": "an unlocked Lifetime accepts any up to the longest it allows",
-      "defaults": { "lifetime": { "days": 180, "locked": false, "maxDays": 365 } },
-      "overrides": { "lifetimeDays": 227 },
-      "violations": [],
-      "effective": { "lifetimeDays": 227, "rotationThresholdDays": 30, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0 }
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 365
+        }
+      },
+      "schedule": {
+        "lifetimeDays": 227
+      },
+      "violations": []
     },
     {
       "name": "a Lifetime over 730 days suggests the longest allowed",
-      "defaults": { "lifetime": { "days": 180, "locked": false, "maxDays": 180 } },
-      "overrides": { "lifetimeDays": 800 },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 180
+        }
+      },
+      "schedule": {
+        "lifetimeDays": 800
+      },
       "violations": [["lifetimeDays", "lifetime_range"]],
       "requiredHints": ["A Lifetime must be 7 to 730 days. Choose 180 days or less."]
     },
     {
       "name": "a Lifetime over 730 days isn't checked against the passwordLifetime policy too",
       "defaults": {},
-      "overrides": { "lifetimeDays": 731 },
-      "policy": { "maxPasswordLifetimeDays": 365 },
+      "schedule": {
+        "lifetimeDays": 731
+      },
+      "policy": {
+        "maxPasswordLifetimeDays": 365
+      },
       "violations": [["lifetimeDays", "lifetime_range"]]
     },
     {
-      "name": "an overridden Lifetime under 7 days is refused",
+      "name": "a Lifetime under 7 days is refused",
       "defaults": {},
-      "overrides": { "lifetimeDays": 6 },
+      "schedule": {
+        "lifetimeDays": 6
+      },
       "violations": [["lifetimeDays", "lifetime_range"]]
     },
     {
-      "name": "a Locked rotation threshold can't be overridden",
-      "defaults": { "rotationThreshold": { "days": 30, "locked": true } },
-      "overrides": { "rotationThresholdDays": 20 },
+      "name": "a new binding must use a Locked rotation threshold",
+      "defaults": {
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        }
+      },
+      "schedule": {
+        "rotationThresholdDays": 20
+      },
       "violations": [["rotationThresholdDays", "locked"]]
     },
     {
-      "name": "overriding a Locked default with its own value is fine",
-      "defaults": { "rotationThreshold": { "days": 30, "locked": true } },
-      "overrides": { "rotationThresholdDays": 30 },
-      "violations": [],
-      "effective": { "lifetimeDays": 180, "rotationThresholdDays": 30, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0 }
+      "name": "a Locked rotation threshold accepts its own value",
+      "defaults": {
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        }
+      },
+      "schedule": {
+        "rotationThresholdDays": 30
+      },
+      "violations": []
     },
     {
-      "name": "a Locked heads-up offset can't be overridden",
-      "defaults": { "headsUpOffset": { "days": 40, "locked": true } },
-      "overrides": { "headsUpOffsetDays": 50 },
+      "name": "a new binding must use a Locked heads-up offset",
+      "defaults": {
+        "headsUpOffset": {
+          "days": 40,
+          "locked": true
+        }
+      },
+      "schedule": {
+        "headsUpOffsetDays": 50
+      },
       "violations": [["headsUpOffsetDays", "locked"]]
     },
     {
-      "name": "a Locked deletion-warning offset can't be overridden",
-      "defaults": { "deletionWarningOffset": { "days": 15, "locked": true } },
-      "overrides": { "deletionWarningOffsetDays": 10 },
+      "name": "a new binding must use a Locked deletion-warning offset",
+      "defaults": {
+        "deletionWarningOffset": {
+          "days": 15,
+          "locked": true
+        }
+      },
+      "schedule": {
+        "deletionWarningOffsetDays": 10
+      },
       "violations": [["deletionWarningOffsetDays", "locked"]]
     },
     {
-      "name": "the passwordLifetime policy applies to an inherited Lifetime",
+      "name": "the passwordLifetime policy applies to the Lifetime a new binding starts with",
       "defaults": {},
-      "overrides": {},
-      "policy": { "maxPasswordLifetimeDays": 100 },
+      "schedule": {},
+      "policy": {
+        "maxPasswordLifetimeDays": 100
+      },
       "violations": [["lifetimeDays", "lifetime_policy_cap"]],
       "requiredHints": ["choose a Lifetime of 100 days or less"]
     },
     {
       "name": "the passwordLifetime policy against a Locked Lifetime only suggests relaxing the policy",
-      "defaults": { "lifetime": { "days": 180, "locked": true, "maxDays": 730 } },
-      "overrides": {},
-      "policy": { "maxPasswordLifetimeDays": 100 },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 730
+        }
+      },
+      "schedule": {},
+      "policy": {
+        "maxPasswordLifetimeDays": 100
+      },
       "violations": [["lifetimeDays", "lifetime_policy_cap"]],
       "requiredHints": ["ask an Entra admin to relax the policy"],
       "forbiddenHints": ["choose a Lifetime"]
@@ -454,15 +1230,20 @@
     {
       "name": "a shorter Lifetime meets the passwordLifetime policy",
       "defaults": {},
-      "overrides": { "lifetimeDays": 90 },
-      "policy": { "maxPasswordLifetimeDays": 100 },
-      "violations": [],
-      "effective": { "lifetimeDays": 90, "rotationThresholdDays": 30, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0 }
+      "schedule": {
+        "lifetimeDays": 90
+      },
+      "policy": {
+        "maxPasswordLifetimeDays": 100
+      },
+      "violations": []
     },
     {
-      "name": "an overridden rotation threshold must be less than the Lifetime",
+      "name": "a rotation threshold must be less than the Lifetime",
       "defaults": {},
-      "overrides": { "rotationThresholdDays": 180 },
+      "schedule": {
+        "rotationThresholdDays": 180
+      },
       "violations": [
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_above_threshold"]
@@ -471,8 +1252,17 @@
     },
     {
       "name": "the fix for a rotation threshold never changes a Locked Lifetime",
-      "defaults": { "lifetime": { "days": 180, "locked": true, "maxDays": 730 } },
-      "overrides": { "rotationThresholdDays": 180, "headsUpOffsetDays": 200 },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": true,
+          "maxDays": 730
+        }
+      },
+      "schedule": {
+        "rotationThresholdDays": 180,
+        "headsUpOffsetDays": 200
+      },
       "violations": [
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_below_lifetime"]
@@ -482,8 +1272,17 @@
     },
     {
       "name": "no longer Lifetime is suggested when none is allowed",
-      "defaults": { "lifetime": { "days": 180, "locked": false, "maxDays": 180 } },
-      "overrides": { "rotationThresholdDays": 180, "headsUpOffsetDays": 200 },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 180
+        }
+      },
+      "schedule": {
+        "rotationThresholdDays": 180,
+        "headsUpOffsetDays": 200
+      },
       "violations": [
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_below_lifetime"]
@@ -494,8 +1293,12 @@
     {
       "name": "no longer Lifetime is suggested when the passwordLifetime policy rules out every longer one",
       "defaults": {},
-      "overrides": { "rotationThresholdDays": 180 },
-      "policy": { "maxPasswordLifetimeDays": 180 },
+      "schedule": {
+        "rotationThresholdDays": 180
+      },
+      "policy": {
+        "maxPasswordLifetimeDays": 180
+      },
       "violations": [
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_above_threshold"]
@@ -505,46 +1308,88 @@
     },
     {
       "name": "a longer Lifetime is suggested only if one is longer than the value it must exceed",
-      "defaults": { "lifetime": { "days": 90, "locked": false, "maxDays": 180 } },
-      "overrides": { "rotationThresholdDays": 100, "headsUpOffsetDays": 200 },
+      "defaults": {
+        "lifetime": {
+          "days": 90,
+          "locked": false,
+          "maxDays": 180
+        }
+      },
+      "schedule": {
+        "rotationThresholdDays": 100,
+        "headsUpOffsetDays": 200
+      },
       "violations": [
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_below_lifetime"]
       ],
-      "requiredHints": ["rotate later or choose a longer Lifetime.", "send the Heads-up email later."]
+      "requiredHints": [
+        "rotate later or choose a longer Lifetime.",
+        "send the Heads-up email later."
+      ]
     },
     {
       "name": "no shorter Lifetime is suggested when none meets the passwordLifetime policy",
-      "defaults": { "lifetime": { "days": 180, "locked": false, "maxDays": 365 } },
-      "overrides": {},
-      "policy": { "maxPasswordLifetimeDays": 6 },
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 365
+        }
+      },
+      "schedule": {},
+      "policy": {
+        "maxPasswordLifetimeDays": 6
+      },
       "violations": [["lifetimeDays", "lifetime_policy_cap"]],
       "requiredHints": ["ask an Entra admin to relax the policy."],
       "forbiddenHints": ["choose a Lifetime of"]
     },
     {
       "name": "the fix for a heads-up offset never changes a Locked rotation threshold",
-      "defaults": { "rotationThreshold": { "days": 30, "locked": true } },
-      "overrides": { "headsUpOffsetDays": 30 },
+      "defaults": {
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        }
+      },
+      "schedule": {
+        "headsUpOffsetDays": 30
+      },
       "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]],
       "requiredHints": ["send the Heads-up email earlier."],
       "forbiddenHints": ["rotate later"]
     },
     {
       "name": "the fix for a deletion-warning offset never changes a Locked rotation threshold",
-      "defaults": { "rotationThreshold": { "days": 30, "locked": true } },
-      "overrides": { "deletionWarningOffsetDays": 45 },
+      "defaults": {
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        }
+      },
+      "schedule": {
+        "deletionWarningOffsetDays": 45
+      },
       "violations": [["deletionWarningOffsetDays", "deletion_warning_below_threshold"]],
       "requiredHints": ["send the Deletion warning email later."],
       "forbiddenHints": ["rotate earlier"]
     },
     {
-      "name": "a shorter Lifetime can break the inherited offsets, and a Locked threshold isn't a fix",
+      "name": "a shorter Lifetime can break the offsets it starts with, and a Locked threshold isn't a fix",
       "defaults": {
-        "rotationThreshold": { "days": 100, "locked": true },
-        "headsUpOffset": { "days": 120, "locked": false }
+        "rotationThreshold": {
+          "days": 100,
+          "locked": true
+        },
+        "headsUpOffset": {
+          "days": 120,
+          "locked": false
+        }
       },
-      "overrides": { "lifetimeDays": 90 },
+      "schedule": {
+        "lifetimeDays": 90
+      },
       "violations": [
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_below_lifetime"]
@@ -555,11 +1400,21 @@
     {
       "name": "when every value a rule involves is Locked, the fix is to ask an Organization admin",
       "defaults": {
-        "lifetime": { "days": 90, "locked": true, "maxDays": 730 },
-        "rotationThreshold": { "days": 100, "locked": true },
-        "headsUpOffset": { "days": 120, "locked": true }
+        "lifetime": {
+          "days": 90,
+          "locked": true,
+          "maxDays": 730
+        },
+        "rotationThreshold": {
+          "days": 100,
+          "locked": true
+        },
+        "headsUpOffset": {
+          "days": 120,
+          "locked": true
+        }
       },
-      "overrides": {},
+      "schedule": {},
       "violations": [
         ["rotationThresholdDays", "threshold_below_lifetime"],
         ["headsUpOffsetDays", "heads_up_below_lifetime"]
@@ -570,10 +1425,16 @@
     {
       "name": "the Heads-up email and the rotation, both Locked and in the wrong order, are an Organization admin's to change",
       "defaults": {
-        "rotationThreshold": { "days": 30, "locked": true },
-        "headsUpOffset": { "days": 30, "locked": true }
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        },
+        "headsUpOffset": {
+          "days": 30,
+          "locked": true
+        }
       },
-      "overrides": {},
+      "schedule": {},
       "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]],
       "requiredHints": ["ask an Organization admin to change the Organization defaults"],
       "forbiddenHints": ["rotate later", "send the"]
@@ -581,10 +1442,16 @@
     {
       "name": "the rotation and the Deletion warning email, both Locked and in the wrong order, are an Organization admin's to change",
       "defaults": {
-        "rotationThreshold": { "days": 30, "locked": true },
-        "deletionWarningOffset": { "days": 30, "locked": true }
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        },
+        "deletionWarningOffset": {
+          "days": 30,
+          "locked": true
+        }
       },
-      "overrides": {},
+      "schedule": {},
       "violations": [["deletionWarningOffsetDays", "deletion_warning_below_threshold"]],
       "requiredHints": ["ask an Organization admin to change the Organization defaults"],
       "forbiddenHints": ["rotate earlier", "send the"]
@@ -592,7 +1459,11 @@
     {
       "name": "one day is a day, not 1 days, in the order rules",
       "defaults": {},
-      "overrides": { "rotationThresholdDays": 1, "headsUpOffsetDays": 1, "deletionWarningOffsetDays": 1 },
+      "schedule": {
+        "rotationThresholdDays": 1,
+        "headsUpOffsetDays": 1,
+        "deletionWarningOffsetDays": 1
+      },
       "violations": [
         ["headsUpOffsetDays", "heads_up_above_threshold"],
         ["deletionWarningOffsetDays", "deletion_warning_below_threshold"]
@@ -602,79 +1473,667 @@
     },
     {
       "name": "one day is a day, not 1 days, in a Lock",
-      "defaults": { "deletionWarningOffset": { "days": 1, "locked": true } },
-      "overrides": { "deletionWarningOffsetDays": 2 },
+      "defaults": {
+        "deletionWarningOffset": {
+          "days": 1,
+          "locked": true
+        }
+      },
+      "schedule": {
+        "deletionWarningOffsetDays": 2
+      },
       "violations": [["deletionWarningOffsetDays", "locked"]],
-      "requiredHints": ["lock the Deletion warning email to 1 day before expiry. Leave it at 1 day, or"],
+      "requiredHints": [
+        "lock the Deletion warning email to 1 day before expiry. Leave it at 1 day, or"
+      ],
       "forbiddenHints": ["1 days"]
     },
     {
       "name": "one day is a day, not 1 days, in the passwordLifetime policy",
       "defaults": {},
-      "overrides": {},
-      "policy": { "maxPasswordLifetimeDays": 1 },
+      "schedule": {},
+      "policy": {
+        "maxPasswordLifetimeDays": 1
+      },
       "violations": [["lifetimeDays", "lifetime_policy_cap"]],
       "requiredHints": ["limits client secrets to 1 day (passwordLifetime)"],
       "forbiddenHints": ["1 days"]
     },
     {
-      "name": "a Grace period of its own applies, even 0 over a longer default",
-      "defaults": { "gracePeriod": { "days": 3, "locked": false } },
-      "overrides": { "gracePeriodDays": 0 },
-      "violations": [],
-      "effective": { "lifetimeDays": 180, "rotationThresholdDays": 30, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0 }
+      "name": "a Grace period of 0 is fine under a longer default",
+      "defaults": {
+        "gracePeriod": {
+          "days": 3,
+          "locked": false
+        }
+      },
+      "schedule": {
+        "gracePeriodDays": 0
+      },
+      "violations": []
     },
     {
-      "name": "an overridden Grace period over 7 days is refused",
+      "name": "a Grace period over 7 days is refused",
       "defaults": {},
-      "overrides": { "gracePeriodDays": 8 },
+      "schedule": {
+        "gracePeriodDays": 8
+      },
       "violations": [["gracePeriodDays", "grace_period_range"]]
     },
     {
-      "name": "a Locked Grace period can't be overridden",
-      "defaults": { "gracePeriod": { "days": 0, "locked": true } },
-      "overrides": { "gracePeriodDays": 3 },
+      "name": "a new binding must use a Locked Grace period",
+      "defaults": {
+        "gracePeriod": {
+          "days": 0,
+          "locked": true
+        }
+      },
+      "schedule": {
+        "gracePeriodDays": 3
+      },
       "violations": [["gracePeriodDays", "locked"]],
       "requiredHints": ["lock the Grace period to 0 days after expiry. Leave it at 0 days, or"]
+    },
+    {
+      "name": "a value the Organization Locks is refused, though the Team Locks that one",
+      "defaults": {
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        }
+      },
+      "team": {
+        "name": "Payments",
+        "rotationThresholdDays": 21,
+        "locked": {
+          "rotationThresholdDays": true
+        }
+      },
+      "schedule": {
+        "rotationThresholdDays": 21
+      },
+      "violations": [["rotationThresholdDays", "locked"]],
+      "requiredHints": [
+        "The Organization defaults lock the rotation to 30 days before expiry",
+        "ask an Organization admin"
+      ],
+      "forbiddenHints": ["Team owner"]
+    },
+    {
+      "name": "a value the Team Locks accepts its own value",
+      "defaults": {},
+      "team": {
+        "name": "Payments",
+        "rotationThresholdDays": 21,
+        "locked": {
+          "rotationThresholdDays": true
+        }
+      },
+      "schedule": {
+        "rotationThresholdDays": 21
+      },
+      "violations": []
+    },
+    {
+      "name": "a new binding must use a value the Team Locks, and the message names the Team",
+      "defaults": {},
+      "team": {
+        "name": "Payments",
+        "rotationThresholdDays": 21,
+        "locked": {
+          "rotationThresholdDays": true
+        }
+      },
+      "schedule": {
+        "rotationThresholdDays": 25
+      },
+      "violations": [["rotationThresholdDays", "locked"]],
+      "requiredHints": [
+        "The Payments Team's defaults lock the rotation to 21 days before expiry",
+        "ask a Team owner"
+      ],
+      "forbiddenHints": ["Organization admin"]
+    },
+    {
+      "name": "a new binding may choose its own of a value the Team doesn't Lock",
+      "defaults": {},
+      "team": {
+        "name": "Payments",
+        "rotationThresholdDays": 21,
+        "lifetimeDays": 365
+      },
+      "schedule": {
+        "rotationThresholdDays": 25
+      },
+      "violations": []
+    },
+    {
+      "name": "a Lock of a value the Team doesn't set holds nothing",
+      "defaults": {},
+      "team": {
+        "locked": {
+          "rotationThresholdDays": true
+        }
+      },
+      "schedule": {
+        "rotationThresholdDays": 25
+      },
+      "violations": []
+    },
+    {
+      "name": "a changed value is checked against the Team default beside it",
+      "defaults": {},
+      "team": {
+        "name": "Payments",
+        "lifetimeDays": 90
+      },
+      "schedule": {
+        "headsUpOffsetDays": 100
+      },
+      "violations": [["headsUpOffsetDays", "heads_up_below_lifetime"]]
+    },
+    {
+      "name": "a Team default Lifetime longer than the Organization allows is refused",
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 180
+        }
+      },
+      "team": {
+        "lifetimeDays": 365
+      },
+      "schedule": {},
+      "violations": [["lifetimeDays", "lifetime_not_allowed"]]
+    },
+    {
+      "name": "a Team default Lifetime over the Entra tenant's policy is refused, and the binding may choose a shorter one",
+      "defaults": {},
+      "team": {
+        "lifetimeDays": 365
+      },
+      "schedule": {},
+      "policy": {
+        "entraTenant": "Contoso production",
+        "maxPasswordLifetimeDays": 180
+      },
+      "violations": [["lifetimeDays", "lifetime_policy_cap"]],
+      "requiredHints": ["choose a Lifetime of 180 days or less"]
+    },
+    {
+      "name": "when the Team Locks one value a rule involves and the Organization the other, a Team owner is the one to ask",
+      "defaults": {
+        "lifetime": {
+          "days": 90,
+          "locked": true,
+          "maxDays": 730
+        },
+        "headsUpOffset": {
+          "days": 100,
+          "locked": false
+        }
+      },
+      "team": {
+        "name": "Payments",
+        "rotationThresholdDays": 95,
+        "locked": {
+          "rotationThresholdDays": true
+        }
+      },
+      "schedule": {},
+      "violations": [
+        ["rotationThresholdDays", "threshold_below_lifetime"],
+        ["headsUpOffsetDays", "heads_up_below_lifetime"]
+      ],
+      "requiredHints": ["Ask a Team owner to change the Team's defaults"]
+    },
+    {
+      "name": "a new binding must use a Grace period of 0 the Team Locks",
+      "defaults": {
+        "gracePeriod": {
+          "days": 5,
+          "locked": false
+        }
+      },
+      "team": {
+        "name": "Payments",
+        "gracePeriodDays": 0,
+        "locked": {
+          "gracePeriodDays": true
+        }
+      },
+      "schedule": {
+        "gracePeriodDays": 3
+      },
+      "violations": [["gracePeriodDays", "locked"]],
+      "requiredHints": [
+        "The Payments Team's defaults lock the Grace period to 0 days after expiry",
+        "ask a Team owner"
+      ]
+    },
+    {
+      "name": "an edit keeps a Lifetime saved before a shorter longest one",
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 200
+        }
+      },
+      "saved": {
+        "lifetimeDays": 365
+      },
+      "schedule": {
+        "headsUpOffsetDays": 50
+      },
+      "violations": []
+    },
+    {
+      "name": "an edit that changes the Lifetime must stay within the longest",
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 200
+        }
+      },
+      "saved": {
+        "lifetimeDays": 365
+      },
+      "schedule": {
+        "lifetimeDays": 300
+      },
+      "violations": [["lifetimeDays", "lifetime_not_allowed"]],
+      "requiredHints": [
+        "The Organization defaults don't allow a Lifetime of 300 days. Choose 200 days or less."
+      ]
+    },
+    {
+      "name": "an edit keeps a value saved before a Lock of it",
+      "defaults": {
+        "rotationThreshold": {
+          "days": 45,
+          "locked": true
+        },
+        "headsUpOffset": {
+          "days": 60,
+          "locked": false
+        }
+      },
+      "saved": {},
+      "schedule": {
+        "headsUpOffsetDays": 50
+      },
+      "violations": []
+    },
+    {
+      "name": "an edit that changes a Locked value must use the Locked one, and says it can keep its own",
+      "defaults": {
+        "rotationThreshold": {
+          "days": 45,
+          "locked": true
+        },
+        "headsUpOffset": {
+          "days": 60,
+          "locked": false
+        }
+      },
+      "saved": {},
+      "schedule": {
+        "rotationThresholdDays": 35
+      },
+      "violations": [["rotationThresholdDays", "locked"]],
+      "requiredHints": [
+        "The Organization defaults lock the rotation to 45 days before expiry. Choose 45 days, leave it at 30 days, or ask an Organization admin to unlock it."
+      ]
+    },
+    {
+      "name": "an edit may change a value to the Locked one",
+      "defaults": {
+        "rotationThreshold": {
+          "days": 45,
+          "locked": true
+        },
+        "headsUpOffset": {
+          "days": 60,
+          "locked": false
+        }
+      },
+      "saved": {},
+      "schedule": {
+        "rotationThresholdDays": 45,
+        "headsUpOffsetDays": 60
+      },
+      "violations": []
+    },
+    {
+      "name": "an edit that changes a value away from its Lock is told to leave it",
+      "defaults": {
+        "gracePeriod": {
+          "days": 0,
+          "locked": true
+        }
+      },
+      "saved": {},
+      "schedule": {
+        "gracePeriodDays": 3
+      },
+      "violations": [["gracePeriodDays", "locked"]],
+      "requiredHints": ["Leave it at 0 days, or"]
+    },
+    {
+      "name": "an edit keeps a value saved before its Team Locked it",
+      "defaults": {},
+      "team": {
+        "name": "Payments",
+        "lifetimeDays": 90,
+        "locked": {
+          "lifetimeDays": true
+        }
+      },
+      "saved": {},
+      "schedule": {
+        "gracePeriodDays": 3
+      },
+      "violations": []
+    },
+    {
+      "name": "an edit keeps a Lifetime the passwordLifetime policy has since come to refuse",
+      "defaults": {},
+      "saved": {},
+      "schedule": {
+        "headsUpOffsetDays": 50
+      },
+      "policy": {
+        "maxPasswordLifetimeDays": 100
+      },
+      "violations": []
+    },
+    {
+      "name": "an edit that changes the Lifetime must meet the passwordLifetime policy",
+      "defaults": {},
+      "saved": {},
+      "schedule": {
+        "lifetimeDays": 120
+      },
+      "policy": {
+        "maxPasswordLifetimeDays": 100
+      },
+      "violations": [["lifetimeDays", "lifetime_policy_cap"]],
+      "requiredHints": ["choose a Lifetime of 100 days or less"]
+    },
+    {
+      "name": "an edit checks the order of values it doesn't change",
+      "defaults": {},
+      "saved": {
+        "headsUpOffsetDays": 20
+      },
+      "schedule": {
+        "gracePeriodDays": 3
+      },
+      "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]]
+    },
+    {
+      "name": "an edit that takes one Locked value and keeps the other out of order is told to use both",
+      "defaults": {
+        "rotationThreshold": {
+          "days": 45,
+          "locked": true
+        },
+        "headsUpOffset": {
+          "days": 60,
+          "locked": true
+        }
+      },
+      "saved": {},
+      "schedule": {
+        "rotationThresholdDays": 45
+      },
+      "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]],
+      "requiredHints": ["Use the Locked values."],
+      "forbiddenHints": ["Organization admin", "rotate later"]
     }
   ],
-  "resolveTeam": [
-    {"name": "1. an Organization Lock wins over a Team Lock and the binding's own value", "defaults": {"rotationThreshold": {"days": 30, "locked": true}}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"rotationThresholdDays": true}}, "overrides": {"rotationThresholdDays": 30}, "values": {"lifetimeDays": {"days": 180, "source": "organization"}, "rotationThresholdDays": {"days": 30, "source": "organization", "lockedBy": "organization"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [], "effective": {"lifetimeDays": 180, "rotationThresholdDays": 30, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0}},
-    {"name": "1. an override of a value the Organization Locks is refused, though the Team Locks another", "defaults": {"rotationThreshold": {"days": 30, "locked": true}}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"rotationThresholdDays": true}}, "overrides": {"rotationThresholdDays": 21}, "values": {"lifetimeDays": {"days": 180, "source": "organization"}, "rotationThresholdDays": {"days": 30, "source": "organization", "lockedBy": "organization"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [["rotationThresholdDays", "locked"]], "requiredHints": ["The Organization defaults lock the rotation to 30 days before expiry", "ask an Organization admin"], "forbiddenHints": ["Team owner"]},
-    {"name": "2. a Team Lock wins over the binding's own value", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"rotationThresholdDays": true}}, "overrides": {"rotationThresholdDays": 21}, "values": {"lifetimeDays": {"days": 180, "source": "organization"}, "rotationThresholdDays": {"days": 21, "source": "team", "lockedBy": "team"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [], "effective": {"lifetimeDays": 180, "rotationThresholdDays": 21, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0}},
-    {"name": "2. an override of a value the Team Locks is refused, naming the Team", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"rotationThresholdDays": true}}, "overrides": {"rotationThresholdDays": 25}, "values": {"lifetimeDays": {"days": 180, "source": "organization"}, "rotationThresholdDays": {"days": 21, "source": "team", "lockedBy": "team"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [["rotationThresholdDays", "locked"]], "requiredHints": ["The Payments Team's defaults lock the rotation to 21 days before expiry", "ask a Team owner"], "forbiddenHints": ["Organization admin"]},
-    {"name": "3. the binding's own value wins over the Team default", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "lifetimeDays": 365}, "overrides": {"rotationThresholdDays": 25}, "values": {"lifetimeDays": {"days": 365, "source": "team"}, "rotationThresholdDays": {"days": 25, "source": "binding"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [], "effective": {"lifetimeDays": 365, "rotationThresholdDays": 25, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0}},
-    {"name": "4. the Team default wins over the Organization default", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "headsUpOffsetDays": 35, "deletionWarningOffsetDays": 7, "lifetimeDays": 90}, "overrides": {}, "values": {"lifetimeDays": {"days": 90, "source": "team"}, "rotationThresholdDays": {"days": 21, "source": "team"}, "headsUpOffsetDays": {"days": 35, "source": "team"}, "deletionWarningOffsetDays": {"days": 7, "source": "team"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [], "effective": {"lifetimeDays": 90, "rotationThresholdDays": 21, "headsUpOffsetDays": 35, "deletionWarningOffsetDays": 7, "gracePeriodDays": 0}},
-    {"name": "5. with nothing set below it, the Organization default applies", "defaults": {"rotationThreshold": {"days": 25, "locked": false}}, "team": {}, "overrides": {}, "values": {"lifetimeDays": {"days": 180, "source": "organization"}, "rotationThresholdDays": {"days": 25, "source": "organization"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [], "effective": {"lifetimeDays": 180, "rotationThresholdDays": 25, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0}},
-    {"name": "a Team Lock holds only a value the Team sets", "defaults": {}, "team": {"locked": {"rotationThresholdDays": true}}, "overrides": {"rotationThresholdDays": 25}, "values": {"lifetimeDays": {"days": 180, "source": "organization"}, "rotationThresholdDays": {"days": 25, "source": "binding"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [], "effective": {"lifetimeDays": 180, "rotationThresholdDays": 25, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0}},
-    {"name": "the binding's own value is checked against the Team default it doesn't override", "defaults": {}, "team": {"name": "Payments", "lifetimeDays": 90}, "overrides": {"headsUpOffsetDays": 100}, "values": {"lifetimeDays": {"days": 90, "source": "team"}, "rotationThresholdDays": {"days": 30, "source": "organization"}, "headsUpOffsetDays": {"days": 100, "source": "binding"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [["headsUpOffsetDays", "heads_up_below_lifetime"]]},
-    {"name": "a Team default Lifetime the Organization no longer allows is refused", "defaults": {"lifetime": {"days": 180, "locked": false, "maxDays": 180}}, "team": {"lifetimeDays": 365}, "overrides": {}, "values": {"lifetimeDays": {"days": 365, "source": "team"}, "rotationThresholdDays": {"days": 30, "source": "organization"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [["lifetimeDays", "lifetime_not_allowed"]]},
-    {"name": "a Team default Lifetime over the Entra tenant's policy is refused, and the binding may choose a shorter one", "defaults": {}, "team": {"lifetimeDays": 365}, "overrides": {}, "policy": {"entraTenant": "Contoso production", "maxPasswordLifetimeDays": 180}, "values": {"lifetimeDays": {"days": 365, "source": "team"}, "rotationThresholdDays": {"days": 30, "source": "organization"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [["lifetimeDays", "lifetime_policy_cap"]], "requiredHints": ["choose a Lifetime of 180 days or less"]},
-    {"name": "when the Team Locks one value a rule involves and the Organization the other, a Team owner is the one to ask", "defaults": {"lifetime": {"days": 90, "locked": true, "maxDays": 730}, "headsUpOffset": {"days": 100, "locked": false}}, "team": {"name": "Payments", "rotationThresholdDays": 95, "locked": {"rotationThresholdDays": true}}, "overrides": {}, "values": {"lifetimeDays": {"days": 90, "source": "organization", "lockedBy": "organization"}, "rotationThresholdDays": {"days": 95, "source": "team", "lockedBy": "team"}, "headsUpOffsetDays": {"days": 100, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [["rotationThresholdDays", "threshold_below_lifetime"], ["headsUpOffsetDays", "heads_up_below_lifetime"]], "requiredHints": ["Ask a Team owner to change the Team's defaults"]},
-    {"name": "2. a Team Lock holds a binding whose own value would otherwise win", "defaults": {}, "team": {"name": "Payments", "lifetimeDays": 365, "locked": {"lifetimeDays": true}}, "overrides": {"lifetimeDays": 90}, "values": {"lifetimeDays": {"days": 365, "source": "team", "lockedBy": "team"}, "rotationThresholdDays": {"days": 30, "source": "organization"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [["lifetimeDays", "locked"]], "requiredHints": ["The Payments Team's defaults lock the Lifetime to 365 days", "ask a Team owner"], "forbiddenHints": ["Organization admin"]},
-    {"name": "an Organization Lock on one value and a Team Lock on another each hold their own", "defaults": {"headsUpOffset": {"days": 60, "locked": true}}, "team": {"name": "Payments", "rotationThresholdDays": 45, "locked": {"rotationThresholdDays": true}}, "overrides": {"deletionWarningOffsetDays": 10}, "values": {"lifetimeDays": {"days": 180, "source": "organization"}, "rotationThresholdDays": {"days": 45, "source": "team", "lockedBy": "team"}, "headsUpOffsetDays": {"days": 60, "source": "organization", "lockedBy": "organization"}, "deletionWarningOffsetDays": {"days": 10, "source": "binding"}, "gracePeriodDays": {"days": 0, "source": "organization"}}, "violations": [], "effective": {"lifetimeDays": 180, "rotationThresholdDays": 45, "headsUpOffsetDays": 60, "deletionWarningOffsetDays": 10, "gracePeriodDays": 0}},
-    {"name": "a Team's Grace period of 0 wins over a longer Organization default", "defaults": {"gracePeriod": {"days": 5, "locked": false}}, "team": {"name": "Payments", "gracePeriodDays": 0}, "overrides": {}, "values": {"lifetimeDays": {"days": 180, "source": "organization"}, "rotationThresholdDays": {"days": 30, "source": "organization"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "team"}}, "violations": [], "effective": {"lifetimeDays": 180, "rotationThresholdDays": 30, "headsUpOffsetDays": 40, "deletionWarningOffsetDays": 15, "gracePeriodDays": 0}},
-    {"name": "a Team Lock holds a Grace period of 0 against the binding's own", "defaults": {"gracePeriod": {"days": 5, "locked": false}}, "team": {"name": "Payments", "gracePeriodDays": 0, "locked": {"gracePeriodDays": true}}, "overrides": {"gracePeriodDays": 3}, "values": {"lifetimeDays": {"days": 180, "source": "organization"}, "rotationThresholdDays": {"days": 30, "source": "organization"}, "headsUpOffsetDays": {"days": 40, "source": "organization"}, "deletionWarningOffsetDays": {"days": 15, "source": "organization"}, "gracePeriodDays": {"days": 0, "source": "team", "lockedBy": "team"}}, "violations": [["gracePeriodDays", "locked"]], "requiredHints": ["The Payments Team's defaults lock the Grace period to 0 days after expiry", "ask a Team owner"]}
-  ],
   "validateTeamDefaults": [
-    {"name": "a Team that sets nothing is valid", "defaults": {}, "team": {}, "violations": []},
-    {"name": "a Team's own rotation threshold is valid", "defaults": {}, "team": {"rotationThresholdDays": 21}, "violations": []},
-    {"name": "every value a Team sets is checked against the Organization defaults where it sets none", "defaults": {}, "team": {"rotationThresholdDays": 45}, "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]], "requiredHints": ["send the Heads-up email earlier"]},
-    {"name": "a Team Lifetime under 7 days is refused", "defaults": {}, "team": {"lifetimeDays": 6}, "violations": [["lifetimeDays", "lifetime_range"]]},
-    {"name": "a Team Lifetime over 730 days is refused", "defaults": {}, "team": {"lifetimeDays": 800}, "violations": [["lifetimeDays", "lifetime_range"]]},
-    {"name": "a Team Lifetime over the longest the Organization allows is refused", "defaults": {"lifetime": {"days": 180, "locked": false, "maxDays": 180}}, "team": {"lifetimeDays": 181}, "violations": [["lifetimeDays", "lifetime_not_allowed"]], "requiredHints": ["Choose 180 days or less"]},
-    {"name": "a Team Lifetime over an Entra tenant's policy is refused, naming it", "defaults": {}, "team": {"lifetimeDays": 365}, "policies": [{"entraTenant": "Contoso production", "maxPasswordLifetimeDays": 180}], "violations": [["lifetimeDays", "lifetime_policy_cap"]], "requiredHints": ["Entra tenant \"Contoso production\"", "choose a Lifetime of 180 days or less"]},
-    {"name": "the policies aren't checked when the Team sets no Lifetime", "defaults": {}, "team": {"rotationThresholdDays": 21}, "policies": [{"entraTenant": "Contoso production", "maxPasswordLifetimeDays": 90}], "violations": []},
-    {"name": "a value equal to the Organization's Locked one is accepted", "defaults": {"rotationThreshold": {"days": 30, "locked": true}}, "team": {"rotationThresholdDays": 30}, "violations": []},
-    {"name": "a value of a default the Organization Locks is refused before any rule", "defaults": {"rotationThreshold": {"days": 30, "locked": true}}, "team": {"rotationThresholdDays": 21, "lifetimeDays": 200}, "violations": [], "lockedByOrganization": ["rotationThresholdDays"]},
-    {"name": "a fix never asks the Team to change what the Organization Locks", "defaults": {"lifetime": {"days": 90, "locked": true, "maxDays": 730}}, "team": {"rotationThresholdDays": 100, "headsUpOffsetDays": 120}, "violations": [["rotationThresholdDays", "threshold_below_lifetime"], ["headsUpOffsetDays", "heads_up_below_lifetime"]], "requiredHints": ["rotate later", "send the Heads-up email later"], "forbiddenHints": ["longer Lifetime"]},
-    {"name": "a Team's Lock of a value it sets is valid", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"rotationThresholdDays": true}}, "violations": []},
-    {"name": "a Team's Lock needs a value to hold", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"headsUpOffsetDays": true}}, "violations": [["headsUpOffsetDays", "lock_needs_value"]], "requiredHints": ["set the Heads-up email to lock it"]},
-    {"name": "a Team's Lock of what the Organization Locks holds nothing to check", "defaults": {"rotationThreshold": {"days": 30, "locked": true}}, "team": {"name": "Payments", "locked": {"rotationThresholdDays": true}}, "violations": []},
-    {"name": "a Team's own Locks don't excuse its values from the rules", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 45, "locked": {"rotationThresholdDays": true}}, "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]], "forbiddenHints": ["Team owner"]},
-    {"name": "a Team can Lock a Grace period of 0", "defaults": {"gracePeriod": {"days": 3, "locked": false}}, "team": {"name": "Payments", "gracePeriodDays": 0, "locked": {"gracePeriodDays": true}}, "violations": []},
-    {"name": "a Team Grace period over 7 days is refused", "defaults": {}, "team": {"gracePeriodDays": 8}, "violations": [["gracePeriodDays", "grace_period_range"]]},
-    {"name": "a Team's Lock of the Grace period needs a value to hold", "defaults": {}, "team": {"name": "Payments", "locked": {"gracePeriodDays": true}}, "violations": [["gracePeriodDays", "lock_needs_value"]], "requiredHints": ["set the Grace period to lock it"]},
-    {"name": "a Grace period of a default the Organization Locks is refused before any rule", "defaults": {"gracePeriod": {"days": 0, "locked": true}}, "team": {"gracePeriodDays": 3}, "violations": [], "lockedByOrganization": ["gracePeriodDays"]}
+    {
+      "name": "a Team that sets nothing is valid",
+      "defaults": {},
+      "team": {},
+      "violations": []
+    },
+    {
+      "name": "a Team's own rotation threshold is valid",
+      "defaults": {},
+      "team": {
+        "rotationThresholdDays": 21
+      },
+      "violations": []
+    },
+    {
+      "name": "every value a Team sets is checked against the Organization defaults where it sets none",
+      "defaults": {},
+      "team": {
+        "rotationThresholdDays": 45
+      },
+      "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]],
+      "requiredHints": ["send the Heads-up email earlier"]
+    },
+    {
+      "name": "a Team Lifetime under 7 days is refused",
+      "defaults": {},
+      "team": {
+        "lifetimeDays": 6
+      },
+      "violations": [["lifetimeDays", "lifetime_range"]]
+    },
+    {
+      "name": "a Team Lifetime over 730 days is refused",
+      "defaults": {},
+      "team": {
+        "lifetimeDays": 800
+      },
+      "violations": [["lifetimeDays", "lifetime_range"]]
+    },
+    {
+      "name": "a Team Lifetime over the longest the Organization allows is refused",
+      "defaults": {
+        "lifetime": {
+          "days": 180,
+          "locked": false,
+          "maxDays": 180
+        }
+      },
+      "team": {
+        "lifetimeDays": 181
+      },
+      "violations": [["lifetimeDays", "lifetime_not_allowed"]],
+      "requiredHints": ["Choose 180 days or less"]
+    },
+    {
+      "name": "a Team Lifetime over an Entra tenant's policy is refused, naming it",
+      "defaults": {},
+      "team": {
+        "lifetimeDays": 365
+      },
+      "policies": [
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 180
+        }
+      ],
+      "violations": [["lifetimeDays", "lifetime_policy_cap"]],
+      "requiredHints": [
+        "Entra tenant \"Contoso production\"",
+        "choose a Lifetime of 180 days or less"
+      ]
+    },
+    {
+      "name": "the policies aren't checked when the Team sets no Lifetime",
+      "defaults": {},
+      "team": {
+        "rotationThresholdDays": 21
+      },
+      "policies": [
+        {
+          "entraTenant": "Contoso production",
+          "maxPasswordLifetimeDays": 90
+        }
+      ],
+      "violations": []
+    },
+    {
+      "name": "a value equal to the Organization's Locked one is accepted",
+      "defaults": {
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        }
+      },
+      "team": {
+        "rotationThresholdDays": 30
+      },
+      "violations": []
+    },
+    {
+      "name": "a value of a default the Organization Locks is refused before any rule",
+      "defaults": {
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        }
+      },
+      "team": {
+        "rotationThresholdDays": 21,
+        "lifetimeDays": 200
+      },
+      "violations": [],
+      "lockedByOrganization": ["rotationThresholdDays"]
+    },
+    {
+      "name": "a fix never asks the Team to change what the Organization Locks",
+      "defaults": {
+        "lifetime": {
+          "days": 90,
+          "locked": true,
+          "maxDays": 730
+        }
+      },
+      "team": {
+        "rotationThresholdDays": 100,
+        "headsUpOffsetDays": 120
+      },
+      "violations": [
+        ["rotationThresholdDays", "threshold_below_lifetime"],
+        ["headsUpOffsetDays", "heads_up_below_lifetime"]
+      ],
+      "requiredHints": ["rotate later", "send the Heads-up email later"],
+      "forbiddenHints": ["longer Lifetime"]
+    },
+    {
+      "name": "a Team's Lock of a value it sets is valid",
+      "defaults": {},
+      "team": {
+        "name": "Payments",
+        "rotationThresholdDays": 21,
+        "locked": {
+          "rotationThresholdDays": true
+        }
+      },
+      "violations": []
+    },
+    {
+      "name": "a Team's Lock needs a value to hold",
+      "defaults": {},
+      "team": {
+        "name": "Payments",
+        "rotationThresholdDays": 21,
+        "locked": {
+          "headsUpOffsetDays": true
+        }
+      },
+      "violations": [["headsUpOffsetDays", "lock_needs_value"]],
+      "requiredHints": ["set the Heads-up email to lock it"]
+    },
+    {
+      "name": "a Team's Lock of what the Organization Locks holds nothing to check",
+      "defaults": {
+        "rotationThreshold": {
+          "days": 30,
+          "locked": true
+        }
+      },
+      "team": {
+        "name": "Payments",
+        "locked": {
+          "rotationThresholdDays": true
+        }
+      },
+      "violations": []
+    },
+    {
+      "name": "a Team's own Locks don't excuse its values from the rules",
+      "defaults": {},
+      "team": {
+        "name": "Payments",
+        "rotationThresholdDays": 45,
+        "locked": {
+          "rotationThresholdDays": true
+        }
+      },
+      "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]],
+      "forbiddenHints": ["Team owner"]
+    },
+    {
+      "name": "a Team can Lock a Grace period of 0",
+      "defaults": {
+        "gracePeriod": {
+          "days": 3,
+          "locked": false
+        }
+      },
+      "team": {
+        "name": "Payments",
+        "gracePeriodDays": 0,
+        "locked": {
+          "gracePeriodDays": true
+        }
+      },
+      "violations": []
+    },
+    {
+      "name": "a Team Grace period over 7 days is refused",
+      "defaults": {},
+      "team": {
+        "gracePeriodDays": 8
+      },
+      "violations": [["gracePeriodDays", "grace_period_range"]]
+    },
+    {
+      "name": "a Team's Lock of the Grace period needs a value to hold",
+      "defaults": {},
+      "team": {
+        "name": "Payments",
+        "locked": {
+          "gracePeriodDays": true
+        }
+      },
+      "violations": [["gracePeriodDays", "lock_needs_value"]],
+      "requiredHints": ["set the Grace period to lock it"]
+    },
+    {
+      "name": "a Grace period of a default the Organization Locks is refused before any rule",
+      "defaults": {
+        "gracePeriod": {
+          "days": 0,
+          "locked": true
+        }
+      },
+      "team": {
+        "gracePeriodDays": 3
+      },
+      "violations": [],
+      "lockedByOrganization": ["gracePeriodDays"]
+    }
   ]
 }

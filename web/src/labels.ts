@@ -15,10 +15,8 @@ import type {
   OwnershipTransfer,
   Role,
   RotationBinding,
-  RotationOverride,
   RotationValues,
   SelfRotation,
-  TeamDefaultOverride,
   TeamEmailGroup,
   TeamRole,
   TransferRequest,
@@ -1420,8 +1418,8 @@ function endedExemptions(d: Record<string, unknown>): string {
 }
 
 /**
- * What a transfer's entry says moved with the app registration, and what
- * changed of it: "with 3 Rotation bindings and 1 exemption: 2 with setting
+ * What a transfer's entry says moved with the app registration, and, in
+ * older entries, what changed of it: "with 3 Rotation bindings and 1 exemption: 2 with setting
  * changes, 1 own value cleared, 1 on a vault not shared with Payments".
  */
 function transferredWith(d: Record<string, unknown>, how = ""): string {
@@ -1644,7 +1642,7 @@ export function inGracePeriod(
 export function nextRotation(
   b: Pick<
     RotationBinding,
-    "state" | "rotation" | "rotationQueued" | "effective" | "currentClientSecret"
+    "state" | "rotation" | "rotationQueued" | "schedule" | "invalidReason" | "currentClientSecret"
   >,
   now = Date.now(),
 ): { at: string; label?: undefined } | { at?: undefined; label: string } {
@@ -1653,11 +1651,11 @@ export function nextRotation(
   if (b.state === "broken") return { label: "Not scheduled while Broken" };
   // Asked for, so it doesn't wait for its threshold.
   if (b.rotationQueued) return { label: "Queued" };
-  if (!b.effective) return { label: "Can’t rotate until its values are fixed" };
+  if (b.invalidReason !== null) return { label: "Can’t rotate until its values are fixed" };
   if (!b.currentClientSecret) return { label: "Not scheduled: no current client secret" };
   const { endAt } = b.currentClientSecret;
   if (!endAt) return { label: "Not scheduled: its current client secret never expires" };
-  const at = new Date(endAt).getTime() - b.effective.rotationThresholdDays * DAY_MS;
+  const at = new Date(endAt).getTime() - b.schedule.rotationThresholdDays * DAY_MS;
   if (at <= now) return { label: "Due now" };
   return { at: new Date(at).toISOString() };
 }
@@ -1854,22 +1852,31 @@ function describeDefaultsChange(d: Record<string, unknown>): AuditSentence {
     cleared > 0
       ? s`${said}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
       : said;
-  const teams = Array.isArray(d.clearedTeamDefaults) ? d.clearedTeamDefaults : [];
-  if (teams.length === 0) return withOverrides;
-  return s`${withOverrides}. Locking cleared ${plural(teams.length, "Team default")}: ${teams
-    .flatMap((x: unknown) => {
-      if (typeof x !== "object" || x === null) return [];
-      const t = x as Record<string, unknown>;
-      return [`the ${text(t, "team")} Team’s ${describeClearedTeamDefaults([t])}`];
-    })
-    .join("; ")}`;
+  /** The Teams' values that the save cleared or lowered, each as it was. */
+  const teams = (v: unknown[]) =>
+    v
+      .flatMap((x: unknown) => {
+        if (typeof x !== "object" || x === null) return [];
+        const t = x as Record<string, unknown>;
+        return [`the ${text(t, "team")} Team’s ${describeOldTeamDefaults([t])}`];
+      })
+      .join("; ");
+  const clearedTeams = Array.isArray(d.clearedTeamDefaults) ? d.clearedTeamDefaults : [];
+  const withCleared =
+    clearedTeams.length > 0
+      ? s`${withOverrides}. Locking cleared ${plural(clearedTeams.length, "Team default")}: ${teams(clearedTeams)}`
+      : withOverrides;
+  const lowered = Array.isArray(d.loweredTeamDefaults) ? d.loweredTeamDefaults : [];
+  return lowered.length > 0
+    ? s`${withCleared}. A lower longest Lifetime lowered ${plural(lowered.length, "Team default")}: ${teams(lowered)}`
+    : withCleared;
 }
 
 /**
  * A change to a Team's defaults, naming each value that changed, from
  * what to what, and each Lock: "Changed the Payments Team’s defaults:
- * Rotation Organization default → 21 days, Locked". Then the
- * overrides a Lock cleared.
+ * Rotation Organization default → 21 days, Locked". Then, in older
+ * entries, the overrides a Lock cleared.
  */
 function describeTeamDefaultsChange(e: AuditEntry): AuditSentence {
   const d = e.details;
@@ -1912,7 +1919,9 @@ function describeTeamDefaultsChange(e: AuditEntry): AuditSentence {
   const said =
     d.reason === "vault_registered"
       ? s`Registering ${vaultOf(to.vault)} changed the ${team(e)} Team’s ${defaults}`
-      : s`Changed the ${team(e)} Team’s ${defaults}`;
+      : d.reason === "longest_lifetime_lowered"
+        ? s`Lowering the longest Lifetime in the ${organizationSettings("Organization defaults", "defaults")} changed the ${team(e)} Team’s ${defaults}`
+        : s`Changed the ${team(e)} Team’s ${defaults}`;
   const withChanges =
     changed.length > 0
       ? s`${said}: ${changed.reduce((all, change) => s`${all}, ${change}`)}`
@@ -1995,12 +2004,12 @@ function describeTeamDefaultsCleared(e: AuditEntry): AuditSentence {
     case "unregistered_vaults_not_allowed":
       return s`Allowing only Registered vaults cleared ${whose} ${defaultVault}, ${vault}${andLock}`;
     default:
-      return s`Locking the ${organizationSettings("Organization defaults", "defaults")} cleared ${whose} ${teamSettings(e, "defaults", "defaults")}: ${describeClearedTeamDefaults(d.cleared)}`;
+      return s`Locking the ${organizationSettings("Organization defaults", "defaults")} cleared ${whose} ${teamSettings(e, "defaults", "defaults")}: ${describeOldTeamDefaults(d.cleared)}`;
   }
 }
 
-/** The Team defaults a Lock cleared, each with its old value: "Rotation, 21 days". */
-function describeClearedTeamDefaults(v: unknown): string {
+/** The Team defaults a Lock cleared, or a lower longest Lifetime lowered, each with its old value: "Rotation, 21 days". */
+function describeOldTeamDefaults(v: unknown): string {
   if (!Array.isArray(v)) return "";
   return v
     .flatMap((x: unknown) => {
@@ -2013,13 +2022,15 @@ function describeClearedTeamDefaults(v: unknown): string {
     .join("; ");
 }
 
-/** What keeps an override, and which value it is. */
-type OverrideOf = Pick<RotationOverride, "appRegistration" | "field"> & {
-  /**
-   * A Rotation binding's, or in older audit entries, an app registration
-   * default's, which were retired.
-   */
-  kind: RotationOverride["kind"] | "app_registration_default";
+/**
+ * An override of a default that a Lock cleared, as older audit entries
+ * record it: what kept it, and which value it is. A Lock clears none now.
+ */
+interface OverrideOf {
+  appRegistration: string;
+  field: string;
+  /** A Rotation binding's, or an app registration default's, which were retired. */
+  kind: "rotation_binding" | "app_registration_default";
   keyVaultSecretName?: string | null;
   /**
    * The binding's vault, which names it first: an audit entry's from before
@@ -2027,14 +2038,14 @@ type OverrideOf = Pick<RotationOverride, "appRegistration" | "field"> & {
    */
   vaultUri?: string;
   registeredVault?: { name: string } | null;
-};
+}
 
 /**
  * One override of an Organization default, set to days, as a phrase:
  * "Rotation 21 days on the Rotation binding contoso-prod / payroll of
  * Payroll API".
  */
-export function describeOverride(o: OverrideOf, days: number): string {
+function describeOverride(o: OverrideOf, days: number): string {
   const named = bindingLabel({
     registeredVault: o.registeredVault ?? null,
     vaultUri: o.vaultUri ?? "",
@@ -2045,16 +2056,6 @@ export function describeOverride(o: OverrideOf, days: number): string {
       ? `the Rotation binding ${named} of ${o.appRegistration}`
       : `the app registration default of ${o.appRegistration}`;
   return `${rotationValueName(o.field)} ${plural(days, "day")} on ${where}`;
-}
-
-/**
- * One Team's own value of an Organization default, as a phrase: "Rotation
- * 45 days, the Team default of Payments, Locked".
- */
-export function describeTeamDefault(
-  t: Pick<TeamDefaultOverride, "team" | "field" | "days" | "locked">,
-): string {
-  return `${rotationValueName(t.field)} ${plural(t.days, "day")}, the Team default of ${t.team}${t.locked ? ", Locked" : ""}`;
 }
 
 /**
@@ -2140,7 +2141,7 @@ function describeClearedOverrides(v: unknown): string {
             registeredVault: text(o, "registeredVault")
               ? { name: text(o, "registeredVault") }
               : null,
-            field: text(o, "field") as RotationOverride["field"],
+            field: text(o, "field"),
           },
           old,
         ),

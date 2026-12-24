@@ -251,6 +251,7 @@ func TestAuditPageObjectsLeaveOutWhatTheReaderIsNotSent(t *testing.T) {
 	path := appPath(f.appID)
 	res = h.call(f.avery, http.MethodPost, path+"/bindings", api.CreateRotationBindingRequest{
 		ClientSecretId: new(app.ClientSecrets[1].Id), RegisteredVaultId: &vault, KeyVaultSecretName: "payroll-api-production",
+		Schedule: builtinSchedule(),
 	})
 	wantStatus(t, res, http.StatusCreated)
 	// Billing takes the app registration over, so Payments' binding is a
