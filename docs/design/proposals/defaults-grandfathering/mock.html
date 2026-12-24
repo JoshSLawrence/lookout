@@ -1179,6 +1179,156 @@
           justify-content: center;
         }
       }
+
+      /* Added for the final spec. */
+      .card > .cf .s3 {
+        display: block;
+        margin-top: 4px;
+      }
+      .error {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--danger);
+      }
+      input[aria-invalid="true"] {
+        border-color: var(--danger);
+      }
+      .f13 {
+        font-size: 13px;
+      }
+      a.data.plain {
+        font-weight: 400;
+      }
+      input.teamf {
+        width: 160px;
+      }
+      .selectl {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--fg-2);
+      }
+      select.md {
+        height: 34px;
+        font-size: 13px;
+        max-width: 100%;
+      }
+      .tickl {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 500;
+      }
+      .tickl.nobox {
+        padding-left: 24px;
+        font-weight: 400;
+      }
+      table.ticks td {
+        vertical-align: middle;
+      }
+      table.ticks tr.same td {
+        color: var(--fg-3);
+      }
+      fieldset.fields {
+        border: 0;
+        padding: 0;
+        margin: 0 0 12px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 16px;
+      }
+      fieldset.fields legend {
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        color: var(--fg-2);
+        padding: 0;
+        margin-bottom: 8px;
+      }
+      fieldset.fields label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      ul.effects {
+        margin: 0 0 14px;
+        padding-left: 18px;
+        font-size: 13px;
+        line-height: 19px;
+        color: var(--fg-2);
+      }
+      ul.effects b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      ul.effects li + li {
+        margin-top: 4px;
+      }
+      ul.effects li.bad {
+        color: var(--danger);
+      }
+      .callout.success {
+        background: var(--success-soft);
+        color: var(--success-soft-fg);
+      }
+      .sub.warn {
+        color: var(--warning-soft-fg);
+      }
+      .empty {
+        border: 1px dashed var(--border-strong);
+        border-radius: 14px;
+        padding: 28px 16px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      .empty b {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--fg);
+      }
+      .empty .btn {
+        margin-top: 6px;
+      }
+      svg.i.big {
+        width: 24px;
+        height: 24px;
+        color: var(--fg-3);
+      }
+      .phonepick {
+        display: none;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      @media (max-width: 640px) {
+        /* The header row goes, so the box that selects the rows shown moves above the list. */
+        table.blocks thead {
+          display: none;
+        }
+        .phonepick {
+          display: inline-flex;
+        }
+        .status {
+          justify-content: space-between;
+        }
+        input.teamf {
+          flex: 1 1 120px;
+          width: auto;
+        }
+        fieldset.fields {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
     </style>
   </head>
   <body>
@@ -1198,6 +1348,9 @@
         <circle cx="7" cy="7" r="4.4" />
         <path d="m10.4 10.4 3.2 3.2" />
       </symbol>
+      <symbol id="i-check" viewBox="0 0 16 16">
+        <path d="m3.2 8.4 3 3 6.6-6.8" />
+      </symbol>
     </svg>
 
     <main>
@@ -1205,9 +1358,9 @@
         <div>
           <h1>Defaults never break bindings</h1>
           <p class="lede">
-            Mockup for <span class="mono">docs/design/proposals/defaults-grandfathering.md</span>. Five frames, each
-            a screen or a dialog as it would read. Placeholder names throughout. The rotation schedule is the
-            existing control, drawn still.
+            Mockup for <span class="mono">docs/design/proposals/defaults-grandfathering.md</span>, as approved on
+            24 Dec 2026. Seven frames, each a screen or a dialog as it reads. Placeholder names throughout. The
+            rotation schedule is the existing control, drawn still. A caption says which slice brings each part.
           </p>
         </div>
         <div class="seg" role="group" aria-label="Theme">
@@ -1217,21 +1370,20 @@
       </div>
       <p class="rule">
         A Rotation binding keeps the five values it was last saved with. Defaults fill in a new binding; changing
-        one changes no binding that exists. Only editing it, or applying the current defaults to it, changes its
-        values.
+        one changes no binding that exists. Only someone editing a binding, or updating it to the current
+        defaults, changes its values.
       </p>
 
       <!-- ───────────────────────── Frame 1 ───────────────────────── -->
-      <section class="frame" id="f1">
+      <section class="frame" id="defaults">
         <div class="tag">
           <b>Frame 1</b>
-          <h2>Organization defaults, after the change</h2>
+          <h2>Organization defaults</h2>
         </div>
         <p class="note">
-          The page is as it is today but for three things: its one line says who the defaults are for, the card’s
-          footer counts the Rotation bindings saved under earlier defaults, and saving never touches a binding, so
-          the “Locking clears 2 overrides” warning is gone. Last week this Organization moved the Heads-up email
-          from 40 to 60 days and the Rotation from 30 to 45.
+          As today, but for its one line, its footer, and what a save does: it never touches a Rotation binding.
+          The footer’s first sentence ships with slice 1. Its count and “Review them” arrive with slice 3. Last
+          week this Organization moved the Heads-up email from 40 to 60 days and the Rotation from 30 to 45.
         </p>
         <div class="screen">
           <div class="crumbs">Contoso › <b>Defaults</b></div>
@@ -1291,8 +1443,9 @@
                     How long a new client secret stays valid, from the day it’s created: 7 to 730 days.
                   </p>
                   <p class="help src">
-                    2 Teams set their own: <a class="link" href="#f1">Payments</a> (365 days) and
-                    <a class="link" href="#f1">Analytics</a> (90 days).
+                    3 Teams set their own: <a class="link" href="#defaults">Analytics</a> (120 days),
+                    <a class="link" href="#defaults">Identity</a> (365 days) and
+                    <a class="link" href="#defaults">Fabrikam Apps</a> (300 days).
                   </p>
                   <div class="nested">
                     <label class="name" for="o-max">Longest Lifetime a Team or Rotation binding may choose</label>
@@ -1302,7 +1455,7 @@
                     </div>
                     <p class="help">
                       A Team or a Rotation binding can choose its own Lifetime in place of the default, but never
-                      longer than this.
+                      longer than this. A Rotation binding that already has a longer one keeps it.
                     </p>
                   </div>
                 </div>
@@ -1359,19 +1512,22 @@
               </div>
             </div>
             <div class="cf">
-              <b class="num">412</b> of 2,318 Rotation bindings were saved under earlier defaults, and keep working
-              as they are. <a class="link" href="#f4">Review them</a>
+              Lookout’s own connections always rotate by these values.
+              <span class="s3"
+                ><b class="num">412</b> of 2,318 Rotation bindings differ from the current defaults.
+                <a class="link" href="#list">Review them</a></span
+              >
             </div>
           </div>
         </div>
 
         <div class="screen">
-          <p class="cap">A Team’s Defaults tab says the same, for its own bindings.</p>
+          <p class="cap">A Team’s Defaults tab says the same, for its own bindings. Its count is slice 3 too.</p>
           <div class="card" style="max-width: 768px">
             <div class="cb">
               <h3>Rotation bindings</h3>
               <p class="cdesc" style="margin-bottom: 0">
-                What a new Rotation binding of Payments starts with. One that exists keeps its values.
+                What a new Rotation binding of this Team starts with. One that exists keeps its values.
               </p>
               <div class="setting" style="margin-top: 14px">
                 <div class="body">
@@ -1386,98 +1542,29 @@
               </div>
             </div>
             <div class="cf">
-              <b class="num">38</b> of this Team’s 212 Rotation bindings were saved under earlier defaults.
-              <a class="link" href="#f4">Review them</a>
+              Last changed by Avery Operator, 17 Dec 2026, 10:12.
+              <span class="s3"
+                ><b class="num">38</b> of this Team’s 212 Rotation bindings differ from the current defaults.
+                <a class="link" href="#list">Review them</a></span
+              >
             </div>
           </div>
         </div>
       </section>
 
       <!-- ───────────────────────── Frame 2 ───────────────────────── -->
-      <section class="frame" id="f2">
+      <section class="frame" id="binding">
         <div class="tag">
           <b>Frame 2</b>
-          <h2>A Rotation binding on earlier defaults</h2>
+          <h2>A Rotation binding that differs</h2>
         </div>
         <p class="note">
-          One quiet outline Pill, “Earlier defaults”, in the list and in the header. It isn’t a warning and isn’t
-          counted as needing attention: the binding works exactly as it was saved. A value the binding set for
-          itself never earns the Pill, however far it is from the default.
+          No Pill, no status, and nothing in the app registration’s table of bindings. Details shows the five
+          values with no “· Organization default” or “· this binding’s own” after them, and one quiet line only
+          beside a value that differs (slice 1). “Update to current defaults…” is in the header only while one
+          does (slice 2). Every point on a binding’s line is filled: each value is the binding’s.
         </p>
-
         <div class="screen">
-          <p class="cap">The app registration’s Rotation bindings tab</p>
-          <div class="status"><span><b>3</b> Rotation bindings</span></div>
-          <div class="tablewrap">
-            <table class="blocks" aria-label="Rotation bindings of Payments API">
-              <thead>
-                <tr>
-                  <th>Key Vault secret</th>
-                  <th>State</th>
-                  <th>Expires</th>
-                  <th><span hidden>Actions</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td class="hasact">
-                    <div class="vault">contoso-prod</div>
-                    <a class="data mono" href="#f2">payments-api-secret</a>
-                  </td>
-                  <td>
-                    <div class="pills">
-                      <span class="pill success dot">Active</span>
-                      <span class="pill outline">Earlier defaults</span>
-                    </div>
-                    <div class="sub">Rotates 4 Jan 2027</div>
-                  </td>
-                  <td>
-                    <span class="pill outline">In 41 days</span>
-                    <div class="sub">3 Feb 2027</div>
-                  </td>
-                  <td class="act"><button class="btn ghost sm" aria-label="Actions for payments-api-secret">⋯</button></td>
-                </tr>
-                <tr>
-                  <td class="hasact">
-                    <div class="vault">contoso-prod</div>
-                    <a class="data mono" href="#f2">payments-webhook-secret</a>
-                  </td>
-                  <td>
-                    <div class="pills"><span class="pill success dot">Active</span></div>
-                    <div class="sub">Rotates 2 Apr 2027</div>
-                  </td>
-                  <td>
-                    <span class="pill outline">In 144 days</span>
-                    <div class="sub">17 May 2027</div>
-                  </td>
-                  <td class="act"><button class="btn ghost sm" aria-label="Actions for payments-webhook-secret">⋯</button></td>
-                </tr>
-                <tr>
-                  <td class="hasact">
-                    <div class="vault">contoso-dr</div>
-                    <a class="data mono" href="#f2">payments-api-secret</a>
-                  </td>
-                  <td>
-                    <div class="pills"><span class="pill success dot">Active</span></div>
-                    <div class="sub">Rotates 9 Mar 2027</div>
-                  </td>
-                  <td>
-                    <span class="pill outline">In 120 days</span>
-                    <div class="sub">23 Apr 2027</div>
-                  </td>
-                  <td class="act"><button class="btn ghost sm" aria-label="Actions for payments-api-secret on contoso-dr">⋯</button></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p class="under">
-            New Rotation bindings start from the <a class="link" href="#f1">Payments Team’s defaults</a>. The ⋯ of
-            one on earlier defaults has “Apply current defaults…”.
-          </p>
-        </div>
-
-        <div class="screen">
-          <p class="cap">The Rotation binding’s page</p>
           <div class="crumbs">App registrations › Payments API › <b>payments-api-secret</b></div>
           <div class="ph">
             <div>
@@ -1485,13 +1572,12 @@
               <div class="titleline">
                 <h1>payments-api-secret</h1>
                 <span class="pill success dot">Active</span>
-                <span class="pill outline">Earlier defaults</span>
               </div>
-              <p class="desc">A Rotation binding of <a class="link" href="#f2">Payments API</a>.</p>
+              <p class="desc">A Rotation binding of <a class="link" href="#binding">Payments API</a>.</p>
             </div>
             <div class="actions">
               <button class="btn" type="button">Force rotation…</button>
-              <a class="btn" href="#f3">Apply current defaults…</a>
+              <a class="btn" href="#one">Update to current defaults…</a>
               <button class="btn ghost" type="button">Edit…</button>
             </div>
           </div>
@@ -1505,15 +1591,17 @@
                     <div class="track"><i style="left: 55%; right: 0"></i><span class="brk"></span></div>
                     <span class="today" style="left: 38.5%">Today</span>
                     <span class="pt end" style="left: 0"></span>
-                    <span class="pt hollow" style="left: 40%"></span>
-                    <span class="pt rot hollow" style="left: 55%"></span>
-                    <span class="pt hollow" style="left: 77.5%"></span>
+                    <span class="pt" style="left: 40%"></span>
+                    <span class="pt rot" style="left: 55%"></span>
+                    <span class="pt" style="left: 77.5%"></span>
                     <span class="pt end" style="left: 100%"></span>
                     <span class="lb first" style="left: 0"><b>Created</b>3 Feb 2026</span>
                     <span class="lb low" style="left: 40%"><b>Heads-up</b>25 Dec 2026</span>
                     <span class="lb" style="left: 55%"><b>Rotates</b>4 Jan 2027</span>
                     <span class="lb drop" style="left: 77.5%"><b>Deletion warning</b>19 Jan 2027</span>
-                    <span class="lb last" style="left: 100%"><b>Expires</b>3 Feb 2027<span class="long">, deleted</span></span>
+                    <span class="lb last" style="left: 100%"
+                      ><b>Expires</b>3 Feb 2027<span class="long">, deleted</span></span
+                    >
                   </div>
                   <p class="overlap">
                     Applications have <b>30 days</b> to pick up the new client secret: from the rotation until the
@@ -1532,111 +1620,107 @@
                   <h3>Details</h3>
                   <dl style="margin-top: 12px">
                     <dt>Lifetime</dt>
-                    <dd>365 days <span class="src">· this binding’s own</span></dd>
+                    <dd>365 days <span class="now">New bindings use 180 days.</span></dd>
                     <dt>Heads-up email</dt>
-                    <dd>
-                      40 days before expiry <span class="src">· an earlier default</span>
-                      <span class="now">The Organization default is now 60 days.</span>
-                    </dd>
+                    <dd>40 days before expiry <span class="now">New bindings use 60 days.</span></dd>
                     <dt>Rotation</dt>
-                    <dd>
-                      30 days before expiry <span class="src">· an earlier default</span>
-                      <span class="now">The Organization default is now 45 days.</span>
-                    </dd>
+                    <dd>30 days before expiry <span class="now">New bindings use 45 days.</span></dd>
                     <dt>Deletion warning email</dt>
-                    <dd>15 days before expiry <span class="src">· Organization default</span></dd>
+                    <dd>15 days before expiry</dd>
                     <dt>Grace period</dt>
-                    <dd>0 days after expiry <span class="src">· Organization default</span></dd>
+                    <dd>0 days after expiry</dd>
                   </dl>
                 </div>
               </div>
             </div>
           </div>
         </div>
+
+        <div class="screen">
+          <p class="cap">Where a Lock holds the value new bindings use, the line says who Locks it.</p>
+          <div class="card" style="max-width: 320px">
+            <div class="cb">
+              <dl>
+                <dt>Lifetime</dt>
+                <dd>
+                  180 days
+                  <span class="now"
+                    ><svg class="i s12"><use href="#i-lock" /></svg> New bindings use 90 days, Locked by the
+                    Organization.</span
+                  >
+                </dd>
+              </dl>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- ───────────────────────── Frame 3 ───────────────────────── -->
-      <section class="frame" id="f3">
+      <section class="frame" id="one">
         <div class="tag">
           <b>Frame 3</b>
-          <h2>Bringing one Rotation binding up to date</h2>
+          <h2>Update one Rotation binding</h2>
         </div>
         <p class="note">
-          “Apply current defaults…” on the binding’s page or its row. The dialog lists each value before and
-          after, says what stays, and says whether it rotates straight away. Where it doesn’t, there’s no warning
-          and the verb is “Apply defaults”. Team owners of the claiming Team and Organization admins may: it’s an
-          edit.
+          Slice 2. “Update to current defaults…”, on the binding’s page and in its row’s ⋯. Every value that
+          differs starts ticked; untick one to keep it. The dialog says what happens, and nothing unticked ever
+          changes. Try unticking Heads-up email: the numbers no longer fit, it says why, and it can’t be saved.
+          Untick Rotation and nothing rotates early.
         </p>
         <div class="screen">
           <div class="stage">
             <div class="dialog" role="dialog" aria-labelledby="d1-title">
-              <h3 id="d1-title">Apply current defaults <span>contoso-prod / payments-api-secret</span></h3>
+              <h3 id="d1-title">Update to current defaults <span>contoso-prod / payments-api-secret</span></h3>
               <p class="para">
-                Two of this Rotation binding’s values came from defaults that have since changed. Its own Lifetime,
-                <b>365 days</b>, stays.
+                Tick the values to copy from what a new Rotation binding of Payments would get. This binding then
+                keeps them, whatever the defaults do next.
               </p>
-              <table class="blocks" aria-label="What changes">
+              <table class="blocks ticks" aria-label="Values to update">
                 <thead>
                   <tr>
                     <th>Value</th>
-                    <th>Now</th>
-                    <th>After</th>
+                    <th>Saved</th>
+                    <th>New bindings use</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td><b style="font-weight: 500">Heads-up email</b></td>
-                    <td data-l="Now" class="num">40 days before expiry</td>
-                    <td data-l="After" class="num">
-                      60 days before expiry
-                      <div class="sub dim">Organization default</div>
+                    <td>
+                      <label class="tickl"><input class="box" type="checkbox" checked data-one="lifetime" /> Lifetime</label>
                     </td>
+                    <td data-l="Saved" class="num">365 days</td>
+                    <td data-l="New bindings use" class="num">180 days</td>
                   </tr>
                   <tr>
-                    <td><b style="font-weight: 500">Rotation</b></td>
-                    <td data-l="Now" class="num">30 days before expiry</td>
-                    <td data-l="After" class="num">
-                      45 days before expiry
-                      <div class="sub dim">Organization default</div>
+                    <td>
+                      <label class="tickl"><input class="box" type="checkbox" checked data-one="headsUp" /> Heads-up email</label>
                     </td>
+                    <td data-l="Saved" class="num">40 days before expiry</td>
+                    <td data-l="New bindings use" class="num">60 days</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <label class="tickl"><input class="box" type="checkbox" checked data-one="rotation" /> Rotation</label>
+                    </td>
+                    <td data-l="Saved" class="num">30 days before expiry</td>
+                    <td data-l="New bindings use" class="num">45 days</td>
+                  </tr>
+                  <tr class="same">
+                    <td><span class="tickl nobox">Deletion warning email</span></td>
+                    <td data-l="Saved" class="num">15 days before expiry</td>
+                    <td data-l="New bindings use" class="num">15 days</td>
+                  </tr>
+                  <tr class="same">
+                    <td><span class="tickl nobox">Grace period</span></td>
+                    <td data-l="Saved" class="num">0 days after expiry</td>
+                    <td data-l="New bindings use" class="num">0 days</td>
                   </tr>
                 </tbody>
               </table>
-              <div class="callout warning" style="margin-top: 12px">
-                <svg class="i"><use href="#i-warn" /></svg>
-                <div>
-                  <b>It rotates straight away.</b> Its current client secret expires in 41 days, on 3 Feb 2027,
-                  which is inside the new 45. The superseded one keeps working until then.
-                </div>
-              </div>
+              <div id="one-effects" class="stack" style="margin-top: 12px" role="status"></div>
               <div class="dfoot">
                 <button class="btn" type="button">Cancel</button>
-                <button class="btn primary" type="button">Apply and rotate</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="screen">
-          <p class="cap">
-            Or one value at a time, in the Edit dialog, which already has this link. The row’s line is new.
-          </p>
-          <div class="card" style="max-width: 560px">
-            <div class="cb">
-              <div class="setting nolock" style="border-top: 0; padding-top: 0">
-                <div class="body">
-                  <label class="name" for="e-rot">Rotation</label>
-                  <div class="control">
-                    <input class="days" id="e-rot" value="30" inputmode="numeric" />
-                    <span class="unit">days before expiry</span>
-                    <button class="link" type="button" style="font-size: 13px">Use the Organization default</button>
-                  </div>
-                  <p class="help">
-                    Lookout creates a new client secret and writes it to Key Vault. The one it replaces is now
-                    superseded, and keeps working until it expires.
-                  </p>
-                  <p class="help src">An earlier default. The Organization default is now 45 days.</p>
-                </div>
+                <button class="btn primary" type="button" id="one-go">Update 3 values</button>
               </div>
             </div>
           </div>
@@ -1644,23 +1728,23 @@
       </section>
 
       <!-- ───────────────────────── Frame 4 ───────────────────────── -->
-      <section class="frame" id="f4">
+      <section class="frame" id="list">
         <div class="tag">
           <b>Frame 4</b>
-          <h2>Bringing many up to date</h2>
+          <h2>The list</h2>
         </div>
         <p class="note">
-          “Review them” opens this page: every Rotation binding on earlier defaults, 25 at a time, each with what
-          would change and when. An Organization admin sees the whole Organization; a Team owner, the Teams they
-          own. It uses the selection bar and the bulk dialog the other lists have. Tick a row, or the heading’s
-          box, to see the bar.
+          Slice 3. “Review them” opens it, for the Organization or one Team. It lists only Rotation bindings that
+          differ from the current defaults, 25 at a time, each value that differs beside what a new binding would
+          get. Three filters: the search, the Team, and which value differs. Tick a row, or “Select the rows
+          shown”, to see the selection bar.
         </p>
         <div class="screen">
-          <div class="crumbs">Contoso › Defaults › <b>Earlier defaults</b></div>
+          <div class="crumbs">Contoso › Defaults › <b>Rotation bindings that differ</b></div>
           <div class="ph">
             <div>
-              <h1>Rotation bindings on earlier defaults</h1>
-              <p class="desc">Rotation bindings saved before a default, a Lock or a Lifetime limit changed.</p>
+              <h1>Rotation bindings that differ from the current defaults</h1>
+              <p class="desc">Each keeps its values until someone edits it or updates it.</p>
             </div>
           </div>
           <div class="filters">
@@ -1668,14 +1752,27 @@
               <svg class="i"><use href="#i-search" /></svg>
               <input class="text" type="search" aria-label="Search Rotation bindings" placeholder="Search Rotation bindings" />
             </div>
-            <input class="text" style="width: 180px; flex: 1 1 160px; max-width: 220px" aria-label="Team" placeholder="All Teams" />
-            <button class="chipbtn" type="button" aria-pressed="false" data-toggle>Would rotate at once</button>
+            <input class="text teamf" aria-label="Team" placeholder="All Teams" />
+            <label class="selectl"
+              >Differs in
+              <select class="md" aria-label="Differs in">
+                <option>Any value</option>
+                <option>Lifetime</option>
+                <option>Lifetime over the longest allowed</option>
+                <option>Heads-up email</option>
+                <option>Rotation</option>
+                <option>Deletion warning email</option>
+                <option>Grace period</option>
+              </select></label
+            >
           </div>
 
           <div class="status" id="liststatus" role="status">
-            <span><b class="num">412</b> Rotation bindings · 37 would rotate at once · 3 can’t take the defaults</span>
+            <label class="phonepick"><input class="box" type="checkbox" data-pickall /> Select the rows shown</label>
+            <span><b class="num">412</b> Rotation bindings · any value differs</span>
           </div>
           <div class="selbar" id="selbar" hidden>
+            <label class="phonepick"><input class="box" type="checkbox" data-pickall aria-label="Select the rows shown" /></label>
             <span><b class="num" id="selcount">1</b> selected</span>
             <button class="link" type="button" id="selclear">Clear</button>
             <span class="grow" id="selall" hidden
@@ -1683,18 +1780,17 @@
               <button class="link" type="button" id="selmatch">Select all 412 that match</button></span
             >
             <span class="grow" id="selgap"></span>
-            <a class="btn sm" href="#f4b">Apply current defaults…</a>
+            <a class="btn sm" href="#many">Update to current defaults…</a>
           </div>
 
           <div class="tablewrap">
-            <table class="blocks pick" id="bulk" aria-label="Rotation bindings on earlier defaults">
+            <table class="blocks pick" id="bulk" aria-label="Rotation bindings that differ from the current defaults">
               <thead>
                 <tr>
-                  <th class="boxcell"><input class="box" type="checkbox" id="pickall" aria-label="Select the rows shown" /></th>
+                  <th class="boxcell"><input class="box" type="checkbox" data-pickall aria-label="Select the rows shown" /></th>
                   <th>Rotation binding</th>
                   <th>Team</th>
-                  <th>Would change</th>
-                  <th>Effect</th>
+                  <th>Differs</th>
                 </tr>
               </thead>
               <tbody>
@@ -1702,100 +1798,83 @@
                   <td class="boxcell"><input class="box" type="checkbox" aria-label="Select contoso-prod / payments-api-secret" /></td>
                   <td>
                     <div class="vault">contoso-prod</div>
-                    <a class="data mono" href="#f2">payments-api-secret</a>
+                    <a class="data mono" href="#binding">payments-api-secret</a>
                     <div class="sub dim">Payments API</div>
                   </td>
-                  <td data-l="Team"><a class="data" style="font-weight: 400" href="#f4">Payments</a></td>
+                  <td data-l="Team"><a class="data plain" href="#list">Payments</a></td>
                   <td>
                     <ul class="chg num">
-                      <li>Heads-up email <span>40 →</span> 60 days</li>
-                      <li>Rotation <span>30 →</span> 45 days</li>
+                      <li><b>Lifetime</b> 365 days <span>· new bindings use 180</span></li>
+                      <li><b>Heads-up email</b> 40 days <span>· new bindings use 60</span></li>
+                      <li>
+                        <b>Rotation</b> 30 days <span>· new bindings use 45</span>
+                        <div class="sub warn">Would rotate straight away: it expires in 41 days</div>
+                      </li>
                     </ul>
-                  </td>
-                  <td>
-                    <span class="pill warning dot">Rotates at once</span>
-                    <div class="sub">Expires in 41 days</div>
                   </td>
                 </tr>
                 <tr>
                   <td class="boxcell"><input class="box" type="checkbox" aria-label="Select contoso-prod / billing-worker" /></td>
                   <td>
                     <div class="vault">contoso-prod</div>
-                    <a class="data mono" href="#f4">billing-worker</a>
+                    <a class="data mono" href="#list">billing-worker</a>
                     <div class="sub dim">Billing worker</div>
                   </td>
-                  <td data-l="Team"><a class="data" style="font-weight: 400" href="#f4">Payments</a></td>
+                  <td data-l="Team"><a class="data plain" href="#list">Payments</a></td>
                   <td>
                     <ul class="chg num">
-                      <li>Heads-up email <span>40 →</span> 60 days</li>
-                      <li>Rotation <span>30 →</span> 45 days</li>
+                      <li><b>Heads-up email</b> 40 days <span>· new bindings use 60</span></li>
+                      <li><b>Rotation</b> 30 days <span>· new bindings use 45</span></li>
                     </ul>
-                  </td>
-                  <td>
-                    Rotates 14 Mar 2027
-                    <div class="sub">15 days sooner</div>
                   </td>
                 </tr>
                 <tr>
                   <td class="boxcell"><input class="box" type="checkbox" aria-label="Select analytics-kv / etl-runner" /></td>
                   <td>
                     <div class="vault">analytics-kv</div>
-                    <a class="data mono" href="#f4">etl-runner</a>
+                    <a class="data mono" href="#list">etl-runner</a>
                     <div class="sub dim">ETL runner</div>
                   </td>
-                  <td data-l="Team"><a class="data" style="font-weight: 400" href="#f4">Analytics</a></td>
+                  <td data-l="Team"><a class="data plain" href="#list">Analytics</a></td>
                   <td>
                     <ul class="chg num">
-                      <li>Lifetime <span>730 →</span> 365 days</li>
+                      <li>
+                        <b>Lifetime</b> 730 days <span>· new bindings use 120</span>
+                        <div class="sub">Over the longest allowed, 365 days</div>
+                      </li>
                     </ul>
-                    <div class="sub dim">The longest the Organization allows</div>
                   </td>
+                </tr>
+                <tr>
+                  <td class="boxcell"><input class="box" type="checkbox" aria-label="Select contoso-shared / legacy-import" /></td>
                   <td>
-                    From its next client secret
-                    <div class="sub">Rotates 2 Jun 2027, as now</div>
+                    <div class="vault">contoso-shared</div>
+                    <a class="data mono" href="#list">legacy-import</a>
+                    <div class="sub dim">Legacy import</div>
+                  </td>
+                  <td data-l="Team"><a class="data plain" href="#list">Platform</a></td>
+                  <td>
+                    <ul class="chg num">
+                      <li><b>Rotation</b> 30 days <span>· new bindings use 45</span></li>
+                    </ul>
                   </td>
                 </tr>
                 <tr>
                   <td class="boxcell"><input class="box" type="checkbox" aria-label="Select fabrikam-kv / partner-gateway" /></td>
                   <td>
                     <div class="vault">fabrikam-kv</div>
-                    <a class="data mono" href="#f4">partner-gateway</a>
+                    <a class="data mono" href="#list">partner-gateway</a>
                     <div class="sub dim">Partner gateway</div>
                   </td>
-                  <td data-l="Team"><a class="data" style="font-weight: 400" href="#f4">Platform</a></td>
+                  <td data-l="Team"><a class="data plain" href="#list">Platform</a></td>
                   <td>
                     <ul class="chg num">
-                      <li>Lifetime <span>180 →</span> 90 days</li>
+                      <li><b>Grace period</b> 3 days <span>· new bindings use 0</span></li>
                     </ul>
-                    <div class="sub dim">The Fabrikam Entra tenant’s limit</div>
-                  </td>
-                  <td>
-                    <span class="pill danger dot">Next rotation will fail</span>
-                    <div class="sub">Entra refuses 180 days</div>
-                  </td>
-                </tr>
-                <tr>
-                  <td class="boxcell"><input class="box" type="checkbox" aria-label="Select contoso-shared / legacy-sync" /></td>
-                  <td>
-                    <div class="vault">contoso-shared</div>
-                    <a class="data mono" href="#f4">legacy-sync</a>
-                    <div class="sub dim">Legacy sync</div>
-                  </td>
-                  <td data-l="Team"><a class="data" style="font-weight: 400" href="#f4">Platform</a></td>
-                  <td>
-                    <ul class="chg num">
-                      <li>Rotation <span>30 →</span> 45 days</li>
-                    </ul>
-                  </td>
-                  <td>
-                    <span class="pill outline">Can’t take the defaults</span>
-                    <div class="sub">
-                      Its own Heads-up email, 40 days, would come after the rotation. Edit it.
-                    </div>
                   </td>
                 </tr>
                 <tr class="more">
-                  <td colspan="5">20 more rows in the real page</td>
+                  <td colspan="4">20 more rows in the real page</td>
                 </tr>
               </tbody>
             </table>
@@ -1813,66 +1892,180 @@
             >
           </div>
         </div>
+      </section>
 
-        <div class="screen" id="f4b">
-          <p class="cap">The bulk dialog, after “Select all 412 that match”</p>
+      <!-- ───────────────────────── Frame 5 ───────────────────────── -->
+      <section class="frame" id="many">
+        <div class="tag">
+          <b>Frame 5</b>
+          <h2>Update many: holding every binding to a Locked Lifetime</h2>
+        </div>
+        <p class="note">
+          Slice 3. An Organization admin has Locked the Lifetime at 90 days (frame 6). They open the list from the
+          footer, choose “Lifetime”, select all that match, update Lifetime alone, and watch the count reach zero.
+          “Lifetime over the longest allowed” does the same for a lowered limit. It’s the existing Bulk action: a typed phrase, progress, Stop, and a result
+          for each binding, each checked as it runs.
+        </p>
+        <div class="screen">
+          <p class="cap">1. The list, filtered to Lifetime, with all that match selected</p>
+          <div class="filters">
+            <div class="search" role="search" aria-label="Search Rotation bindings">
+              <svg class="i"><use href="#i-search" /></svg>
+              <input class="text" type="search" aria-label="Search Rotation bindings" placeholder="Search Rotation bindings" />
+            </div>
+            <input class="text teamf" aria-label="Team" placeholder="All Teams" />
+            <label class="selectl"
+              >Differs in
+              <select class="md" aria-label="Differs in">
+                <option>Any value</option>
+                <option selected>Lifetime</option>
+                <option>Lifetime over the longest allowed</option>
+                <option>Heads-up email</option>
+                <option>Rotation</option>
+                <option>Deletion warning email</option>
+                <option>Grace period</option>
+              </select></label
+            >
+          </div>
+          <div class="selbar">
+            <label class="phonepick"><input class="box" type="checkbox" checked aria-label="Select the rows shown" /></label>
+            <span><b class="num">1,204</b> selected</span>
+            <button class="link" type="button">Clear</button>
+            <span class="grow"></span>
+            <a class="btn sm" href="#many-dialog">Update to current defaults…</a>
+          </div>
+          <div class="tablewrap">
+            <table class="blocks pick" aria-label="Rotation bindings whose Lifetime differs">
+              <thead>
+                <tr>
+                  <th class="boxcell"><input class="box" type="checkbox" checked aria-label="Select the rows shown" /></th>
+                  <th>Rotation binding</th>
+                  <th>Team</th>
+                  <th>Differs</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="sel">
+                  <td class="boxcell"><input class="box" type="checkbox" checked aria-label="Select contoso-prod / billing-worker" /></td>
+                  <td>
+                    <div class="vault">contoso-prod</div>
+                    <a class="data mono" href="#many">billing-worker</a>
+                    <div class="sub dim">Billing worker</div>
+                  </td>
+                  <td data-l="Team"><a class="data plain" href="#many">Payments</a></td>
+                  <td>
+                    <ul class="chg num">
+                      <li>
+                        <b>Lifetime</b> 180 days <span>· new bindings use 90</span>
+                        <div class="sub"><svg class="i s12"><use href="#i-lock" /></svg> Locked by the Organization</div>
+                      </li>
+                    </ul>
+                  </td>
+                </tr>
+                <tr class="sel">
+                  <td class="boxcell"><input class="box" type="checkbox" checked aria-label="Select analytics-kv / etl-runner" /></td>
+                  <td>
+                    <div class="vault">analytics-kv</div>
+                    <a class="data mono" href="#many">etl-runner</a>
+                    <div class="sub dim">ETL runner</div>
+                  </td>
+                  <td data-l="Team"><a class="data plain" href="#many">Analytics</a></td>
+                  <td>
+                    <ul class="chg num">
+                      <li>
+                        <b>Lifetime</b> 730 days <span>· new bindings use 90</span>
+                        <div class="sub"><svg class="i s12"><use href="#i-lock" /></svg> Locked by the Organization</div>
+                      </li>
+                    </ul>
+                  </td>
+                </tr>
+                <tr class="more">
+                  <td colspan="4">23 more rows in the real page</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="screen" id="many-dialog">
+          <p class="cap">
+            2. The confirmation. Only Lifetime starts ticked, as the list is filtered to it; from “Any value” all
+            five do. Tick Rotation to see what it would add.
+          </p>
           <div class="stage">
             <div class="dialog" role="dialog" aria-labelledby="d2-title">
-              <h3 id="d2-title">Apply current defaults to 412 Rotation bindings</h3>
+              <h3 id="d2-title">Update 1,204 Rotation bindings to current defaults</h3>
               <p class="para">
-                Each takes the current default for the values listed on its row. Values a Rotation binding set for
-                itself stay, unless a Lock or a Lifetime limit no longer allows them.
-                <b>37 rotate straight away</b>, as their current client secret is already inside the new rotation
-                date; each superseded one keeps working until it expires. <b>3 are skipped</b>: their own values
-                don’t fit the new defaults, and need editing. About 6 minutes.
+                Each takes its own Team’s current default for the values ticked. Nothing unticked changes.
               </p>
+              <fieldset class="fields">
+                <legend>Values to update</legend>
+                <label><input class="box" type="checkbox" checked data-many="lifetime" /> Lifetime</label>
+                <label><input class="box" type="checkbox" data-many="headsUp" /> Heads-up email</label>
+                <label><input class="box" type="checkbox" data-many="rotation" /> Rotation</label>
+                <label><input class="box" type="checkbox" data-many="warning" /> Deletion warning email</label>
+                <label><input class="box" type="checkbox" data-many="grace" /> Grace period</label>
+              </fieldset>
+              <ul class="effects" id="many-effects" role="status"></ul>
               <div class="field">
-                <label for="phrase">Type “apply defaults to 412 rotation bindings” to confirm</label>
+                <label for="phrase">Type “update 1,204 rotation bindings” to confirm</label>
                 <input class="text" id="phrase" autocomplete="off" />
               </div>
               <div class="dfoot">
                 <button class="btn" type="button">Cancel</button>
-                <button class="btn primary" type="button" id="phrasego" disabled>Apply to 412 Rotation bindings</button>
+                <button class="btn primary" type="button" id="phrasego" disabled>Update 1,204 Rotation bindings</button>
               </div>
             </div>
           </div>
         </div>
 
         <div class="screen">
-          <p class="cap">While it runs, above the table, and when it ends</p>
-          <div class="stack">
-            <div class="callout" role="status">
-              <svg class="i"><use href="#i-info" /></svg>
-              <div>
-                <b>Applying current defaults: 180 of 412.</b> 16 rotations started.
-                <a class="link" href="#f4">See each result</a> · <button class="link" type="button">Stop</button>
-              </div>
+          <p class="cap">3. While it runs, above the list</p>
+          <div class="callout" role="status">
+            <svg class="i"><use href="#i-info" /></svg>
+            <div>
+              <b>Updating Rotation bindings to current defaults: 530 of 1,204.</b>
+              <a class="link" href="#many">See each result</a> · <button class="link" type="button">Stop</button>
             </div>
-            <div class="callout" role="status">
-              <svg class="i"><use href="#i-info" /></svg>
-              <div>
-                <b>Applied current defaults to 409 Rotation bindings.</b> 37 rotations started. 3 were skipped:
-                their own values don’t fit the new defaults. <a class="link" href="#f4">See each result</a>
-              </div>
+          </div>
+        </div>
+
+        <div class="screen">
+          <p class="cap">
+            4. When it ends: the count is zero. A binding whose values wouldn’t fit a 90-day Lifetime would stay
+            in the list instead, with why in its result.
+          </p>
+          <div class="callout success" role="status" style="margin-bottom: 12px">
+            <svg class="i"><use href="#i-check" /></svg>
+            <div>
+              <b>Updated 1,204 Rotation bindings to current defaults.</b>
+              <a class="link" href="#many">See each result</a>
             </div>
+          </div>
+          <div class="status"><span><b class="num">0</b> Rotation bindings · Lifetime differs</span></div>
+          <div class="empty">
+            <svg class="i big"><use href="#i-check" /></svg>
+            <b>No Rotation binding’s Lifetime differs from the current defaults</b>
+            <p>Every Rotation binding has the Lifetime a new one would get.</p>
+            <button class="btn sm" type="button">Show any value</button>
           </div>
         </div>
       </section>
 
-      <!-- ───────────────────────── Frame 5 ───────────────────────── -->
-      <section class="frame" id="f5">
+      <!-- ───────────────────────── Frame 6 ───────────────────────── -->
+      <section class="frame" id="lock">
         <div class="tag">
-          <b>Frame 5</b>
-          <h2>A Lock, and a lower longest Lifetime</h2>
+          <b>Frame 6</b>
+          <h2>A Lock, and a lower longest Lifetime, before saving</h2>
         </div>
         <p class="note">
-          Both are rules for saving a binding. Neither rewrites one. To hold every binding to a value, an
-          Organization admin Locks it, saves, then applies it from “Review them”, where every change and every
-          immediate rotation shows first.
+          Slice 1. Both are rules for saving a binding, and neither rewrites one. An Organization Lock still
+          clears Teams’ own defaults of that value, listed first, as today. A lower longest Lifetime lowers the
+          Team defaults above it, listed first.
         </p>
 
         <div class="screen">
-          <p class="cap">Locking the Lifetime at 90 days, before saving</p>
+          <p class="cap">Locking the Lifetime at 90 days</p>
           <div class="card" style="max-width: 768px">
             <div class="cb">
               <h3>Rotation schedule</h3>
@@ -1893,10 +2086,11 @@
                 <div class="callout warning">
                   <svg class="i"><use href="#i-warn" /></svg>
                   <div>
-                    <b>Locking clears 2 Teams’ own Lifetime:</b>
+                    <b>Locking clears 3 Teams’ own Lifetime:</b>
                     <ul>
-                      <li>Payments: 365 days</li>
-                      <li>Analytics: 90 days</li>
+                      <li>Analytics: 120 days</li>
+                      <li>Identity: 365 days</li>
+                      <li>Fabrikam Apps: 300 days</li>
                     </ul>
                     Their new Rotation bindings then use 90 days. The audit log keeps what each was.
                   </div>
@@ -1905,8 +2099,7 @@
                   <svg class="i"><use href="#i-info" /></svg>
                   <div>
                     <b>Saving changes no Rotation binding.</b> From then on a new one, or one whose Lifetime is
-                    edited, must use 90 days. 1,204 have another Lifetime now and keep it until someone applies
-                    the defaults to them.
+                    edited, must use 90 days. One that has another Lifetime keeps it.
                   </div>
                 </div>
               </div>
@@ -1920,33 +2113,7 @@
         </div>
 
         <div class="screen">
-          <p class="cap">The same row, once saved</p>
-          <div class="card" style="max-width: 768px">
-            <div class="cb">
-              <div class="setting" style="border-top: 0; padding-top: 0">
-                <div class="body">
-                  <label class="name" for="l2-life">Lifetime</label>
-                  <div class="control">
-                    <input class="days" id="l2-life" value="90" inputmode="numeric" />
-                    <span class="unit">days</span>
-                  </div>
-                  <p class="help">
-                    How long a new client secret stays valid, from the day it’s created: 7 to 730 days.
-                  </p>
-                  <p class="help src">
-                    <svg class="i s12"><use href="#i-lock" /></svg>
-                    Every new Rotation binding uses 90 days. <b class="num" style="color: var(--fg)">1,204</b> saved
-                    before the Lock have another Lifetime. <a class="link" href="#f4">Review them</a>
-                  </p>
-                </div>
-                <label class="lockcol"><input type="checkbox" checked /> Locked</label>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="screen">
-          <p class="cap">Lowering the longest Lifetime from 365 to 200 days, before saving</p>
+          <p class="cap">Lowering the longest Lifetime from 365 to 200 days</p>
           <div class="card" style="max-width: 768px">
             <div class="cb">
               <div class="setting" style="border-top: 0; padding-top: 0">
@@ -1967,7 +2134,7 @@
                     </div>
                     <p class="help">
                       A Team or a Rotation binding can choose its own Lifetime in place of the default, but never
-                      longer than this.
+                      longer than this. A Rotation binding that already has a longer one keeps it.
                     </p>
                   </div>
                 </div>
@@ -1977,59 +2144,101 @@
                 <div class="callout warning">
                   <svg class="i"><use href="#i-warn" /></svg>
                   <div>
-                    <b>This lowers 1 Team’s default Lifetime to 200 days:</b>
+                    <b>This lowers 2 Teams’ default Lifetime to 200 days:</b>
                     <ul>
-                      <li>Payments: 365 days</li>
+                      <li>Identity: 365 days</li>
+                      <li>
+                        Fabrikam Apps: 300 days. Its Heads-up email, 250 days, then doesn’t fit, so its new
+                        Rotation bindings need a number changed until a Team owner changes that default.
+                      </li>
                     </ul>
-                    The audit log keeps what it was.
+                    The audit log keeps what each was.
                   </div>
                 </div>
                 <div class="callout">
                   <svg class="i"><use href="#i-info" /></svg>
                   <div>
-                    <b>Saving changes no Rotation binding.</b> 14 have a longer Lifetime. They keep it, and keep
-                    rotating, until someone applies the defaults to them.
+                    <b>Saving changes no Rotation binding.</b> One with a longer Lifetime keeps it, and keeps
+                    rotating.
                   </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
+      </section>
 
+      <!-- ───────────────────────── Frame 7 ───────────────────────── -->
+      <section class="frame" id="edit">
+        <div class="tag">
+          <b>Frame 7</b>
+          <h2>Editing a Rotation binding that differs</h2>
+        </div>
+        <p class="note">
+          Slice 1. The Edit dialog opens on the binding’s own numbers. A value that differs has the same quiet
+          line as its page, and one link, “Use 45 days”, which fills the box. A save checks a Lock or the longest
+          Lifetime only on a value it changes, so changing anything else saves these as they are.
+        </p>
         <div class="screen">
-          <p class="cap">
-            Editing a Rotation binding saved before each: its Lifetime row. Changing anything else saves as it is.
-          </p>
           <div class="card" style="max-width: 560px">
             <div class="cb">
               <div class="setting nolock" style="border-top: 0; padding-top: 0">
                 <div class="body">
-                  <p class="which">A binding with its own 365 days, after the longest Lifetime became 200</p>
+                  <p class="which">A value that differs</p>
+                  <label class="name" for="e-rot">Rotation</label>
+                  <div class="control">
+                    <input class="days" id="e-rot" value="30" inputmode="numeric" />
+                    <span class="unit">days before expiry</span>
+                    <button class="link f13" type="button">Use 45 days</button>
+                  </div>
+                  <p class="help">
+                    Lookout creates a new client secret and writes it to Key Vault. The one it replaces is now
+                    superseded, and keeps working until it expires.
+                  </p>
+                  <p class="help src">New bindings use 45 days.</p>
+                </div>
+              </div>
+              <div class="setting nolock">
+                <div class="body">
+                  <p class="which">Above the longest Lifetime, which became 200 days</p>
                   <label class="name" for="x-life">Lifetime</label>
                   <div class="control">
                     <input class="days" id="x-life" value="365" inputmode="numeric" />
                     <span class="unit">days</span>
-                    <button class="link" type="button" style="font-size: 13px">Use 200 days</button>
+                    <button class="link f13" type="button">Use 180 days</button>
                   </div>
                   <p class="help src">
-                    This binding’s own, saved before the Organization’s longest Lifetime became 200 days. It can
-                    stay. To change it, choose 200 days or less.
+                    New bindings use 180 days, and 200 at most. This binding can keep 365 days; to change it,
+                    choose 200 or less.
                   </p>
                 </div>
               </div>
               <div class="setting nolock">
                 <div class="body">
-                  <p class="which">A binding at 180 days, after the Lifetime was Locked at 90</p>
+                  <p class="which">Typing another Lifetime above it</p>
+                  <label class="name" for="z-life">Lifetime</label>
+                  <div class="control">
+                    <input class="days" id="z-life" value="300" inputmode="numeric" aria-invalid="true" />
+                    <span class="unit">days</span>
+                    <button class="link f13" type="button">Use 180 days</button>
+                  </div>
+                  <p class="error">
+                    The Organization defaults don’t allow a Lifetime of 300 days. Choose 200 days or less.
+                  </p>
+                </div>
+              </div>
+              <div class="setting nolock">
+                <div class="body">
+                  <p class="which">A value Locked since the binding was saved</p>
                   <label class="name" for="y-life">Lifetime</label>
                   <div class="control">
                     <input class="days" id="y-life" value="180" disabled />
                     <span class="unit">days</span>
-                    <button class="link" type="button" style="font-size: 13px">Use 90 days</button>
+                    <button class="link f13" type="button">Use 90 days</button>
                   </div>
                   <p class="help src">
                     <svg class="i s12"><use href="#i-lock" /></svg>
-                    Locked by the Organization defaults at 90 days. This binding was saved before the Lock and
-                    keeps 180 days until it uses the default.
+                    New bindings use 90 days, Locked by the Organization defaults. This binding can keep 180 days.
                   </p>
                 </div>
               </div>
@@ -2040,7 +2249,7 @@
     </main>
 
     <script>
-      // The mockup's own behaviour: the theme, the selection bar and the phrase.
+      // The mockup's own behaviour: the theme, the selection bar, the tick boxes and the phrase.
       (function () {
         var root = document.documentElement;
         var buttons = document.querySelectorAll("[data-theme-set]");
@@ -2063,18 +2272,18 @@
             setTheme(b.getAttribute("data-theme-set"));
           });
         });
+        function all(sel) {
+          return Array.prototype.slice.call(document.querySelectorAll(sel));
+        }
+        function icon(name) {
+          return '<svg class="i"><use href="#i-' + name + '" /></svg>';
+        }
 
-        document.querySelectorAll("[data-toggle]").forEach(function (b) {
-          b.addEventListener("click", function () {
-            b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
-          });
-        });
-
-        // Selection: five rows are drawn of the 25 the page shows.
+        // Frame 4. Selection: five rows are drawn of the 25 the page shows.
         var DRAWN_OF = 25;
         var table = document.getElementById("bulk");
         var boxes = Array.prototype.slice.call(table.querySelectorAll("tbody input[type=checkbox]"));
-        var all = document.getElementById("pickall");
+        var pickAll = all("[data-pickall]");
         var status = document.getElementById("liststatus");
         var bar = document.getElementById("selbar");
         var count = document.getElementById("selcount");
@@ -2090,8 +2299,10 @@
           boxes.forEach(function (b) {
             b.closest("tr").classList.toggle("sel", b.checked);
           });
-          all.checked = every;
-          all.indeterminate = ticked > 0 && !every;
+          pickAll.forEach(function (p) {
+            p.checked = every;
+            p.indeterminate = ticked > 0 && !every;
+          });
           status.hidden = ticked > 0;
           bar.hidden = ticked === 0;
           count.textContent = matching ? "412" : String(every ? DRAWN_OF : ticked);
@@ -2101,11 +2312,14 @@
         boxes.forEach(function (b) {
           b.addEventListener("change", draw);
         });
-        all.addEventListener("change", function () {
-          boxes.forEach(function (b) {
-            b.checked = all.checked;
+        pickAll.forEach(function (p) {
+          p.addEventListener("change", function () {
+            var on = p.checked;
+            boxes.forEach(function (b) {
+              b.checked = on;
+            });
+            draw();
           });
-          draw();
         });
         document.getElementById("selclear").addEventListener("click", function () {
           boxes.forEach(function (b) {
@@ -2118,12 +2332,95 @@
           draw();
         });
 
+        // Frame 3. One binding: what's saved, what a new binding gets, 41 days to expiry.
+        var saved = { lifetime: 365, headsUp: 40, rotation: 30, warning: 15 };
+        var fresh = { lifetime: 180, headsUp: 60, rotation: 45 };
+        var LEFT = 41;
+        var oneBoxes = all("[data-one]");
+        var oneEffects = document.getElementById("one-effects");
+        var oneGo = document.getElementById("one-go");
+        function drawOne() {
+          var v = { lifetime: saved.lifetime, headsUp: saved.headsUp, rotation: saved.rotation, warning: saved.warning };
+          var on = {};
+          var n = 0;
+          oneBoxes.forEach(function (b) {
+            var k = b.getAttribute("data-one");
+            on[k] = b.checked;
+            if (b.checked) {
+              v[k] = fresh[k];
+              n += 1;
+            }
+          });
+          var why = null;
+          if (v.headsUp <= v.rotation) {
+            why = on.rotation
+              ? "The Heads-up email, " + v.headsUp + " days, must go out before the rotation, " + v.rotation +
+                " days before expiry. Tick Heads-up email too, or untick Rotation."
+              : "The Heads-up email must go out before the rotation.";
+          }
+          var html = "";
+          if (n === 0) {
+            html = '<p class="help">Nothing is ticked, so nothing would change.</p>';
+          } else if (why) {
+            html =
+              '<div class="callout danger">' + icon("warn") +
+              "<div><b>These values don’t fit together.</b> " + why + " Nothing is changed until they do.</div></div>";
+          } else {
+            if (on.rotation && LEFT <= v.rotation) {
+              html +=
+                '<div class="callout warning">' + icon("warn") +
+                "<div><b>It rotates straight away.</b> Its current client secret expires in 41 days, on 3 Feb 2027, " +
+                "which is inside the new 45. The superseded one keeps working until then.</div></div>";
+            }
+            if (on.lifetime) {
+              html +=
+                '<p class="help src">Its next client secret lasts 180 days. The current one still expires on 3 Feb 2027.</p>';
+            }
+          }
+          oneEffects.innerHTML = html;
+          oneGo.textContent = n === 0 ? "Update" : "Update " + n + (n === 1 ? " value" : " values");
+          oneGo.disabled = n === 0 || !!why;
+        }
+        oneBoxes.forEach(function (b) {
+          b.addEventListener("change", drawOne);
+        });
+        drawOne();
+
+        // Frame 5. Many: one line for each value ticked.
+        var manyBoxes = all("[data-many]");
+        var manyEffects = document.getElementById("many-effects");
+        var lines = {
+          lifetime: "A new Lifetime starts with each binding’s next client secret. No client secret that exists changes.",
+          rotation:
+            "<b>212 rotate straight away</b>: their current client secret is already inside the new date. Each superseded one keeps working until it expires.",
+          grace:
+            "Where the Grace period gets shorter, a superseded client secret is deleted sooner.",
+        };
         var phrase = document.getElementById("phrase");
         var go = document.getElementById("phrasego");
-        phrase.addEventListener("input", function () {
-          var typed = phrase.value.toLowerCase().replace(/[\s,]+/g, " ").trim();
-          go.disabled = typed !== "apply defaults to 412 rotation bindings";
+        function drawMany() {
+          var html = "";
+          var n = 0;
+          manyBoxes.forEach(function (b) {
+            if (b.checked) {
+              n += 1;
+              var line = lines[b.getAttribute("data-many")];
+              if (line) html += "<li>" + line + "</li>";
+            }
+          });
+          html +=
+            n === 0
+              ? '<li class="bad">Tick at least one value.</li>'
+              : "<li>A binding whose values wouldn’t fit together is left as it is, and its result says why.</li>";
+          manyEffects.innerHTML = html;
+          var typed = phrase.value.toLowerCase().replace(/,/g, "").replace(/\s+/g, " ").trim();
+          go.disabled = n === 0 || typed !== "update 1204 rotation bindings";
+        }
+        manyBoxes.forEach(function (b) {
+          b.addEventListener("change", drawMany);
         });
+        phrase.addEventListener("input", drawMany);
+        drawMany();
       })();
     </script>
   </body>
