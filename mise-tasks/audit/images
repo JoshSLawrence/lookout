@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Scan the server and web images with Trivy, failing on a HIGH or CRITICAL vulnerability that has a fix, and check they run as non-root"
 #USAGE flag "--no-build" help="Scan the images that already exist instead of building them, as CI does after building them"
+#USAGE arg "[images]" var=#true help="Scan these images in a registry instead, on every platform they have, such as ghcr.io/joshslawrence/lookout-web@sha256:..., as a release does"
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
@@ -12,47 +13,72 @@ install_traps
 cd "$(project_root)"
 require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
 require_cmd trivy "Run 'mise install trivy'."
-use_worktree_image_tag
-
-# api, worker and migrate all run the server image.
-tag="${LOOKOUT_IMAGE_TAG:-dev}"
-images=(
-  "ghcr.io/joshslawrence/lookout-server:${tag}"
-  "ghcr.io/joshslawrence/lookout-web:${tag}"
-)
-
-if [[ "${usage_no_build:-false}" != "true" ]]; then
-  log_step "Building the images"
-  run docker compose build migrate web
-fi
 
 failures=0
-for image in "${images[@]}"; do
-  docker image inspect "$image" >/dev/null 2>&1 ||
-    die "Image $image doesn't exist. Run this task without --no-build to build it."
 
-  log_step "Non-root user: $image"
-  user="$(docker image inspect --format '{{.Config.User}}' "$image")"
-  case "${user%%:*}" in
+# check_user IMAGE USER -> check that USER, its configuration's, isn't root.
+check_user() {
+  log_step "Non-root user: $1"
+  case "${2%%:*}" in
   "" | root | 0)
-    log_error "$image runs as '${user:-root}'. Set a non-root USER in its Dockerfile's final stage."
+    log_error "$1 runs as '${2:-root}'. Set a non-root USER in its Dockerfile's final stage."
     failures=$((failures + 1))
     ;;
-  *) log_ok "$image runs as $user" ;;
+  *) log_ok "$1 runs as $2" ;;
   esac
+}
 
-  # Only vulnerabilities that have a fix fail the scan: the others can't be
-  # acted on until the base image or the package publishes one. Secrets
-  # baked into a layer fail it too.
-  log_step "Trivy: $image"
-  rc=0
+# scan IMAGE [TRIVY_ARGS...] -> scan it. Only vulnerabilities that have a fix
+# fail the scan: the others can't be acted on until the base image or the
+# package publishes one. Secrets baked into a layer fail it too.
+scan() {
+  local image="$1" rc=0
+  shift
+  log_step "Trivy: $image $*"
   try rc run trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
-    --exit-code 1 --no-progress "$image"
+    --exit-code 1 --no-progress "$@" "$image"
   if [[ "$rc" -ne 0 ]]; then
     log_error "$image has a HIGH or CRITICAL finding with a fix (see above). Bump the base image digest or the package named, then rebuild."
     failures=$((failures + 1))
   fi
-done
+}
+
+if [[ -n "${usage_images:-}" ]]; then
+  require_cmd jq "Run 'mise install jq'."
+  read -ra images <<<"$usage_images"
+  for image in "${images[@]}"; do
+    # One line for each platform: its name, and the user it runs as.
+    platforms="$(docker buildx imagetools inspect --format '{{json .Image}}' "$image" |
+      jq -r 'to_entries[] | select(.key | contains("/")) | "\(.key) \(.value.config.User // "")"')"
+    [[ -n "$platforms" ]] || die "$image names no platforms. Give the digest of a multi-platform image."
+    while read -r platform user; do
+      check_user "$image ($platform)" "$user"
+      # From the registry, even if Docker has it: that's what's published.
+      scan "$image" --image-src remote --platform "$platform"
+    done <<<"$platforms"
+  done
+else
+  use_worktree_image_tag
+
+  # api, worker and migrate all run the server image.
+  tag="${LOOKOUT_IMAGE_TAG:-dev}"
+  images=(
+    "ghcr.io/joshslawrence/lookout-server:${tag}"
+    "ghcr.io/joshslawrence/lookout-web:${tag}"
+  )
+
+  if [[ "${usage_no_build:-false}" != "true" ]]; then
+    log_step "Building the images"
+    run docker compose build migrate web
+  fi
+
+  for image in "${images[@]}"; do
+    docker image inspect "$image" >/dev/null 2>&1 ||
+      die "Image $image doesn't exist. Run this task without --no-build to build it."
+    check_user "$image" "$(docker image inspect --format '{{.Config.User}}' "$image")"
+    scan "$image"
+  done
+fi
 
 [[ "$failures" -eq 0 ]] || die "$failures image check(s) failed. See the errors above."
 log_ok "Images run as non-root and have no fixable HIGH or CRITICAL vulnerabilities"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Test the shell helpers in mise-tasks/.lib, with a fake docker and throwaway Git repositories, and CI's e2e gate"
+#MISE description="Test the shell helpers in mise-tasks/.lib, with a fake docker and throwaway Git repositories, CI's e2e gate and the release gate"
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
@@ -165,7 +165,7 @@ gate fail success yes success success success
 gate fail success true success neutral success
 log_ok "$combinations combinations of results checked"
 
-for tests in machine affected nightly shard-seconds e2e-check; do
+for tests in machine affected nightly shard-seconds e2e-check release; do
   bash "$root/mise-tasks/.lib/tests/$tests.sh" || failures=$((failures + 1))
 done
 
@@ -182,7 +182,7 @@ if [[ -x /bin/bash && "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')" == 3 ]]; th
   old_bash="" # pre-declare: shellcheck can't see assignments made by name
   make_tmpdir old_bash
   ln -s /bin/bash "$old_bash/bash"
-  for tests in nightly shard-seconds e2e-check; do
+  for tests in nightly shard-seconds e2e-check release; do
     PATH="$old_bash:$PATH" /bin/bash "$root/mise-tasks/.lib/tests/$tests.sh" || failures=$((failures + 1))
   done
 else

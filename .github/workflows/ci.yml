@@ -12,7 +12,9 @@ name: CI
 # Re-running a night's run tests everything. A failed run emails as usual,
 # and stops merges and deploys until it's been looked into (CONTRIBUTING.md).
 # Run it by hand on main ("Run workflow") to run everything, and to refresh
-# the caches that pull requests restore from main.
+# the caches that pull requests restore from main. release.yml calls it on a
+# release's tag, where every job runs too, and publishes nothing unless they
+# all pass; there, event_name and ref are the tag's push.
 on:
   pull_request:
   # 07:17 UTC: a quiet hour, off the top of the hour, when scheduled runs
@@ -20,6 +22,7 @@ on:
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

@@ -35,7 +35,7 @@ mise run test:go --changed   # then the checks that fit your change
 | A component in `web/src/components/ui/` | The same, with `mise run test:e2e components visual` |
 | A colour token | The same, and `mise run test:go --changed`, as the emails use the tokens too |
 | An email template | `mise run test:emails` and `mise run test:go ./internal/notify` |
-| `mise-tasks/`, or `.github/workflows/ci.yml` | `mise run test:shell` |
+| `mise-tasks/`, or `ci.yml` or `release.yml` in `.github/workflows/` | `mise run test:shell` |
 | A Compose file | `mise run test:compose` |
 | Go or web dependencies | That side's tests, and `mise run audit:go` or `mise run audit:web` |
 
@@ -252,6 +252,29 @@ gh run list --workflow ci.yml --branch main --event schedule --limit 5
 If it failed, stop: merge and deploy nothing until someone has looked into it.
 After a night with no new commit on `main`, the run only checks for known
 vulnerabilities, so its pass doesn't clear a failed test from the night before.
+
+## Release
+
+Pushing a `v*` tag, such as `v1.2.3`, to a commit on `main` releases it
+(`.github/workflows/release.yml`). The workflow, in this order:
+
+1. checks that the tag is a version and its commit is on `main`;
+2. runs all of CI on that commit;
+3. builds the server and web images for amd64 and arm64, and pushes them to
+   ghcr.io without a tag, by digest;
+4. scans those digests, on both platforms, as `mise run audit:images` does;
+5. tags both images with the version (`1.2.3`, `1.2` and `latest`; a
+   pre-release such as `v1.2.3-rc.1` gets only `1.2.3-rc.1`).
+
+If it fails before step 5, no version's tag points at a new image. At most,
+untagged images are left on ghcr.io: nothing uses them, and you can delete them
+from the package's page. If the cause was a passing one, re-run the failed jobs.
+If the code or an image needs a fix, merge it to `main` and release that commit
+as the next version. If step 5 itself fails, one image may have its tags without
+the other: re-run the failed jobs at once, which tags both and builds nothing.
+
+A tag runs the workflow as it was in the tagged commit, so don't tag a commit
+from before these checks were added.
 
 ## Security issues
 

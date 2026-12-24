@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Check that a release's tag is a version and its commit is on main (.github/workflows/release.yml)"
+#MISE hide=true
+set -euo pipefail
+
+# The release workflow's tag job runs it with bash, on a checkout of the tag
+# with all of main's history. The tag's name is in GITHUB_REF_NAME.
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>', or set MISE_PROJECT_ROOT to the checkout}/mise-tasks/.lib/common.sh"
+install_traps
+
+tag="${GITHUB_REF_NAME:?set it to the tag, such as v1.2.3}"
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+].+)?$ ]] ||
+  die "The tag $tag isn't a version such as v1.2.3 or v1.2.3-rc.1, so nothing was published. Delete it (git push --delete origin $tag) and push one that is."
+
+commit="$(git -C "$(project_root)" rev-parse HEAD)"
+rc=0 # pre-declare: shellcheck can't see assignments made by name
+try rc git -C "$(project_root)" merge-base --is-ancestor "$commit" origin/main
+case "$rc" in
+0) log_ok "$tag's commit, $commit, is on main" ;;
+1) die "$tag's commit, $commit, isn't on main, so nothing was published. Delete the tag (git push --delete origin $tag), merge the commit's change to main with a pull request, then tag the commit it has on main." ;;
+*) die "Git couldn't tell whether $tag's commit, $commit, is on main (see above), so nothing was published. Check that the checkout has origin/main and its whole history." ;;
+esac
