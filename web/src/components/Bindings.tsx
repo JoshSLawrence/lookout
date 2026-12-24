@@ -1586,11 +1586,11 @@ function BindingForm({
       follow: !follows && {
         text: `Use the ${whose}`,
         onPress: () => {
-          setDays({ ...days, [key]: String(base.days) });
+          change(key, String(base.days));
         },
       },
       onChange: (text) => {
-        setDays({ ...days, [key]: text });
+        change(key, text);
       },
     } satisfies ScheduleRow;
   };
@@ -1675,6 +1675,12 @@ function BindingForm({
     save.reset();
   };
 
+  /** Sets one of the days. A refusal was for them as they were. */
+  const change = (key: keyof Days, to: string) => {
+    setDays({ ...days, [key]: to });
+    if (save.error instanceof ValidationFailedError) save.reset();
+  };
+
   // Inline validation: the API's rules, as people type. The API checks
   // again, and has the last word.
   const { overrides, errors } = overridesOf(days, org);
@@ -1711,7 +1717,6 @@ function BindingForm({
     errors.clientSecretId = ["Choose the client secret to start from."];
   if (note.length > NOTE_MAX_LENGTH)
     errors.note = [`Notes are up to ${String(NOTE_MAX_LENGTH)} characters.`];
-  if (save.error instanceof ValidationFailedError) addViolations(errors, save.error.violations);
   // What the server says about the extra addresses goes under their field,
   // until they're changed.
   const addressError =
@@ -1720,6 +1725,16 @@ function BindingForm({
       : undefined;
   if (addressError && !errors.extraRecipients) errors.extraRecipients = [addressError];
   const invalid = Object.keys(errors).length > 0;
+  // What the API refused shows until a value changes, but can be tried again
+  // as it is, once whoever the message names has done something about it. A
+  // Lock the form has loaded since is what the value now is.
+  if (save.error instanceof ValidationFailedError) {
+    const loaded = (field: string) => dayFields.some(([key, f]) => f === field && org[key].locked);
+    addViolations(
+      errors,
+      save.error.violations.filter((v) => v.rule !== "locked" || !loaded(v.field)),
+    );
+  }
   const secretExists =
     save.error instanceof ApiError && save.error.code === "key_vault_secret_exists";
   // So does what it says about the vault. It can be tried again as it is,

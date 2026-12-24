@@ -107,7 +107,7 @@ function limits(p: TenantPolicy, limit: number): string {
     p.entraTenant === undefined || p.entraTenant === ""
       ? "The Entra tenant's app management policy"
       : `The app management policy of Entra tenant "${p.entraTenant}"`;
-  return `${who} limits client secrets to ${String(limit)} days (passwordLifetime)`;
+  return `${who} limits client secrets to ${plural(limit, "day")} (passwordLifetime)`;
 }
 
 /** The lowest limit of any of the policies, if any has one. */
@@ -350,7 +350,7 @@ export function policyCaps(d: RotationDefaults, policies: readonly TenantPolicy[
       rule,
       limit,
       entraTenants: tenants,
-      message: `The app management policies of ${count}${named} limit client secrets to ${String(limit)} days, so they would refuse ${refused.several}. ${open.charAt(0).toUpperCase()}${open.slice(1)}.`,
+      message: `The app management policies of ${count}${named} limit client secrets to ${plural(limit, "day")}, so they would refuse ${refused.several}. ${open.charAt(0).toUpperCase()}${open.slice(1)}.`,
       ...(ps.length > 3 ? { count } : {}),
     };
   };

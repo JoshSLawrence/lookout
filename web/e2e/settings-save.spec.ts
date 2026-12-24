@@ -1103,11 +1103,13 @@ test.describe("a Team's Defaults tab", () => {
         return place();
       };
       /** Holds the button down as long as a person does. A click() releases at once. */
-      const press = async (target: Locator) => {
+      const press = async (target: Locator, key?: string) => {
         await target.hover();
         await page.mouse.down();
+        if (key) await page.keyboard.down(key);
         await page.waitForTimeout(80);
         await page.mouse.up();
+        if (key) await page.keyboard.up(key);
       };
 
       const typed = await type();
@@ -1120,6 +1122,11 @@ test.describe("a Team's Defaults tab", () => {
       await expect.poll(place).not.toBe(typed);
       await lock.uncheck();
       await link.click();
+      await expect(headsUp).toHaveValue("");
+
+      // Nor does a key like Shift, pressed meanwhile, end the press.
+      await type();
+      await press(link, "Shift");
       await expect(headsUp).toHaveValue("");
 
       // A tap moves focus after the finger is up, just before its click.

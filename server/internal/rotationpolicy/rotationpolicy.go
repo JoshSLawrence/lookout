@@ -129,7 +129,7 @@ func (p TenantPolicy) limits() string {
 	if p.EntraTenant != "" {
 		who = `The app management policy of Entra tenant "` + p.EntraTenant + `"`
 	}
-	return fmt.Sprintf("%s limits client secrets to %d days (passwordLifetime)", who, *p.MaxPasswordLifetimeDays)
+	return fmt.Sprintf("%s limits client secrets to %s (passwordLifetime)", who, inDays(*p.MaxPasswordLifetimeDays))
 }
 
 // strictest is the lowest limit of any of the policies, or nil if none has

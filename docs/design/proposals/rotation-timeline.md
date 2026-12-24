@@ -197,3 +197,4 @@ Where the build differs from the sections above, or settles something they left 
 - **Values a day apart:** their names never overlap, but their points partly cover each other, as at 14px they're wider than a day on the 60-day scale.
 - **A value Locked while a binding's dialog is open** shows the Lock's number, on the line too, and no link. What was typed comes back if the Lock goes.
 - **A lock is grey only for a value Locked above.** One Locked at this level keeps its point's colour, even with its box empty.
+- **What the API refuses in a binding's dialog** shows under its row until one of the values changes, and doesn't disable Save: a Lock that's been lifted since can be tried again as it is. Once the form has loaded the Lock, its error goes.

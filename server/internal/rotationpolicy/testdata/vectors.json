@@ -557,6 +557,15 @@
       "violations": [["deletionWarningOffsetDays", "locked"]],
       "requiredHints": ["lock the Deletion warning email to 1 day before expiry. Leave it at 1 day, or"],
       "forbiddenHints": ["1 days"]
+    },
+    {
+      "name": "one day is a day, not 1 days, in the passwordLifetime policy",
+      "defaults": {},
+      "overrides": {},
+      "policy": { "maxPasswordLifetimeDays": 1 },
+      "violations": [["lifetimeDays", "lifetime_policy_cap"]],
+      "requiredHints": ["limits client secrets to 1 day (passwordLifetime)"],
+      "forbiddenHints": ["1 days"]
     }
   ],
   "resolveTeam": [

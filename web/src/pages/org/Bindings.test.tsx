@@ -998,6 +998,108 @@ describe("a Rotation binding", () => {
     });
   });
 
+  describe("refused for a value Locked since its dialog opened", () => {
+    const refusal = (who: string, ask: string) => ({
+      field: "rotationThresholdDays",
+      rule: "locked" as const,
+      message: `${who} lock the rotation to 21 days before expiry. Leave it at 21 days, or ask ${ask} to unlock it.`,
+    });
+    const byTeam = refusal("The Payments Team's defaults", "a Team owner");
+    const byOrganization = refusal("The Organization defaults", "an Organization admin");
+    /** Types 28 in Rotation, and saves, which the API refuses. */
+    const refuse = async (
+      form: HTMLElement,
+      button: string,
+      violation: ReturnType<typeof refusal>,
+    ) => {
+      server.use(...handlers.refuseRotationBindingOnce([violation]));
+      const rotation = within(form).getByLabelText("Rotation");
+      const save = within(form).getByRole("button", { name: button });
+      await userEvent.clear(rotation);
+      await userEvent.type(rotation, "28");
+      await userEvent.click(save);
+      await waitFor(() => {
+        expect(rotation).toHaveAccessibleDescription(/Leave it at 21 days/);
+      });
+      expect(rotation).toBeInvalid();
+      return { rotation, save };
+    };
+
+    it("saves once it's the Lock's number, as the message says", async () => {
+      const sent: { overrides?: unknown }[] = [];
+      useOrg();
+      server.use(
+        handlers.teamKeyVaults([], true, {
+          defaultVault: { registeredVault: null, vaultUri: binding.vaultUri },
+        }),
+        handlers.appRegistration(detail()),
+        handlers.createRotationBinding(binding, (r) => {
+          void r
+            .clone()
+            .json()
+            .then((body: { overrides?: unknown }) => sent.push(body));
+        }),
+      );
+      renderApp(`/o/contoso/app-registrations/${app.id}`);
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Create a Rotation binding" }),
+      );
+      const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+      const { rotation, save } = await refuse(form, "Create and rotate", byTeam);
+
+      await userEvent.clear(rotation);
+      await userEvent.type(rotation, "21");
+      expect(rotation).toBeValid();
+      expect(form).not.toHaveTextContent("Leave it at 21 days");
+      await userEvent.click(save);
+      await waitFor(() => {
+        expect(sent.map((body) => body.overrides)).toEqual([{ rotationThresholdDays: 21 }]);
+      });
+    });
+
+    it("saves once the link has put it back", async () => {
+      useOrg();
+      const { form, sent } = await openEdit(binding);
+      const { rotation, save } = await refuse(form, "Save", byTeam);
+      await userEvent.click(within(form).getByRole("button", { name: /^Use the/ }));
+      expect(rotation).toBeValid();
+      await userEvent.click(save);
+      await waitFor(() => {
+        expect(sent.map((body) => body.overrides)).toEqual([{}]);
+      });
+    });
+
+    it("saves once the Lock has loaded, with no error left on it", async () => {
+      useOrg();
+      const { form, sent, queryClient } = await openEdit(binding);
+      const { rotation, save } = await refuse(form, "Save", byOrganization);
+      const locked = builtinDefaults();
+      locked.rotationThreshold = { days: 21, locked: true };
+      server.use(handlers.orgDefaults(locked));
+      await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "defaults"] });
+      await waitFor(() => {
+        expect(rotation).toBeDisabled();
+      });
+      expect(rotation).toHaveValue("21");
+      expect(rotation).toHaveAttribute("aria-invalid", "false");
+      expect(form).not.toHaveTextContent("Leave it at 21 days");
+      await userEvent.click(save);
+      await waitFor(() => {
+        expect(sent.map((body) => body.overrides)).toEqual([{}]);
+      });
+    });
+
+    it("saves as it is once whoever Locked it has unlocked it", async () => {
+      useOrg();
+      const { form, sent } = await openEdit(binding);
+      const { save } = await refuse(form, "Save", byTeam);
+      await userEvent.click(save);
+      await waitFor(() => {
+        expect(sent.map((body) => body.overrides)).toEqual([{ rotationThresholdDays: 28 }]);
+      });
+    });
+  });
+
   it("still offers its own Lifetime when that's no longer allowed, and says why it can't stay", async () => {
     const defaults = builtinDefaults();
     defaults.lifetime = { ...defaults.lifetime, allowedDays: [90, 180] };

@@ -104,24 +104,23 @@ function useTyping() {
       // The click comes right after the release, before any timer.
       timer = setTimeout(released);
     };
-    // A tap's focus moves on the mousedown that follows its pointerup, just
-    // before its click, so pointer events alone would miss it. A move with
-    // no button down, or a key, ends a press whose release never came, such
-    // as one that a select's popup took.
-    const events: [string, (e: MouseEvent) => void][] = [
-      ["pointerdown", press],
-      ["mousedown", press],
-      ["pointerup", release],
-      ["mouseup", release],
-      ["pointercancel", release],
-      ["pointermove", release],
-    ];
-    for (const [type, on] of events) window.addEventListener(type, on as EventListener, true);
-    window.addEventListener("keydown", released, true);
+    const key = (e: KeyboardEvent) => {
+      // Not one held down, or Shift and the like, which go with a press.
+      if (!e.repeat && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) released();
+    };
+    // Focus moves on the mousedown, for a pen and a tap too. A move with no
+    // button down, or a key, ends a press whose release never came, such as
+    // one that a select's popup took.
+    window.addEventListener("mousedown", press, true);
+    window.addEventListener("mouseup", release, true);
+    window.addEventListener("mousemove", release, true);
+    window.addEventListener("keydown", key, true);
     return () => {
       clearTimeout(timer);
-      for (const [type, on] of events) window.removeEventListener(type, on as EventListener, true);
-      window.removeEventListener("keydown", released, true);
+      window.removeEventListener("mousedown", press, true);
+      window.removeEventListener("mouseup", release, true);
+      window.removeEventListener("mousemove", release, true);
+      window.removeEventListener("keydown", key, true);
     };
   }, []);
   return {
