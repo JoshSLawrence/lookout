@@ -20,7 +20,9 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## Tests
 
-Run tests with the mise tasks, which give each worktree its own ports and limit how many suites run at once on this machine. While iterating, use `mise run test:go --changed` and `mise run test:e2e <spec>`; before a pull request, run the full ones. See "Run tests while you work" in `CONTRIBUTING.md`.
+Run tests with the mise tasks, which give each worktree its own ports and limit how many suites run at once on this machine. Before a pull request, run `mise run lint` and only the tests your change affects, such as `mise run test:go --changed`, `mise run test:e2e <spec>`, and `mise run test:contract` for a change to the API; CI runs everything. "Before you open a pull request" in `CONTRIBUTING.md` says which checks fit which change.
+
+Before merging or deploying, check that the newest scheduled CI run on `main` passed. If it failed, stop until it's been looked into. See "Before you merge or deploy" in `CONTRIBUTING.md`.
 
 ## Web UI
 
