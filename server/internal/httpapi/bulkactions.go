@@ -66,6 +66,13 @@ func (s *Server) PrepareBulkAction(ctx context.Context, req api.PrepareBulkActio
 		}
 		sel.Teams = &bulk.TeamQuery{Filter: teamListFilter(tq.Q, tq.Mine), Raw: raw}
 	}
+	if bq := in.BindingQuery; bq != nil {
+		raw, err := json.Marshal(bq)
+		if err != nil {
+			return nil, err
+		}
+		sel.Bindings = &bulk.BindingQuery{Filter: differingFilter(bq.Q, bq.TeamId, bq.Differs), Raw: raw}
+	}
 	sel.Team = in.TeamId
 	if mq := in.MemberQuery; mq != nil {
 		raw, err := json.Marshal(mq)
@@ -83,6 +90,8 @@ func (s *Server) PrepareBulkAction(ctx context.Context, req api.PrepareBulkActio
 	}
 	b, err := s.Bulk.Prepare(ctx, m, bulk.Action(req.Body.Action), sel)
 	switch {
+	case errors.Is(err, tenancy.ErrForbidden) && in.BindingQuery != nil:
+		return differingForbidden, nil
 	case errors.Is(err, tenancy.ErrForbidden):
 		// Only Organization admins see the member directory and the
 		// Invitations (ADR-0012), so only they select from them.
@@ -186,7 +195,7 @@ func (s *Server) ListBulkActionItems(ctx context.Context, req api.ListBulkAction
 		out.Items[i] = api.BulkActionItem{
 			Position: it.Position, ObjectId: it.ObjectID, Name: it.Name, State: api.BulkActionItemState(it.State),
 			Reason: it.Reason, Message: it.Message, DeletedKeyIds: deleted, Attempts: it.Attempts, NextTryAt: it.NextTryAt,
-			FinishedAt: it.FinishedAt, EntraTenantName: it.EntraTenantName,
+			FinishedAt: it.FinishedAt, EntraTenantName: it.EntraTenantName, AppRegistrationId: it.AppRegistrationID,
 		}
 		if it.ObjectKind != "" {
 			out.Items[i].ObjectKind = new(api.RequestKind(it.ObjectKind))
@@ -217,6 +226,11 @@ func (s *Server) StartBulkAction(ctx context.Context, req api.StartBulkActionReq
 	if req.Body.Reason != nil {
 		o.Reason = *req.Body.Reason
 	}
+	if req.Body.Values != nil {
+		for _, v := range *req.Body.Values {
+			o.Values = append(o.Values, string(v))
+		}
+	}
 	b, started, err := s.Bulk.Start(ctx, m, req.BulkActionId, o)
 	if confirmation, ok := errors.AsType[*bulk.ConfirmationError](err); ok {
 		return apiError{status: http.StatusUnprocessableEntity, code: "confirmation_mismatch", message: confirmation.Error()}, nil
@@ -236,6 +250,10 @@ func (s *Server) StartBulkAction(ctx context.Context, req api.StartBulkActionReq
 		return badRequest("justification is only for app_registrations.request. Leave it out."), nil
 	case errors.Is(err, bulk.ErrReasonNotWanted):
 		return badRequest("reason is only for requests.approve and requests.deny. Leave it out."), nil
+	case errors.Is(err, bulk.ErrValuesRequired):
+		return badRequest("values is required: at least one of lifetimeDays, headsUpOffsetDays, rotationThresholdDays, deletionWarningOffsetDays and gracePeriodDays. Tick at least one value."), nil
+	case errors.Is(err, bulk.ErrValuesNotWanted):
+		return badRequest("values is only for rotation_bindings.update_to_defaults. Leave it out."), nil
 	case errors.Is(err, tenancy.ErrInvalidRequestReason):
 		return badRequest(fmt.Sprintf("The reason can't be saved: %v. Use up to %d characters, or leave it out.", err, tenancy.MaxRequestTextLength)), nil
 	case errors.Is(err, claims.ErrInvalidJustification):
@@ -281,7 +299,7 @@ func bulkFailure(err error) (apiError, error) {
 	var running *bulk.RunningLimitError
 	switch {
 	case errors.Is(err, bulk.ErrInvalidSelection), errors.Is(err, entra.ErrInvalidFilter), errors.Is(err, tenancy.ErrInvalidRequestFilter),
-		errors.Is(err, tenancy.ErrInvalidTeamFilter),
+		errors.Is(err, tenancy.ErrInvalidTeamFilter), errors.Is(err, tenancy.ErrInvalidDifferingFilter),
 		errors.Is(err, tenancy.ErrInvalidMemberFilter), errors.Is(err, tenancy.ErrInvalidTeamMemberFilter),
 		errors.Is(err, tenancy.ErrInvalidInvitationFilter):
 		return badRequest(err.Error() + ". Check the selection against openapi.yaml."), nil
@@ -333,6 +351,16 @@ func bulkActionJSON(b bulk.BulkAction) api.BulkAction {
 	if t := b.TeamsTake; t != nil {
 		out.TeamsTake = new(teamTakesJSON(*t))
 	}
+	if len(b.Rotations) > 0 {
+		out.Rotations = new(rotationsJSON(b.Rotations))
+	}
+	if len(b.Values) > 0 {
+		values := make([]api.RotationValueField, len(b.Values))
+		for i, v := range b.Values {
+			values[i] = api.RotationValueField(v)
+		}
+		out.Values = &values
+	}
 	if b.ConfirmPhrase != "" {
 		out.ConfirmPhrase = &b.ConfirmPhrase
 	}
@@ -348,6 +376,11 @@ func bulkActionJSON(b bulk.BulkAction) api.BulkAction {
 			var q api.TeamListQuery
 			if json.Unmarshal(b.Selection.Query, &q) == nil {
 				out.Selection.TeamQuery = &q
+			}
+		case b.Action == bulk.UpdateToDefaults:
+			var q api.DifferingBindingListQuery
+			if json.Unmarshal(b.Selection.Query, &q) == nil {
+				out.Selection.BindingQuery = &q
 			}
 		case b.Action == bulk.RemoveTeamMembers, b.Action == bulk.RemoveMembers:
 			var q api.MemberListQuery
@@ -375,6 +408,19 @@ func bulkActionJSON(b bulk.BulkAction) api.BulkAction {
 // teamTakesJSON is what deleting Teams takes with them, as the API sends it.
 func teamTakesJSON(t bulk.TeamTakes) api.BulkActionTeamTakes {
 	return api.BulkActionTeamTakes{Members: t.Members, Claims: t.Claims, Bindings: t.Bindings, Requests: t.Requests}
+}
+
+// rotationsJSON is how many Rotation bindings would rotate straight away, by
+// the values updated, as the API sends it.
+func rotationsJSON(counts []tenancy.RotationCount) []api.BulkActionRotations {
+	out := make([]api.BulkActionRotations, len(counts))
+	for i, c := range counts {
+		out[i] = api.BulkActionRotations{Values: make([]api.RotationValueField, len(c.Fields)), Count: c.Count}
+		for j, f := range c.Fields {
+			out[i].Values[j] = api.RotationValueField(f)
+		}
+	}
+	return out
 }
 
 func (e apiError) VisitPrepareBulkActionResponse(w http.ResponseWriter) error   { return e.visit(w) }

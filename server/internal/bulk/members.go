@@ -36,7 +36,7 @@ func (sel Selection) searchQuery() *SearchQuery {
 // Team.
 func (sel Selection) validateMembers(action Action) error {
 	given := 0
-	for _, g := range []bool{len(sel.IDs) > 0, sel.Query != nil, sel.Requests != nil, sel.Teams != nil, sel.Members != nil, sel.Invitations != nil} {
+	for _, g := range []bool{len(sel.IDs) > 0, sel.Query != nil, sel.Requests != nil, sel.Teams != nil, sel.Bindings != nil, sel.Members != nil, sel.Invitations != nil} {
 		if g {
 			given++
 		}
@@ -47,7 +47,7 @@ func (sel Selection) validateMembers(action Action) error {
 		query = "invitationQuery"
 	}
 	switch {
-	case sel.Query != nil || sel.Requests != nil || sel.Teams != nil:
+	case sel.Query != nil || sel.Requests != nil || sel.Teams != nil || sel.Bindings != nil:
 		return fmt.Errorf("%w: %s selects by ids or %s, not another list's query", ErrInvalidSelection, action, query)
 	case invitations && sel.Members != nil, !invitations && sel.Invitations != nil:
 		return fmt.Errorf("%w: %s selects by ids or %s", ErrInvalidSelection, action, query)

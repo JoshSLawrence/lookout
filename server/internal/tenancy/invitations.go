@@ -209,7 +209,7 @@ func (s *Service) resendInvitationIn(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 		return err
 	}
 	if bulkActionID != nil {
-		return markBulkItemActed(ctx, q, *bulkActionID, inv.ID)
+		return MarkBulkItemActed(ctx, q, *bulkActionID, inv.ID)
 	}
 	return nil
 }
@@ -315,7 +315,7 @@ func revokeInvitationIn(ctx context.Context, q *dbq.Queries, m Membership, id uu
 		return err
 	}
 	if bulkActionID != nil {
-		return markBulkItemActed(ctx, q, *bulkActionID, inv.ID)
+		return MarkBulkItemActed(ctx, q, *bulkActionID, inv.ID)
 	}
 	return nil
 }

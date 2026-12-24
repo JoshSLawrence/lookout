@@ -71,6 +71,8 @@ var unpagedLists = map[string]unpaged{
 	"getAppRegistration claimRequests": {capped, claims.MaxRequests,
 		"one app registration's pending claim requests, at most one a Team"},
 
+	"getBulkAction rotations": {capped, 31, "a count for each choice of the five Rotation schedule values"},
+
 	// Small by nature (§3.4).
 	"listEntraTenants entraTenants":                    {kind: small, why: "the Entra tenants an Organization admin registers"},
 	"listKeyVaultConnections connections":              {kind: small, why: "the Key Vault connections an Organization admin adds"},

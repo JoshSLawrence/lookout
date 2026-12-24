@@ -522,6 +522,23 @@ func (q *Queries) GetBinding(ctx context.Context, arg GetBindingParams) (Rotatio
 	return i, err
 }
 
+const getBindingAppRegistrationID = `-- name: GetBindingAppRegistrationID :one
+SELECT app_registration_id FROM rotation_bindings WHERE organization_id = $1 AND id = $2
+`
+
+type GetBindingAppRegistrationIDParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// The app registration one of the Organization's bindings is on.
+func (q *Queries) GetBindingAppRegistrationID(ctx context.Context, arg GetBindingAppRegistrationIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getBindingAppRegistrationID, arg.OrganizationID, arg.ID)
+	var app_registration_id uuid.UUID
+	err := row.Scan(&app_registration_id)
+	return app_registration_id, err
+}
+
 const getBindingClientSecret = `-- name: GetBindingClientSecret :one
 
 SELECT binding_id, app_registration_id, key_id, role, end_at, added_at, superseded_at, cleanup_requested_at, cleanup_attempted_at, cleanup_error, written, interrupted FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2

@@ -133,7 +133,8 @@ type Runner struct {
 	// Organization's lock (tenancy.WithBeforeBulkDelete), with its position.
 	// Tests stop the bulk action there.
 	BeforeDelete func(position int)
-	// BeforeAct, if set, runs as a row of a Remove, a Revoke or a Resend is
+	// BeforeAct, if set, runs as a row of a Remove, a Revoke, a Resend or an
+	// update to the defaults is
 	// about to act, inside its own transaction, after the job's own look at
 	// the bulk action's status and before the check under the
 	// Organization's lock (tenancy.WithBeforeBulkAct), with its position.
@@ -141,7 +142,8 @@ type Runner struct {
 	BeforeAct func(position int)
 }
 
-// NewRunner returns a Runner that cleans up Expired client secrets with
+// NewRunner returns a Runner that cleans up Expired client secrets, and
+// updates Rotation bindings to the current defaults, with
 // rotator, claims and requests app registrations, and decides and cancels
 // claim requests, with claimer, decides and cancels Membership requests,
 // deletes Teams, removes members and revokes and resends Invitations, with
@@ -396,6 +398,8 @@ func (r *Runner) do(ctx context.Context, action dbq.GetBulkActionToRunRow, it ro
 		out = r.deleteTeam(rowCtx, log, action, it)
 	case RemoveTeamMembers, RemoveMembers, RevokeInvitations, ResendInvitations:
 		out = r.members(rowCtx, log, action, it)
+	case UpdateToDefaults:
+		out = r.updateBinding(rowCtx, log, action, it)
 	default:
 		out = outcome{state: StateFailed, message: "Lookout doesn't know this action. Choose it again from the list."}
 	}

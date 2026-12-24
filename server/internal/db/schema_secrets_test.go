@@ -149,6 +149,7 @@ var classifiedColumns = map[string]string{
 	"transfer_requests.reason":             swept + "why a Transfer request was declined or cancelled, as a person wrote it",
 	"membership_requests.reason":           swept + "why a Membership request was decided, as a person wrote it",
 	"bulk_actions.reason":                  swept + "why a bulk Approve or Deny decided its requests, as a person wrote it",
+	"bulk_actions.update_values":           notSecret + "which of the five Rotation schedule values a bulk update changes: their names only",
 	"notes.body":                           swept + "a Note, as a person wrote it",
 	"exemptions.reason":                    swept + "why a Team exempted a client secret or app registration, as a person wrote it",
 	"rotation_bindings.vault_uri":          identifier + "the vault's URI",

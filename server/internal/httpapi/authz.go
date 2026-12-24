@@ -94,6 +94,11 @@ var OrgMemberRoutes = map[string]bool{
 	// what the lists by kind let the Account see (ListRequests there).
 	"GET " + OrgPrefix + "{orgSlug}/requests":        true,
 	"GET " + OrgPrefix + "{orgSlug}/requests/counts": true,
+	// The Rotation bindings that differ from the current defaults, and how
+	// many: package tenancy gives a Team owner their own Teams', and answers
+	// a member who owns none ErrForbidden (ListDifferingBindings there).
+	"GET " + OrgPrefix + "{orgSlug}/rotation-bindings":        true,
+	"GET " + OrgPrefix + "{orgSlug}/rotation-bindings/counts": true,
 	// Members see when Team digests go out, and in which time zone. Only
 	// Organization admins change the time zone.
 	"GET " + OrgPrefix + "{orgSlug}/time-zone":             true,

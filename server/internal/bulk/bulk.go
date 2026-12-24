@@ -12,7 +12,7 @@
 // fails doesn't stop the others, and nothing is undone. Writes to Entra are
 // paced by a budget for each Entra tenant (budget.go).
 //
-// It has seven actions so far: app_registrations.clean_up_expired, which
+// Its actions are: app_registrations.clean_up_expired, which
 // calls package bindings' Clean up expired (#400); app_registrations.claim,
 // which calls package claims' Claim, checking a Team owner's Entra ownership
 // against Lookout's mirror (ADR-0004's amendment) and so making no call to
@@ -22,10 +22,12 @@
 // cancel claim requests and Membership requests from the Requests view, as
 // packages claims and tenancy decide or cancel one; teams.delete, which
 // deletes Teams from the Teams list, as package tenancy's Delete Team does;
-// and team_members.remove, members.remove, invitations.revoke and
+// team_members.remove, members.remove, invitations.revoke and
 // invitations.resend, which remove members from a Team or the
 // Organization, and revoke or resend Invitations, as package tenancy does
-// one (members.go).
+// one (members.go); and rotation_bindings.update_to_defaults, which updates
+// Rotation bindings to the current defaults, as an edit in package bindings
+// saves one (bindings.go).
 //
 // A row's emails are held, and sent as one for each kind and recipients
 // once the bulk action ends or stops (notify.Recorder.SendHeld, §8.7).
@@ -100,12 +102,15 @@ const (
 	// ResendInvitations resends each pending Invitation, as one Resend does:
 	// each is emailed on its own, as its row commits.
 	ResendInvitations Action = "invitations.resend"
+	// UpdateToDefaults updates the values chosen, of each Rotation binding,
+	// to what a new binding of its Team would start with, as one edit does.
+	UpdateToDefaults Action = "rotation_bindings.update_to_defaults"
 )
 
 // Valid reports whether a is an Action.
 func (a Action) Valid() bool {
 	switch a {
-	case CleanUpExpired, Claim, Request, Approve, Deny, Cancel, DeleteTeams:
+	case CleanUpExpired, Claim, Request, Approve, Deny, Cancel, DeleteTeams, UpdateToDefaults:
 		return true
 	}
 	return a.onMembers()
@@ -124,6 +129,10 @@ func (a Action) onMembers() bool {
 // onTeams reports whether a is of the Teams list's rows, Teams, rather than
 // app registrations.
 func (a Action) onTeams() bool { return a == DeleteTeams }
+
+// onBindings reports whether a is of Rotation bindings that differ from the
+// current defaults (bindings.go).
+func (a Action) onBindings() bool { return a == UpdateToDefaults }
 
 // onRequests reports whether a is of the Requests view's rows, requests,
 // rather than app registrations.
@@ -238,6 +247,11 @@ var (
 	// Deny with a reason. One that's too long, or isn't text, is
 	// tenancy.ErrInvalidRequestReason.
 	ErrReasonNotWanted = errors.New("only an Approve or a Deny takes a reason")
+	// ErrValuesRequired: starting an update to the defaults without one or
+	// more of the five values to update.
+	ErrValuesRequired = errors.New("an update to the defaults needs the values to update")
+	// ErrValuesNotWanted: starting any other action with values.
+	ErrValuesNotWanted = errors.New("only an update to the defaults takes values")
 )
 
 // TeamForbiddenError means starting a Claim or a Request for a Team the
@@ -300,6 +314,15 @@ type TeamQuery struct {
 	Raw json.RawMessage
 }
 
+// BindingQuery is the search and filters of the list of Rotation bindings
+// that differ from the current defaults, as its list endpoint parses them.
+type BindingQuery struct {
+	Filter tenancy.DifferingFilter
+	// Raw is the query as it was sent, kept with the bulk action as Query's
+	// is. Never a secret: a search, a Team's ID and which value differs.
+	Raw json.RawMessage
+}
+
 // SearchQuery is a list's search, as its endpoint parses it: the lists of
 // people and of Invitations have a search and nothing else.
 type SearchQuery struct {
@@ -312,13 +335,15 @@ type SearchQuery struct {
 
 // Selection is which rows: IDs ticked by hand, or every row Query, for an
 // app registration list, Requests, for the Requests view, Teams, for the
-// Teams list, or Members or Invitations, for a list of people or of
+// Teams list, Bindings, for the Rotation bindings that differ from the
+// defaults, or Members or Invitations, for a list of people or of
 // Invitations, matches but Except.
 type Selection struct {
 	IDs      []uuid.UUID
 	Query    *Query
 	Requests *RequestQuery
 	Teams    *TeamQuery
+	Bindings *BindingQuery
 	Except   []uuid.UUID
 	// Members is a list of people's search: the member directory's, or a
 	// Team's member list's, for a Remove.
@@ -333,7 +358,7 @@ type Selection struct {
 
 func (sel Selection) validate(action Action) error {
 	given := 0
-	for _, g := range []bool{len(sel.IDs) > 0, sel.Query != nil, sel.Requests != nil, sel.Teams != nil} {
+	for _, g := range []bool{len(sel.IDs) > 0, sel.Query != nil, sel.Requests != nil, sel.Teams != nil, sel.Bindings != nil} {
 		if g {
 			given++
 		}
@@ -343,6 +368,8 @@ func (sel Selection) validate(action Action) error {
 		return fmt.Errorf("%w: give either ids, with at least one, or requestQuery", ErrInvalidSelection)
 	case given != 1 && action.onTeams():
 		return fmt.Errorf("%w: give either ids, with at least one, or teamQuery", ErrInvalidSelection)
+	case given != 1 && action.onBindings():
+		return fmt.Errorf("%w: give either ids, with at least one, or bindingQuery", ErrInvalidSelection)
 	case given != 1:
 		return fmt.Errorf("%w: give either ids, with at least one, or query", ErrInvalidSelection)
 	case len(sel.IDs) > 0 && len(sel.Except) > 0:
@@ -353,6 +380,10 @@ func (sel Selection) validate(action Action) error {
 		return fmt.Errorf("%w: %s selects requests, by ids or requestQuery, not an app registration list's query", ErrInvalidSelection, action)
 	case sel.Query != nil && action.onTeams():
 		return fmt.Errorf("%w: %s selects Teams, by ids or teamQuery, not an app registration list's query", ErrInvalidSelection, action)
+	case sel.Query != nil && action.onBindings():
+		return fmt.Errorf("%w: %s selects %s, not query", ErrInvalidSelection, action, action.selectsBy())
+	case sel.Bindings != nil && !action.onBindings():
+		return fmt.Errorf("%w: %s selects %s, not bindingQuery", ErrInvalidSelection, action, action.selectsBy())
 	case sel.Requests != nil && !action.onRequests():
 		return fmt.Errorf("%w: %s selects %s, not requestQuery", ErrInvalidSelection, action, action.selectsBy())
 	case sel.Teams != nil && !action.onTeams():
@@ -380,40 +411,32 @@ func (a Action) selectsBy() string {
 		return "requests, by ids or requestQuery"
 	case a.onTeams():
 		return "Teams, by ids or teamQuery"
+	case a.onBindings():
+		return "Rotation bindings, by ids or bindingQuery"
 	}
 	return "app registrations, by ids or query"
 }
 
 func (sel Selection) record() selectionRecord {
-	if sel.Teams != nil {
-		raw := sel.Teams.Raw
-		if len(raw) == 0 {
-			raw = json.RawMessage("{}")
-		}
-		return selectionRecord{Kind: "query", Query: raw, Except: len(sel.Except)}
+	var raw json.RawMessage
+	switch sq := sel.searchQuery(); {
+	case sel.Teams != nil:
+		raw = sel.Teams.Raw
+	case sel.Requests != nil:
+		raw = sel.Requests.Raw
+	case sel.Bindings != nil:
+		raw = sel.Bindings.Raw
+	case sq != nil:
+		raw = sq.Raw
+	case sel.Query != nil:
+		raw = sel.Query.Raw
+	default:
+		return selectionRecord{Kind: "ids", IDs: len(sel.IDs)}
 	}
-	if sel.Requests != nil {
-		raw := sel.Requests.Raw
-		if len(raw) == 0 {
-			raw = json.RawMessage("{}")
-		}
-		return selectionRecord{Kind: "query", Query: raw, Except: len(sel.Except)}
+	if len(raw) == 0 {
+		raw = json.RawMessage("{}")
 	}
-	if sq := sel.searchQuery(); sq != nil {
-		raw := sq.Raw
-		if len(raw) == 0 {
-			raw = json.RawMessage("{}")
-		}
-		return selectionRecord{Kind: "query", Query: raw, Except: len(sel.Except)}
-	}
-	if sel.Query != nil {
-		raw := sel.Query.Raw
-		if len(raw) == 0 {
-			raw = json.RawMessage("{}")
-		}
-		return selectionRecord{Kind: "query", Query: raw, Except: len(sel.Except)}
-	}
-	return selectionRecord{Kind: "ids", IDs: len(sel.IDs)}
+	return selectionRecord{Kind: "query", Query: raw, Except: len(sel.Except)}
 }
 
 // SelectionSummary is what a bulk action was prepared from.
@@ -421,8 +444,7 @@ type SelectionSummary struct {
 	// Kind is "ids" or "query".
 	Kind string
 	// Query is the list's query as it was sent, for "query": an app
-	// registration list's, for an action on requests, the Requests view's,
-	// or for an action on Teams, the Teams list's.
+	// registration list's, or the action's own list's.
 	Query json.RawMessage
 	// IDs is how many IDs were sent, for "ids"; Except how many rows were
 	// left out of a query's.
@@ -489,6 +511,13 @@ type BulkAction struct {
 	// TeamsTake is, for a Delete of Teams, what its rows still to do take
 	// with them, summed, as they were prepared: what its dialog says goes.
 	TeamsTake *TeamTakes
+	// Rotations is, for a prepared update to the defaults, how many of its
+	// rows to do would rotate straight away, by the values updated. Only
+	// Prepare and Get read it.
+	Rotations []tenancy.RotationCount
+	// Values are, for an update to the defaults that was started, the values
+	// it updates, by their fields.
+	Values []string
 }
 
 // RequestKinds counts requests by kind.
@@ -520,6 +549,9 @@ type StartOptions struct {
 	// Reason is an Approve's or a Deny's, one for every row's decision, and
 	// optional; "" for any other action.
 	Reason string
+	// Values are the values an update to the defaults updates, by their
+	// rotationpolicy.Field; empty for any other action.
+	Values []string
 }
 
 // ExpiresAt is until when a prepared bulk action can be started.
@@ -545,6 +577,9 @@ type Item struct {
 	// EntraTenantName is its Entra tenant's name, while the Organization
 	// still has the tenant; nil for a row of no tenant.
 	EntraTenantName *string
+	// AppRegistrationID is a Rotation binding's app registration, which its
+	// page is under, while the binding is there; nil for any other row.
+	AppRegistrationID *uuid.UUID
 	// Takes is, for a Team's row that was to do as it was prepared, what
 	// deleting it takes with it, counted then, whatever the row's state
 	// now; nil for a row skipped as it was prepared, and for every other
@@ -613,6 +648,8 @@ func (s *Service) Prepare(ctx context.Context, m tenancy.Membership, action Acti
 			n, err = insertTeamItems(ctx, tx, id, m, sel)
 		case action.onMembers():
 			n, err = insertMemberItems(ctx, tx, q, id, action, m, sel)
+		case action.onBindings():
+			n, err = insertUpdateItems(ctx, tx, q, id, m, sel)
 		default:
 			n, err = insertItems(ctx, tx, id, action, m, sel, now, expiredBefore)
 		}
@@ -633,14 +670,24 @@ func (s *Service) Prepare(ctx context.Context, m tenancy.Membership, action Acti
 	if err != nil {
 		return BulkAction{}, err
 	}
-	return s.read(ctx, s.q, m.OrgID, id)
+	return s.readWithRotations(ctx, m.OrgID, id)
+}
+
+// readWithRotations is read, with Rotations.
+func (s *Service) readWithRotations(ctx context.Context, orgID, id uuid.UUID) (BulkAction, error) {
+	b, err := s.read(ctx, s.q, orgID, id)
+	if err != nil || !b.Action.onBindings() || b.Status != StatusPrepared {
+		return b, err
+	}
+	b.Rotations, err = tenancy.CountRotationsIfUpdated(ctx, s.pool, orgID, id)
+	return b, err
 }
 
 // Get returns one of the Organization's bulk actions, which only the
 // Account that prepared it and Organization admins may read: anyone else
 // gets tenancy.ErrNotFound.
 func (s *Service) Get(ctx context.Context, m tenancy.Membership, id uuid.UUID) (BulkAction, error) {
-	b, err := s.read(ctx, s.q, m.OrgID, id)
+	b, err := s.readWithRotations(ctx, m.OrgID, id)
 	if err != nil {
 		return BulkAction{}, err
 	}
@@ -695,6 +742,7 @@ var Reasons = []string{
 	"not_pending", "own_request", "not_decider", "request_gone", "already_on_team", "not_requester", "transfer_request",
 	"already_deleted",
 	"self", "last_team_owner", "last_admin", "not_member", "answered",
+	"nothing_to_update", "left_as_it_is",
 }
 
 // Items returns a page of a bulk action's rows, in the list's order, after
@@ -735,7 +783,7 @@ func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 			Position: int(r.Position), ObjectID: r.ObjectID, ObjectKind: deref(r.ObjectKind), Name: r.Name, State: State(r.State),
 			Reason: r.Reason, Message: r.Message,
 			DeletedKeyIDs: deleted, Attempts: int(r.Attempts), FinishedAt: r.FinishedAt, EntraTenantID: r.EntraTenantID,
-			EntraTenantName: r.EntraTenantName,
+			EntraTenantName: r.EntraTenantName, AppRegistrationID: r.BindingAppRegistrationID,
 		}
 		if r.State == string(StateRunning) {
 			out[i].NextTryAt = r.NotBefore
@@ -762,7 +810,9 @@ func (s *Service) Items(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 // other action takes (ErrJustificationNotWanted), and counts once against
 // the Requests the person may submit in an hour, here, under the
 // Organization's lock, so two at once can't both pass the limit
-// (*tenancy.RequestRateLimitedError). started is false if it had already
+// (*tenancy.RequestRateLimitedError). An update to the defaults needs
+// o.Values (ErrValuesRequired), which no other action takes
+// (ErrValuesNotWanted). started is false if it had already
 // started, when nothing more is started. It queues the one job that does
 // its rows, and audits that it started.
 func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID, o StartOptions) (b BulkAction, started bool, err error) {
@@ -815,6 +865,8 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 			return ErrJustificationNotWanted
 		case !action.decides() && o.Reason != "":
 			return ErrReasonNotWanted
+		case !action.onBindings() && len(o.Values) > 0:
+			return ErrValuesNotWanted
 		case o.TeamID != nil:
 			// Under the Organization's lock LockAsMember took: each row checks
 			// again, as it's claimed or requested.
@@ -846,6 +898,12 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 			}
 			if why != "" {
 				reason = &why
+			}
+		}
+		var values []string
+		if action.onBindings() {
+			if values, err = updateValues(o.Values); err != nil {
+				return err
 			}
 		}
 		cur, err := s.complete(ctx, q, dbq.GetBulkActionRow{ID: id, Action: row.Action, Status: row.Status, PreparedAt: row.PreparedAt})
@@ -884,7 +942,7 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 			}
 		}
 		if err := q.StartBulkAction(ctx, dbq.StartBulkActionParams{
-			ID: id, TeamID: teamID, TeamName: teamName, Justification: justification, Reason: reason,
+			ID: id, TeamID: teamID, TeamName: teamName, Justification: justification, Reason: reason, UpdateValues: values,
 		}); err != nil {
 			return fmt.Errorf("start the bulk action: %w", err)
 		}
@@ -900,6 +958,9 @@ func (s *Service) Start(ctx context.Context, m tenancy.Membership, id uuid.UUID,
 		}
 		if Action(row.Action) == CleanUpExpired {
 			details["clientSecrets"] = cur.ClientSecretsToDelete
+		}
+		if len(values) > 0 {
+			details["values"] = values
 		}
 		if teamID != nil {
 			details["teamId"], details["team"] = teamID.String(), *teamName
@@ -1016,7 +1077,7 @@ func (s *Service) complete(ctx context.Context, q *dbq.Queries, row dbq.GetBulkA
 		ID: row.ID, OrganizationID: row.OrganizationID, Action: Action(row.Action), Status: Status(row.Status),
 		PreparedBy: row.AccountID, PreparedByName: row.PreparedByName, PreparedAt: row.PreparedAt, StartedAt: row.StartedAt,
 		StoppedAt: row.StoppedAt, StoppedByName: row.StoppedByName, EndedAt: row.EndedAt, Skipped: []Skip{},
-		TeamID: row.TeamID, TeamName: row.TeamName, OwnersReadAt: row.OwnersReadAt,
+		TeamID: row.TeamID, TeamName: row.TeamName, OwnersReadAt: row.OwnersReadAt, Values: row.UpdateValues,
 	}
 	if len(row.Selection) > 0 {
 		var rec selectionRecord
@@ -1121,6 +1182,8 @@ func confirmPhrase(action Action, rows, clientSecrets int) string {
 		return "revoke " + groupDigits(rows) + " Invitations"
 	case ResendInvitations:
 		return "resend " + groupDigits(rows) + " Invitations"
+	case UpdateToDefaults:
+		return "update " + groupDigits(rows) + " rotation bindings"
 	}
 	return fmt.Sprintf("%s %s rows", action, groupDigits(rows))
 }

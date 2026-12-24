@@ -217,6 +217,39 @@ func (e BindingDefaultLockedBy) Valid() bool {
 	}
 }
 
+// Defines values for BindingDiffers.
+const (
+	BindingDiffersAny                   BindingDiffers = "any"
+	BindingDiffersDeletionWarningOffset BindingDiffers = "deletionWarningOffsetDays"
+	BindingDiffersGracePeriod           BindingDiffers = "gracePeriodDays"
+	BindingDiffersHeadsUpOffset         BindingDiffers = "headsUpOffsetDays"
+	BindingDiffersLifetime              BindingDiffers = "lifetimeDays"
+	BindingDiffersLifetimeOverLongest   BindingDiffers = "lifetimeOverLongest"
+	BindingDiffersRotationThreshold     BindingDiffers = "rotationThresholdDays"
+)
+
+// Valid indicates whether the value is a known member of the BindingDiffers enum.
+func (e BindingDiffers) Valid() bool {
+	switch e {
+	case BindingDiffersAny:
+		return true
+	case BindingDiffersDeletionWarningOffset:
+		return true
+	case BindingDiffersGracePeriod:
+		return true
+	case BindingDiffersHeadsUpOffset:
+		return true
+	case BindingDiffersLifetime:
+		return true
+	case BindingDiffersLifetimeOverLongest:
+		return true
+	case BindingDiffersRotationThreshold:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BindingStart.
 const (
 	Existing BindingStart = "existing"
@@ -291,17 +324,18 @@ func (e BulkActionItemState) Valid() bool {
 
 // Defines values for BulkActionName.
 const (
-	AppRegistrationsClaim          BulkActionName = "app_registrations.claim"
-	AppRegistrationsCleanUpExpired BulkActionName = "app_registrations.clean_up_expired"
-	AppRegistrationsRequest        BulkActionName = "app_registrations.request"
-	InvitationsResend              BulkActionName = "invitations.resend"
-	InvitationsRevoke              BulkActionName = "invitations.revoke"
-	MembersRemove                  BulkActionName = "members.remove"
-	RequestsApprove                BulkActionName = "requests.approve"
-	RequestsCancel                 BulkActionName = "requests.cancel"
-	RequestsDeny                   BulkActionName = "requests.deny"
-	TeamMembersRemove              BulkActionName = "team_members.remove"
-	TeamsDelete                    BulkActionName = "teams.delete"
+	AppRegistrationsClaim            BulkActionName = "app_registrations.claim"
+	AppRegistrationsCleanUpExpired   BulkActionName = "app_registrations.clean_up_expired"
+	AppRegistrationsRequest          BulkActionName = "app_registrations.request"
+	InvitationsResend                BulkActionName = "invitations.resend"
+	InvitationsRevoke                BulkActionName = "invitations.revoke"
+	MembersRemove                    BulkActionName = "members.remove"
+	RequestsApprove                  BulkActionName = "requests.approve"
+	RequestsCancel                   BulkActionName = "requests.cancel"
+	RequestsDeny                     BulkActionName = "requests.deny"
+	RotationBindingsUpdateToDefaults BulkActionName = "rotation_bindings.update_to_defaults"
+	TeamMembersRemove                BulkActionName = "team_members.remove"
+	TeamsDelete                      BulkActionName = "teams.delete"
 )
 
 // Valid indicates whether the value is a known member of the BulkActionName enum.
@@ -324,6 +358,8 @@ func (e BulkActionName) Valid() bool {
 	case RequestsCancel:
 		return true
 	case RequestsDeny:
+		return true
+	case RotationBindingsUpdateToDefaults:
 		return true
 	case TeamMembersRemove:
 		return true
@@ -1174,6 +1210,33 @@ func (e RotationValueSource) Valid() bool {
 	case SourceOrganization:
 		return true
 	case SourceTeam:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RotationValueField.
+const (
+	RotationValueDeletionWarningOffset RotationValueField = "deletionWarningOffsetDays"
+	RotationValueGracePeriod           RotationValueField = "gracePeriodDays"
+	RotationValueHeadsUpOffset         RotationValueField = "headsUpOffsetDays"
+	RotationValueLifetime              RotationValueField = "lifetimeDays"
+	RotationValueRotationThreshold     RotationValueField = "rotationThresholdDays"
+)
+
+// Valid indicates whether the value is a known member of the RotationValueField enum.
+func (e RotationValueField) Valid() bool {
+	switch e {
+	case RotationValueDeletionWarningOffset:
+		return true
+	case RotationValueGracePeriod:
+		return true
+	case RotationValueHeadsUpOffset:
+		return true
+	case RotationValueLifetime:
+		return true
+	case RotationValueRotationThreshold:
 		return true
 	default:
 		return false
@@ -2281,6 +2344,11 @@ type BindingDefaults struct {
 	RotationThresholdDays BindingDefault `json:"rotationThresholdDays"`
 }
 
+// BindingDiffers How a Rotation binding differs from the current defaults: in `any`
+// value, in one of the five, or `lifetimeOverLongest`, its Lifetime
+// being over the longest the Organization allows.
+type BindingDiffers string
+
 // BindingRegisteredVault The Registered vault a Rotation binding writes to. It says nothing of its connection.
 type BindingRegisteredVault struct {
 	Id openapi_types.UUID `json:"id"`
@@ -2327,8 +2395,10 @@ type BulkAction struct {
 	// `requests.cancel` withdraws each of the person's own requests;
 	// `teams.delete` deletes each Team; `team_members.remove` removes each
 	// of a Team's members from it; `members.remove` removes each member
-	// from the Organization; and `invitations.revoke` and
-	// `invitations.resend` revoke or resend each Invitation.
+	// from the Organization; `invitations.revoke` and
+	// `invitations.resend` revoke or resend each Invitation; and
+	// `rotation_bindings.update_to_defaults` updates each Rotation
+	// binding's values to the current defaults.
 	Action BulkActionName `json:"action"`
 
 	// ClientSecretsDeleted How many client secrets the rows done deleted, each audited.
@@ -2373,6 +2443,14 @@ type BulkAction struct {
 	PreparedBy     *openapi_types.UUID `json:"preparedBy,omitempty"`
 	PreparedByName *string             `json:"preparedByName,omitempty"`
 
+	// Rotations For a `rotation_bindings.update_to_defaults`, while it's
+	// prepared, when it's prepared or read on its own: how many of its
+	// rows to do would rotate straight away, as things are now, for
+	// each choice of values that makes any. By the scheduler's rules,
+	// so one that's paused, Broken with no repair asked for, or due
+	// already isn't counted, nor one whose values wouldn't fit.
+	Rotations *[]BulkActionRotations `json:"rotations,omitempty"`
+
 	// Selection What it was prepared from, for its result page's line.
 	Selection BulkActionSelectionSummary `json:"selection"`
 
@@ -2402,6 +2480,9 @@ type BulkAction struct {
 	// and for other actions.
 	TeamsTake *BulkActionTeamTakes `json:"teamsTake,omitempty"`
 
+	// Values For a `rotation_bindings.update_to_defaults` that was started, the values it updates.
+	Values *[]RotationValueField `json:"values,omitempty"`
+
 	// WaitingRequests For an action on requests, how many of its rows still to do are claim requests, and how many Membership requests. Absent for other actions.
 	WaitingRequests *BulkActionRequestKinds `json:"waitingRequests,omitempty"`
 }
@@ -2419,6 +2500,9 @@ type BulkActionCounts struct {
 
 // BulkActionItem defines model for BulkActionItem.
 type BulkActionItem struct {
+	// AppRegistrationId A Rotation binding's app registration, which its page is under. Left out once the binding is gone, and for any other object.
+	AppRegistrationId *openapi_types.UUID `json:"appRegistrationId,omitempty"`
+
 	// Attempts How many times the worker took it.
 	Attempts int `json:"attempts"`
 
@@ -2434,7 +2518,7 @@ type BulkActionItem struct {
 	// Message What was done, or why not, in one line.
 	Message *string `json:"message,omitempty"`
 
-	// Name The object's name as it was prepared; for a request, its app registration and Team, who asked to join which Team, or a Transfer request's app registration and its two Teams.
+	// Name The object's name as it was prepared; for a Rotation binding, its vault's host and its Key Vault secret's name; for a request, its app registration and Team, who asked to join which Team, or a Transfer request's app registration and its two Teams.
 	Name string `json:"name"`
 
 	// NextTryAt When it's tried again, while it waits to be.
@@ -2494,8 +2578,10 @@ type BulkActionList struct {
 // `requests.cancel` withdraws each of the person's own requests;
 // `teams.delete` deletes each Team; `team_members.remove` removes each
 // of a Team's members from it; `members.remove` removes each member
-// from the Organization; and `invitations.revoke` and
-// `invitations.resend` revoke or resend each Invitation.
+// from the Organization; `invitations.revoke` and
+// `invitations.resend` revoke or resend each Invitation; and
+// `rotation_bindings.update_to_defaults` updates each Rotation
+// binding's values to the current defaults.
 type BulkActionName string
 
 // BulkActionRequestKinds For an action on requests, how many of its rows still to do are claim requests, and how many Membership requests. Absent for other actions.
@@ -2504,8 +2590,23 @@ type BulkActionRequestKinds struct {
 	Membership int `json:"membership"`
 }
 
+// BulkActionRotations defines model for BulkActionRotations.
+type BulkActionRotations struct {
+	Count int `json:"count"`
+
+	// Values The values updated, exactly these.
+	Values []RotationValueField `json:"values"`
+}
+
 // BulkActionSelectionSummary What it was prepared from, for its result page's line.
 type BulkActionSelectionSummary struct {
+	// BindingQuery The search and filters of the Rotation bindings that differ from the
+	// current defaults: the query parameters of
+	// `GET /api/v1/orgs/{orgSlug}/rotation-bindings`, as an object, but for
+	// `cursor` and `limit`. The server parses both with the same code, so
+	// its rows are exactly those the list totals.
+	BindingQuery *DifferingBindingListQuery `json:"bindingQuery,omitempty"`
+
 	// Except How many rows were unticked, for `query`.
 	Except *int `json:"except,omitempty"`
 
@@ -2591,6 +2692,10 @@ type BulkActionSkip struct {
 	// `not_member`, someone no longer on the Team or in the
 	// Organization, or `last_admin`. For a Revoke or a Resend:
 	// `answered`, an Invitation accepted, declined or revoked already.
+	// For an update to the defaults: as it was prepared, `forbidden`,
+	// when the person may not edit the binding; as it was prepared or
+	// as it ran, `nothing_to_update`; or as it ran, `left_as_it_is`,
+	// when an edit would be refused, or `already_deleted`.
 	Reason string `json:"reason"`
 }
 
@@ -2617,10 +2722,19 @@ type BulkActionTeamTakes struct {
 // that matches a query, less `except`: `query` for an app registration
 // list, `requestQuery` for the Requests view, `teamQuery` for the
 // Teams list, `memberQuery` for a Team's member list or the member
-// directory, `invitationQuery` for the Invitations. Exactly one of
-// `ids`, `query`, `requestQuery`, `teamQuery`, `memberQuery` and
-// `invitationQuery`, and the query of the action's own list.
+// directory, `invitationQuery` for the Invitations, `bindingQuery`
+// for the Rotation bindings that differ from the current defaults.
+// Exactly one of `ids`, `query`, `requestQuery`, `teamQuery`,
+// `memberQuery`, `invitationQuery` and `bindingQuery`, and the query of
+// the action's own list.
 type BulkSelection struct {
+	// BindingQuery The search and filters of the Rotation bindings that differ from the
+	// current defaults: the query parameters of
+	// `GET /api/v1/orgs/{orgSlug}/rotation-bindings`, as an object, but for
+	// `cursor` and `limit`. The server parses both with the same code, so
+	// its rows are exactly those the list totals.
+	BindingQuery *DifferingBindingListQuery `json:"bindingQuery,omitempty"`
+
 	// Except Rows the query matches that were unticked, by ID. Only with a query.
 	Except *[]openapi_types.UUID `json:"except,omitempty"`
 	Ids    *[]openapi_types.UUID `json:"ids,omitempty"`
@@ -3184,6 +3298,72 @@ type DeletedRotationBinding struct {
 	// Lookout knows, and stay there: those its audit entry's `kept`
 	// lists say `inEntra` of.
 	LeftInEntra int `json:"leftInEntra"`
+}
+
+// DifferingBinding A Rotation binding with a value that differs from what a new binding of its Team would start with.
+type DifferingBinding struct {
+	AppRegistrationId   openapi_types.UUID `json:"appRegistrationId"`
+	AppRegistrationName string             `json:"appRegistrationName"`
+
+	// CurrentEndsAt When its current client secret expires, or null if it has none.
+	CurrentEndsAt *time.Time `json:"currentEndsAt"`
+
+	// Defaults What a new Rotation binding of the same Team would start with now.
+	// It says nothing about the binding, which keeps its `schedule`.
+	Defaults           BindingDefaults    `json:"defaults"`
+	Id                 openapi_types.UUID `json:"id"`
+	KeyVaultSecretName string             `json:"keyVaultSecretName"`
+
+	// RegisteredVault The Registered vault it writes to, or null for an unregistered vault.
+	RegisteredVault *BindingRegisteredVault `json:"registeredVault"`
+
+	// RotatesStraightAway Whether updating what `differs` is about, every value for `any`,
+	// would make it rotate straight away, when it won't now. Never while
+	// it's paused, or Broken with no repair asked for.
+	RotatesStraightAway bool `json:"rotatesStraightAway"`
+
+	// Schedule A Rotation binding's five values, in days. They're its own: they
+	// change only when someone changes them on the binding.
+	Schedule RotationSchedule `json:"schedule"`
+
+	// TeamId The Team that claims its app registration.
+	TeamId   openapi_types.UUID `json:"teamId"`
+	TeamName string             `json:"teamName"`
+	VaultUri string             `json:"vaultUri"`
+}
+
+// DifferingBindingCounts defines model for DifferingBindingCounts.
+type DifferingBindingCounts struct {
+	Differing int `json:"differing"`
+	Total     int `json:"total"`
+}
+
+// DifferingBindingList defines model for DifferingBindingList.
+type DifferingBindingList struct {
+	Bindings []DifferingBinding `json:"bindings"`
+
+	// CloseMatches Whether these are the nearest to `q`, as nothing matches it.
+	CloseMatches bool `json:"closeMatches"`
+
+	// NextCursor The cursor for the next page. Absent on the last one.
+	NextCursor *string `json:"nextCursor,omitempty"`
+
+	// Total How many match, on every page. 0 with close matches.
+	Total int `json:"total"`
+}
+
+// DifferingBindingListQuery The search and filters of the Rotation bindings that differ from the
+// current defaults: the query parameters of
+// `GET /api/v1/orgs/{orgSlug}/rotation-bindings`, as an object, but for
+// `cursor` and `limit`. The server parses both with the same code, so
+// its rows are exactly those the list totals.
+type DifferingBindingListQuery struct {
+	// Differs How a Rotation binding differs from the current defaults: in `any`
+	// value, in one of the five, or `lifetimeOverLongest`, its Lifetime
+	// being over the longest the Organization allows.
+	Differs *BindingDiffers     `json:"differs,omitempty"`
+	Q       *string             `json:"q,omitempty"`
+	TeamId  *openapi_types.UUID `json:"teamId,omitempty"`
 }
 
 // DigestAudience Who a digest sent now goes to: `recipients`, everyone the scheduled
@@ -4641,17 +4821,21 @@ type PrepareBulkActionRequest struct {
 	// `requests.cancel` withdraws each of the person's own requests;
 	// `teams.delete` deletes each Team; `team_members.remove` removes each
 	// of a Team's members from it; `members.remove` removes each member
-	// from the Organization; and `invitations.revoke` and
-	// `invitations.resend` revoke or resend each Invitation.
+	// from the Organization; `invitations.revoke` and
+	// `invitations.resend` revoke or resend each Invitation; and
+	// `rotation_bindings.update_to_defaults` updates each Rotation
+	// binding's values to the current defaults.
 	Action BulkActionName `json:"action"`
 
 	// Selection Which rows: `ids`, those ticked by hand, or every row of the list
 	// that matches a query, less `except`: `query` for an app registration
 	// list, `requestQuery` for the Requests view, `teamQuery` for the
 	// Teams list, `memberQuery` for a Team's member list or the member
-	// directory, `invitationQuery` for the Invitations. Exactly one of
-	// `ids`, `query`, `requestQuery`, `teamQuery`, `memberQuery` and
-	// `invitationQuery`, and the query of the action's own list.
+	// directory, `invitationQuery` for the Invitations, `bindingQuery`
+	// for the Rotation bindings that differ from the current defaults.
+	// Exactly one of `ids`, `query`, `requestQuery`, `teamQuery`,
+	// `memberQuery`, `invitationQuery` and `bindingQuery`, and the query of
+	// the action's own list.
 	Selection BulkSelection `json:"selection"`
 }
 
@@ -5216,6 +5400,9 @@ type RotationValueLockedBy string
 // Team's own.
 type RotationValueSource string
 
+// RotationValueField One of the five values of a `RotationSchedule`, by its field.
+type RotationValueField string
+
 // RotationValues The five values a new Rotation binding of a Team starts with, and
 // whose default each is.
 type RotationValues struct {
@@ -5577,6 +5764,9 @@ type StartBulkActionRequest struct {
 
 	// TeamId The Team an `app_registrations.claim` claims for, or an `app_registrations.request` requests for. Only for those actions, which need it.
 	TeamId *openapi_types.UUID `json:"teamId,omitempty"`
+
+	// Values Which values a `rotation_bindings.update_to_defaults` updates, at least one. Only for that action, which needs it.
+	Values *[]RotationValueField `json:"values,omitempty"`
 }
 
 // Subscription defines model for Subscription.
@@ -6585,6 +6775,9 @@ type ClaimRequestId = openapi_types.UUID
 // ClientSecretId defines model for ClientSecretId.
 type ClientSecretId = openapi_types.UUID
 
+// DifferingTeamFilter defines model for DifferingTeamFilter.
+type DifferingTeamFilter = openapi_types.UUID
+
 // EntraTenantId defines model for EntraTenantId.
 type EntraTenantId = openapi_types.UUID
 
@@ -7167,6 +7360,31 @@ type CountRequestsParams struct {
 
 	// Q Only requests whose requester's display name, Team name, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search.
 	Q *RequestSearch `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// ListDifferingBindingsParams defines parameters for ListDifferingBindings.
+type ListDifferingBindingsParams struct {
+	// Q Only bindings whose Key Vault secret's name, vault, or app registration's name or application (client) ID has every word of this, in any order, ignoring case and accents. Only spaces is no search.
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// TeamId Only Rotation bindings on app registrations this Team claims.
+	TeamId *DifferingTeamFilter `form:"teamId,omitempty" json:"teamId,omitempty"`
+
+	// Differs What differs. Any value when left out.
+	Differs *BindingDiffers `form:"differs,omitempty" json:"differs,omitempty"`
+
+	// Cursor The `nextCursor` of the previous page, requested for the same
+	// `q`, `teamId` and `differs`. Leave it out for the first page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit How many Rotation bindings to return, 1 to 100.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// CountDifferingBindingsParams defines parameters for CountDifferingBindings.
+type CountDifferingBindingsParams struct {
+	// TeamId Only Rotation bindings on app registrations this Team claims.
+	TeamId *DifferingTeamFilter `form:"teamId,omitempty" json:"teamId,omitempty"`
 }
 
 // ListTeamsParams defines parameters for ListTeams.
@@ -7834,6 +8052,12 @@ type ServerInterface interface {
 	// CountRequests Count requests on each tab
 	// (GET /api/v1/orgs/{orgSlug}/requests/counts)
 	CountRequests(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params CountRequestsParams)
+	// ListDifferingBindings List the Rotation bindings that differ from the current defaults
+	// (GET /api/v1/orgs/{orgSlug}/rotation-bindings)
+	ListDifferingBindings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListDifferingBindingsParams)
+	// CountDifferingBindings Count the Rotation bindings that differ from the current defaults
+	// (GET /api/v1/orgs/{orgSlug}/rotation-bindings/counts)
+	CountDifferingBindings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params CountDifferingBindingsParams)
 	// PreviewSubscription Count what a rule would match
 	// (POST /api/v1/orgs/{orgSlug}/subscription-preview)
 	PreviewSubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -13166,6 +13390,142 @@ func (siw *ServerInterfaceWrapper) CountRequests(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ListDifferingBindings operation middleware
+func (siw *ServerInterfaceWrapper) ListDifferingBindings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListDifferingBindingsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "teamId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "teamId", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "teamId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "differs" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "differs", r.URL.Query(), &params.Differs, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "differs"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "differs", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListDifferingBindings(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CountDifferingBindings operation middleware
+func (siw *ServerInterfaceWrapper) CountDifferingBindings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CountDifferingBindingsParams
+
+	// ------------- Optional query parameter "teamId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "teamId", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "teamId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CountDifferingBindings(w, r, orgSlug, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewSubscription operation middleware
 func (siw *ServerInterfaceWrapper) PreviewSubscription(w http.ResponseWriter, r *http.Request) {
 
@@ -14987,6 +15347,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", wrapper.ForceCleanup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", wrapper.RepairRotationBinding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note", wrapper.SetRotationBindingNote)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/rotation-bindings", wrapper.ListDifferingBindings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/rotation-bindings/counts", wrapper.CountDifferingBindings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests", wrapper.ListClaimRequests)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/approve", wrapper.ApproveClaimRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/claim-requests/{claimRequestId}/deny", wrapper.DenyClaimRequest)
@@ -25820,6 +26182,164 @@ func (response CountRequests404JSONResponse) VisitCountRequestsResponse(w http.R
 	return err
 }
 
+type ListDifferingBindingsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  ListDifferingBindingsParams
+}
+
+type ListDifferingBindingsResponseObject interface {
+	VisitListDifferingBindingsResponse(w http.ResponseWriter) error
+}
+
+type ListDifferingBindings200JSONResponse DifferingBindingList
+
+func (response ListDifferingBindings200JSONResponse) VisitListDifferingBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDifferingBindings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListDifferingBindings400JSONResponse) VisitListDifferingBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDifferingBindings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListDifferingBindings401JSONResponse) VisitListDifferingBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDifferingBindings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListDifferingBindings403JSONResponse) VisitListDifferingBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDifferingBindings404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListDifferingBindings404JSONResponse) VisitListDifferingBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CountDifferingBindingsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Params  CountDifferingBindingsParams
+}
+
+type CountDifferingBindingsResponseObject interface {
+	VisitCountDifferingBindingsResponse(w http.ResponseWriter) error
+}
+
+type CountDifferingBindings200JSONResponse DifferingBindingCounts
+
+func (response CountDifferingBindings200JSONResponse) VisitCountDifferingBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CountDifferingBindings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CountDifferingBindings400JSONResponse) VisitCountDifferingBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CountDifferingBindings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CountDifferingBindings401JSONResponse) VisitCountDifferingBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CountDifferingBindings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CountDifferingBindings403JSONResponse) VisitCountDifferingBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CountDifferingBindings404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CountDifferingBindings404JSONResponse) VisitCountDifferingBindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewSubscriptionRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Body    *PreviewSubscriptionJSONRequestBody
@@ -29733,6 +30253,12 @@ type StrictServerInterface interface {
 	// CountRequests Count requests on each tab
 	// (GET /api/v1/orgs/{orgSlug}/requests/counts)
 	CountRequests(ctx context.Context, request CountRequestsRequestObject) (CountRequestsResponseObject, error)
+	// ListDifferingBindings List the Rotation bindings that differ from the current defaults
+	// (GET /api/v1/orgs/{orgSlug}/rotation-bindings)
+	ListDifferingBindings(ctx context.Context, request ListDifferingBindingsRequestObject) (ListDifferingBindingsResponseObject, error)
+	// CountDifferingBindings Count the Rotation bindings that differ from the current defaults
+	// (GET /api/v1/orgs/{orgSlug}/rotation-bindings/counts)
+	CountDifferingBindings(ctx context.Context, request CountDifferingBindingsRequestObject) (CountDifferingBindingsResponseObject, error)
 	// PreviewSubscription Count what a rule would match
 	// (POST /api/v1/orgs/{orgSlug}/subscription-preview)
 	PreviewSubscription(ctx context.Context, request PreviewSubscriptionRequestObject) (PreviewSubscriptionResponseObject, error)
@@ -33404,6 +33930,60 @@ func (sh *strictHandler) CountRequests(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CountRequestsResponseObject); ok {
 		if err := validResponse.VisitCountRequestsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListDifferingBindings operation middleware
+func (sh *strictHandler) ListDifferingBindings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListDifferingBindingsParams) {
+	var request ListDifferingBindingsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListDifferingBindings(ctx, request.(ListDifferingBindingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListDifferingBindings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListDifferingBindingsResponseObject); ok {
+		if err := validResponse.VisitListDifferingBindingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CountDifferingBindings operation middleware
+func (sh *strictHandler) CountDifferingBindings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params CountDifferingBindingsParams) {
+	var request CountDifferingBindingsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CountDifferingBindings(ctx, request.(CountDifferingBindingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CountDifferingBindings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CountDifferingBindingsResponseObject); ok {
+		if err := validResponse.VisitCountDifferingBindingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

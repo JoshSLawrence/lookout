@@ -9,7 +9,7 @@ VALUES (@id, @organization_id, @account_id, @action, @selection, @expired_before
 -- One of the Organization's bulk actions, with who prepared it and who
 -- stopped it, by name.
 SELECT b.id, b.organization_id, b.account_id, b.action, b.selection, b.status, b.prepared_at, b.started_at,
-    b.stopped_at, b.stopped_by, b.ended_at, b.team_id, b.team_name, b.owners_read_at,
+    b.stopped_at, b.stopped_by, b.ended_at, b.team_id, b.team_name, b.owners_read_at, b.update_values,
     p.display_name AS prepared_by_name, s.display_name AS stopped_by_name
 FROM bulk_actions b
 LEFT JOIN accounts p ON p.id = b.account_id
@@ -28,7 +28,7 @@ FOR UPDATE;
 -- The Organization's bulk actions, newest first: account_id's, unless it's
 -- NULL, and those with status, unless it's NULL.
 SELECT b.id, b.organization_id, b.account_id, b.action, b.selection, b.status, b.prepared_at, b.started_at,
-    b.stopped_at, b.stopped_by, b.ended_at, b.team_id, b.team_name, b.owners_read_at,
+    b.stopped_at, b.stopped_by, b.ended_at, b.team_id, b.team_name, b.owners_read_at, b.update_values,
     p.display_name AS prepared_by_name, s.display_name AS stopped_by_name
 FROM bulk_actions b
 LEFT JOIN accounts p ON p.id = b.account_id
@@ -76,11 +76,12 @@ WHERE organization_id = @organization_id AND account_id = @account_id AND status
 -- name: StartBulkAction :exec
 -- Starts a prepared bulk action, for team_id's Team, named team_name, if
 -- its action is for one (a Claim's or a Request's), with a Request's
--- justification, or an Approve's or a Deny's reason, if it was given one. A
+-- justification, an Approve's or a Deny's reason, if it was given one, or
+-- the values an update to the defaults updates. A
 -- team_members.remove keeps the Team it was prepared for (SetBulkActionTeam).
 UPDATE bulk_actions SET status = 'running', started_at = now(),
     team_id = coalesce(sqlc.narg(team_id), team_id), team_name = coalesce(sqlc.narg(team_name), team_name),
-    justification = sqlc.narg(justification), reason = sqlc.narg(reason)
+    justification = sqlc.narg(justification), reason = sqlc.narg(reason), update_values = sqlc.narg(update_values)::text[]
 WHERE id = @id AND status = 'prepared';
 
 -- name: SetBulkActionOwnersReadAt :exec
@@ -118,11 +119,15 @@ DELETE FROM bulk_actions WHERE id = @id;
 -- A page of a bulk action's rows, in the list's order, after position
 -- after: those in state, unless it's NULL, and with reason, unless it's
 -- NULL. Each has its Entra tenant's name, while the Organization still
--- has the tenant.
+-- has the tenant, and a Rotation binding's its app registration, while the
+-- binding is there.
 SELECT i.position, i.object_id, i.object_kind, i.name, i.entra_tenant_id, i.state, i.reason, i.message, i.writes,
-    i.attempts, i.not_before, i.outcomes, i.finished_at, i.takes, t.display_name AS entra_tenant_name
+    i.attempts, i.not_before, i.outcomes, i.finished_at, i.takes, t.display_name AS entra_tenant_name,
+    rb.app_registration_id AS binding_app_registration_id
 FROM bulk_action_items i
 JOIN bulk_actions b ON b.id = i.bulk_action_id
+LEFT JOIN rotation_bindings rb ON b.action = 'rotation_bindings.update_to_defaults' AND rb.id = i.object_id
+    AND rb.organization_id = b.organization_id
 LEFT JOIN entra_tenants t ON t.tenant_id = i.entra_tenant_id AND t.organization_id = b.organization_id
 WHERE i.bulk_action_id = @bulk_action_id AND i.position > @after
   AND (sqlc.narg(state)::text IS NULL OR i.state = sqlc.narg(state)::text)
@@ -140,8 +145,10 @@ WHERE (status = 'prepared' AND prepared_at < @prepared_before::timestamptz)
 -- name: GetBulkActionToRun :one
 -- What the job needs of a bulk action: its Organization, the Account it
 -- runs as, its action and status, the Team a Claim or a Request is for, a
--- Request's justification, and an Approve's or a Deny's reason.
-SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name, justification, reason
+-- Request's justification, an Approve's or a Deny's reason, and the values
+-- an update to the defaults updates.
+SELECT id, organization_id, account_id, action, status, expired_before, ended_at, team_id, team_name, justification, reason,
+    update_values
 FROM bulk_actions
 WHERE id = @id;
 

@@ -149,6 +149,7 @@ func failure(err error, notFound string) (apiError, error) {
 		{notify.ErrInvalidDeliveryCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, or leave it out."},
 		{optout.ErrInvalidAdminChoiceCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, or leave it out."},
 		{tenancy.ErrInvalidInvitationCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, asked for with the same q, or leave it out."},
+		{tenancy.ErrInvalidDifferingCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, asked for with the same q, teamId and differs, or leave it out."},
 		{tenancy.ErrInvalidRequestCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out for this list. Use the nextCursor of the previous page, asked for with the same tab, kind, teamId and q, or leave it out."},
 		{claims.ErrRotationInProgress, http.StatusConflict, "rotation_in_progress", "Lookout is rotating the client secret of a Rotation binding this would delete, right now. Releasing mid-rotation would leave the new client secret unmanaged, so nothing changed: try again once the rotation is done. It can take several minutes, as Lookout waits for Entra before it writes to Key Vault; Write now, on the binding, ends the wait."},
 	} {
