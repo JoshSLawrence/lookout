@@ -1,0 +1,1 @@
+Rotated: Payroll API → contoso-payments-prod / payroll-client-secret

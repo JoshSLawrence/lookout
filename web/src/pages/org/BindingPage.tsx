@@ -48,6 +48,7 @@ import {
   WriteNowDialog,
 } from "../../components/Bindings";
 import { NoteCard } from "../../components/NoteEditor";
+import { RotationSchedule } from "../../components/RotationSchedule";
 import { HealthPill } from "../../components/VaultHealth";
 import {
   Callout,
@@ -71,6 +72,7 @@ import {
 } from "../../components/ui";
 import { describeCleanup, nextRotation } from "../../labels";
 import { rotationPhase, rotationRefetchMs } from "../../rotation";
+import { datesOf } from "../../rotationSchedule";
 import { useRotationNews } from "../../useRotationNews";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
@@ -327,11 +329,7 @@ function BindingView({
               </p>
             </Callout>
           )}
-          <RotationCard
-            binding={b}
-            teamName={app.teamName}
-            waitSeconds={detail.rotationPropagationWaitSeconds}
-          />
+          <RotationCard binding={b} app={app} waitSeconds={detail.rotationPropagationWaitSeconds} />
           <ClientSecretsSection
             orgSlug={orgSlug}
             app={app}
@@ -373,22 +371,52 @@ function AppLink({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
   );
 }
 
-/** When it rotates, how far one in progress is, and who hears of it. */
+/**
+ * When it rotates, how far one in progress is, and who hears of it, under
+ * the life of its current client secret as a line with its dates.
+ */
 function RotationCard({
   binding: b,
-  teamName,
+  app,
   waitSeconds,
 }: {
   binding: RotationBinding;
-  teamName: string | null;
+  app: AppRegistration;
   waitSeconds: number;
 }) {
+  const { teamName } = app;
   const e = b.effective;
+  const current = b.currentClientSecret;
+  const values = e && {
+    headsUp: e.headsUpOffsetDays,
+    rotation: e.rotationThresholdDays,
+    deletionWarning: e.deletionWarningOffsetDays,
+    gracePeriod: e.gracePeriodDays,
+  };
+  // Only the app registration's own list says when it was created, and has
+  // no client secret that's gone from Entra.
+  const startAt = app.clientSecrets.find((s) => s.id === current?.clientSecretId)?.startAt;
+  // Paused, it neither rotates nor deletes, so the line's dates would be wrong.
+  const dates = b.state !== "paused" && values && datesOf(startAt, current?.endAt, values);
   const { at, label } = nextRotation(b);
   // A Blocked extra address gets nothing.
   const extra = b.extraRecipients.length - b.blockedExtraRecipients.length;
   return (
-    <Card title="Rotation" className="@container">
+    <Card
+      title="Rotation"
+      description={dates ? `The current client secret of ${app.displayName}.` : undefined}
+      className="@container"
+    >
+      {dates && (
+        <RotationSchedule
+          lifetime={{ days: dates.lifetime }}
+          headsUp={{ days: values.headsUp }}
+          rotation={{ days: values.rotation }}
+          deletionWarning={{ days: values.deletionWarning }}
+          gracePeriod={{ days: values.gracePeriod }}
+          dates={dates}
+        />
+      )}
       <DefinitionList
         className="@max-[520px]:grid-cols-1 @max-[520px]:gap-y-0.5 @max-[520px]:[&>dd]:mb-2"
         items={[

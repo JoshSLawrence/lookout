@@ -940,6 +940,7 @@ func TestPreheaderVerdicts(t *testing.T) {
 		"rotated":                            "Restart apps by 2 Dec 2026 · Payments Team. ",
 		"rotated_undated":                    "Restart apps before the old value expires · Payments Team. ",
 		"rotated_late":                       "Restart apps now · Payments Team. ",
+		"rotated_late_grace_period":          "Restart apps now · Payments Team. ",
 		"rotated_forced":                     "New value in Key Vault · Payments Team. ",
 		"deleted":                            "Old value no longer works · Payments Team. ",
 		"deleted_grace_period":               "Old value no longer works · Payments Team. ",

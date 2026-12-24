@@ -35,7 +35,11 @@
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
 {{- if and .SupersededKeyID .SupersededExpired}}
 {{template "h2" "What happens next"}}
+{{- if and .SupersededDeletesAt (not (expired .SupersededDeletesAt))}}
+{{template "lede" (printf "On %s, after its grace period, Lookout deletes the client secret it replaced. Anything given its value directly, rather than reading the Key Vault secret, must switch to reading it now." (day .SupersededDeletesAt))}}
+{{- else}}
 {{template "lede" "Lookout deletes the client secret it replaced. Anything given its value directly, rather than reading the Key Vault secret, must switch to reading it now."}}
+{{- end}}
 {{- else if and .SupersededKeyID .SupersededExpiresAt}}
 {{template "h2" "What happens next"}}
 {{- if .SupersededDeletesAt}}

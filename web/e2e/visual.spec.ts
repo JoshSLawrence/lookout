@@ -995,6 +995,31 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       const vault = registeredVault({});
       const path = `${sample.appRegistration}/bindings/4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d`;
       const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
+      const current = {
+        id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e60",
+        keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        displayName: `Lookout: ${kvName} 2026-06-28 · 6a1b2c3d`,
+        hint: "b7T",
+        endAt: fromNow(29),
+      };
+      // Its app registration says when it was created, for its line, on which
+      // today is a day past its rotation.
+      await page.route(
+        (url) => url.pathname === `/api/v1${sample.appRegistration.replace(/^\/o\//, "/orgs/")}`,
+        async (route) => {
+          const response = await route.fetch();
+          const body = (await response.json()) as BoundDetail;
+          body.appRegistration.clientSecrets.push({
+            ...current,
+            startAt: fromNow(-151),
+            cleanupAt: null,
+            managed: true,
+            superseded: false,
+            orphaned: false,
+          });
+          await route.fulfill({ response, json: body });
+        },
+      );
       await page.route(
         (url) => url.pathname === api,
         (route) =>
@@ -1015,17 +1040,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               },
               lastAttemptAt: fromNow(-150),
               lastRotatedAt: fromNow(-150),
-              currentClientSecret: managedSecret(
-                {
-                  id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e60",
-                  keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
-                  displayName: `Lookout: ${kvName} 2026-06-28 · 6a1b2c3d`,
-                  hint: "b7T",
-                  endAt: fromNow(29),
-                },
-                fromNow(-150),
-                null,
-              ),
+              currentClientSecret: managedSecret(current, fromNow(-150), null),
               supersededClientSecrets: [
                 managedSecret(
                   {
@@ -1061,6 +1076,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           page.getByRole("button", { name: `Write now to ${vault.name} / ${kvName}` }),
         ).toBeVisible();
         await expect(page.getByText("Healthy", { exact: true })).toBeVisible();
+        await expect(page.getByText("Today", { exact: true })).toBeVisible();
       });
     });
 

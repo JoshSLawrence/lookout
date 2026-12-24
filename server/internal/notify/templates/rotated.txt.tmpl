@@ -19,7 +19,7 @@
 {{- if and .SupersededKeyID .SupersededExpired}}
 
 {{h2 "What happens next"}}
-Lookout deletes the client secret it replaced. Anything given its value directly, rather than reading the Key Vault secret, must switch to reading it now.
+{{if and .SupersededDeletesAt (not (expired .SupersededDeletesAt))}}On {{day .SupersededDeletesAt}}, after its grace period, Lookout deletes the client secret it replaced.{{else}}Lookout deletes the client secret it replaced.{{end}} Anything given its value directly, rather than reading the Key Vault secret, must switch to reading it now.
 {{- else if and .SupersededKeyID .SupersededExpiresAt}}
 
 {{h2 "What happens next"}}

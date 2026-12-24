@@ -43,6 +43,49 @@ export function limitsOf(
   return [Math.min(least, now), Math.max(most, now)];
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/** A client secret's own days and dates, for a line that shows them. */
+export interface ScheduleDates {
+  /** From its creation to its expiry, in days: not always a whole number, nor the Lifetime set. */
+  lifetime: number;
+  /** From now to its expiry, in days: where Today is. */
+  daysLeft: number;
+  /** When it's at each point, in ISO form. */
+  on: Record<"created" | keyof ScheduleDays | "expires" | "gracePeriod", string>;
+}
+
+/**
+ * The dates of a client secret created at startAt that expires at endAt,
+ * counted from its expiry with the values in force. Null where a line would
+ * mislead: either date isn't known, it has expired (still current, it isn't
+ * deleted as the line would say), or its Heads-up would be before its creation.
+ */
+export function datesOf(
+  startAt: string | null | undefined,
+  endAt: string | null | undefined,
+  days: Record<keyof ScheduleDays | "gracePeriod", number>,
+  now = Date.now(),
+): ScheduleDates | null {
+  if (!startAt || !endAt) return null;
+  const end = new Date(endAt).getTime();
+  const lifetime = (end - new Date(startAt).getTime()) / DAY_MS;
+  if (end <= now || days.headsUp >= lifetime) return null;
+  const before = (n: number) => new Date(end - n * DAY_MS).toISOString();
+  return {
+    lifetime,
+    daysLeft: (end - now) / DAY_MS,
+    on: {
+      created: startAt,
+      headsUp: before(days.headsUp),
+      rotation: before(days.rotation),
+      deletionWarning: before(days.deletionWarning),
+      expires: endAt,
+      gracePeriod: before(-days.gracePeriod),
+    },
+  };
+}
+
 /** The least space between two names in a row, in pixels. */
 const NAME_GAP = 8;
 

@@ -412,8 +412,12 @@ describe("creating a Rotation binding", () => {
     await userEvent.clear(field("Deletion warning email"));
     await userEvent.type(field("Deletion warning email"), "10");
     expect(field("Grace period")).toHaveValue("0");
+    expect(form).toHaveTextContent("until it expires, and Lookout then deletes it.");
     await userEvent.clear(field("Grace period"));
     await userEvent.type(field("Grace period"), "3");
+    expect(form).toHaveTextContent(
+      "until it expires, and Lookout deletes it after its grace period.",
+    );
     await userEvent.type(field("Vault URI"), "https://contoso-payments.vault.azure.net/");
     await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
     await screen.findByRole("status");

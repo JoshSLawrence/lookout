@@ -1919,6 +1919,24 @@ function RotationSchedules() {
             gracePeriod={{ days: 7 }}
           />
         </Card>
+        <Card title="On a Rotation binding’s page">
+          <RotationSchedule
+            {...schedule}
+            gracePeriod={{ days: 3 }}
+            dates={{
+              lifetime: 180,
+              daysLeft: 34,
+              on: {
+                created: "2026-08-17T09:41:00Z",
+                headsUp: "2027-01-04T09:41:00Z",
+                rotation: "2027-01-14T09:41:00Z",
+                deletionWarning: "2027-01-29T09:41:00Z",
+                expires: "2027-02-13T09:41:00Z",
+                gracePeriod: "2027-02-16T09:41:00Z",
+              },
+            }}
+          />
+        </Card>
         <Card title="On a phone" className="w-full max-w-[358px]">
           <RotationSchedule
             lifetime={{ ...schedule.lifetime, ...above }}

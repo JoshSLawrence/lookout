@@ -124,6 +124,10 @@ func samples() []sample {
 	rotatedUndated.SupersededExpiresAt = nil
 	rotatedLate := rotated
 	rotatedLate.SupersededExpiresAt, rotatedLate.SupersededExpired = &justExpired, true
+	// rotatedLateGrace replaced one that waits out its Grace period of 3 days.
+	rotatedLateGrace := rotatedLate
+	lateDeletesAt := justExpired.AddDate(0, 0, 3)
+	rotatedLateGrace.SupersededDeletesAt = &lateDeletesAt
 	rotatedForced := rotated
 	rotatedForced.Forced, rotatedForced.SupersededKeyID, rotatedForced.SupersededExpiresAt = true, "", nil
 	// rotatedFirst wrote the first client secret of a binding created with a
@@ -436,6 +440,7 @@ func samples() []sample {
 		{"rotated", KindRotated, rotated},
 		{"rotated_undated", KindRotated, rotatedUndated},
 		{"rotated_late", KindRotated, rotatedLate},
+		{"rotated_late_grace_period", KindRotated, rotatedLateGrace},
 		{"rotated_forced", KindRotated, rotatedForced},
 		{"rotated_first", KindRotated, rotatedFirst},
 		{"rotation_failed", KindRotationFailed, rotationFailed},

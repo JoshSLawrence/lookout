@@ -1,0 +1,36 @@
+Lookout · Contoso
+
+A client secret of Payroll API was rotated
+==========================================
+
+Rotated · Payments Team · Payroll API
+
+The new value is in the Key Vault secret payroll-client-secret. The
+client secret it replaced had already expired, so anything still using
+it can’t sign in: make sure everything reads the new value now, and
+restart anything that reads it only when it starts.
+
+  New key ID          5f0c0000-0000-4000-8000-000000000001
+  Expires             31 May 2027, 09:30 UTC
+  Superseded key ID   9a8b0000-0000-4000-8000-000000000002
+  Superseded expired  16 Nov 2026, 07:46 UTC
+  Writes to           payroll-client-secret
+                      https://contoso-payments.vault.azure.net/
+
+What happens next
+-----------------
+On 19 Nov 2026, after its grace period, Lookout deletes the client
+secret it replaced. Anything given its value directly, rather than
+reading the Key Vault secret, must switch to reading it now.
+
+Open the Rotation binding:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team.
+Stop Routine updates from the Payments Team:
+https://lookout.contoso.example/o/contoso/notifications?team=00000000-0000-4000-8000-000000000001&stop=routine
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example
