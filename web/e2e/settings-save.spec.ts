@@ -865,7 +865,7 @@ test.describe("the bar's place", () => {
     }) => {
       const { form } = await openTeamDefaults(page);
       await page.setViewportSize({ width, height: 667 });
-      await form.getByRole("textbox", { name: "Rotation threshold (days)" }).fill("25");
+      await form.getByRole("textbox", { name: "Rotation" }).fill("25");
       await arrived(form.getByRole("region", { name: "Unsaved changes" }));
       const team = await scrollThrough(page, await formLabel(form));
       expectInView(team);
@@ -1021,16 +1021,16 @@ async function openTeamDefaults(page: Page) {
   const teamPath = await createTeam(page, team);
   await page.getByRole("tab", { name: "Defaults" }).click();
   const form = page.getByRole("form", { name: `Team defaults of ${team}` });
-  await expect(form.getByRole("textbox", { name: "Rotation threshold (days)" })).toHaveValue("");
+  await expect(form.getByRole("textbox", { name: "Rotation" })).toHaveValue("");
   return {
     org,
     team,
     teamPath,
     teamId: teamPath.split("/").at(-1) ?? "",
     form,
-    threshold: form.getByRole("textbox", { name: "Rotation threshold (days)" }),
+    threshold: form.getByRole("textbox", { name: "Rotation" }),
     lifetime: form.getByRole("combobox", { name: /^Lifetime/ }),
-    deletion: form.getByRole("textbox", { name: /^Deletion-warning offset/ }),
+    deletion: form.getByRole("textbox", { name: /^Deletion warning email/ }),
     lockLifetime: form.getByRole("checkbox", { name: /^Lock the Lifetime/ }),
     bar: form.getByRole("region", { name: "Unsaved changes" }),
     status: form.getByRole("status"),
@@ -1207,7 +1207,9 @@ test.describe("a Team's Defaults tab", () => {
       "aria-selected",
       "true",
     );
-    await expect(page.getByLabel("Rotation threshold (days)")).toBeVisible();
+    await expect(
+      page.getByRole("textbox", { name: "Rotation", includeHidden: true }),
+    ).toBeVisible();
     await leave.getByRole("button", { name: "Keep editing" }).click();
     await expect(defaults).toHaveAttribute("aria-selected", "true");
     await expect(page).toHaveURL(/\?tab=defaults$/);

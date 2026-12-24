@@ -516,6 +516,28 @@
       ],
       "requiredHints": ["ask an Organization admin to change the Organization defaults"],
       "forbiddenHints": ["rotate later", "rotate earlier", "send the", "longer Lifetime"]
+    },
+    {
+      "name": "the Heads-up email and the rotation, both Locked and in the wrong order, are an Organization admin's to change",
+      "defaults": {
+        "rotationThreshold": { "days": 30, "locked": true },
+        "headsUpOffset": { "days": 30, "locked": true }
+      },
+      "overrides": {},
+      "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]],
+      "requiredHints": ["ask an Organization admin to change the Organization defaults"],
+      "forbiddenHints": ["rotate later", "send the"]
+    },
+    {
+      "name": "the rotation and the Deletion warning email, both Locked and in the wrong order, are an Organization admin's to change",
+      "defaults": {
+        "rotationThreshold": { "days": 30, "locked": true },
+        "deletionWarningOffset": { "days": 30, "locked": true }
+      },
+      "overrides": {},
+      "violations": [["deletionWarningOffsetDays", "deletion_warning_below_threshold"]],
+      "requiredHints": ["ask an Organization admin to change the Organization defaults"],
+      "forbiddenHints": ["rotate earlier", "send the"]
     }
   ],
   "resolveTeam": [
@@ -547,7 +569,7 @@
     {"name": "a value of a default the Organization Locks is refused before any rule", "defaults": {"rotationThreshold": {"days": 30, "locked": true}}, "team": {"rotationThresholdDays": 21, "lifetimeDays": 200}, "violations": [], "lockedByOrganization": ["rotationThresholdDays"]},
     {"name": "a fix never asks the Team to change what the Organization Locks", "defaults": {"lifetime": {"days": 90, "locked": true, "allowedDays": [90, 180, 365, 545, 730]}}, "team": {"rotationThresholdDays": 100, "headsUpOffsetDays": 120}, "violations": [["rotationThresholdDays", "threshold_below_lifetime"], ["headsUpOffsetDays", "heads_up_below_lifetime"]], "requiredHints": ["rotate later", "send the Heads-up email later"], "forbiddenHints": ["longer Lifetime"]},
     {"name": "a Team's Lock of a value it sets is valid", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"rotationThresholdDays": true}}, "violations": []},
-    {"name": "a Team's Lock needs a value to hold", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"headsUpOffsetDays": true}}, "violations": [["headsUpOffsetDays", "lock_needs_value"]], "requiredHints": ["set the heads-up offset to lock it"]},
+    {"name": "a Team's Lock needs a value to hold", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 21, "locked": {"headsUpOffsetDays": true}}, "violations": [["headsUpOffsetDays", "lock_needs_value"]], "requiredHints": ["set the Heads-up email to lock it"]},
     {"name": "a Team's Lock of what the Organization Locks holds nothing to check", "defaults": {"rotationThreshold": {"days": 30, "locked": true}}, "team": {"name": "Payments", "locked": {"rotationThresholdDays": true}}, "violations": []},
     {"name": "a Team's own Locks don't excuse its values from the rules", "defaults": {}, "team": {"name": "Payments", "rotationThresholdDays": 45, "locked": {"rotationThresholdDays": true}}, "violations": [["headsUpOffsetDays", "heads_up_above_threshold"]], "forbiddenHints": ["Team owner"]}
   ]

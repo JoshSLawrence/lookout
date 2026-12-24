@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import {
   ApiError,
@@ -22,16 +22,16 @@ import {
 import { vaultUriProblem } from "../bindings";
 import { keptVault, vaultHost, type VaultChoice } from "../keyVaults";
 import { describeOverride, plural } from "../labels";
-import { validateTeamDefaults, type LifetimeDays } from "../rotationPolicy";
+import { lifetimeChoices, validateTeamDefaults, type RotationValue } from "../rotationPolicy";
 import { useOrg } from "../useOrg";
 import { VaultPicker } from "./KeyVaults";
+import { RotationSchedule } from "./RotationSchedule";
+import { RotationScheduleFields, type ScheduleRow } from "./RotationScheduleFields";
 import { RotationValueList } from "./RotationValues";
 import {
   Callout,
   Card,
-  DaysSetting,
   ErrorAlert,
-  Select,
   Setting,
   SettingsForm,
   Skeleton,
@@ -115,6 +115,13 @@ function PanelSkeleton() {
 
 /** For a Team member: what's in force, and where each value comes from. */
 function TeamDefaultsSummary({ defaults }: { defaults: TeamRotationDefaults }) {
+  const { lifetimeDays, headsUpOffsetDays, rotationThresholdDays, deletionWarningOffsetDays } =
+    defaults.effective;
+  const point = (v: RotationValue) => ({
+    days: v.days,
+    inherited: v.source !== "team",
+    locked: v.lockedBy !== null,
+  });
   return (
     <Card
       title={title}
@@ -123,6 +130,12 @@ function TeamDefaultsSummary({ defaults }: { defaults: TeamRotationDefaults }) {
         <p className="text-sm text-fg-3">Team owners and Organization admins change these.</p>
       }
     >
+      <RotationSchedule
+        lifetime={point(lifetimeDays)}
+        headsUp={point(headsUpOffsetDays)}
+        rotation={point(rotationThresholdDays)}
+        deletionWarning={point(deletionWarningOffsetDays)}
+      />
       <RotationValueList
         values={defaults.effective}
         first={[
@@ -471,12 +484,11 @@ function TeamDefaultsForm({
    * value fills in the one in force, the Organization's, so the Lock has a
    * value to hold.
    */
-  const lock = ({ key, lock: lockKey }: Value, name: string) =>
+  const lock = ({ key, lock: lockKey }: Value) =>
     o[key].locked
       ? undefined
       : {
           locked: values[lockKey],
-          label: `Lock the ${name}`,
           changed: changed(lockKey),
           onChange: (on: boolean) => {
             form.set(lockKey, on);
@@ -493,43 +505,45 @@ function TeamDefaultsForm({
           },
         };
 
-  /** The help of a value the Organization Locks, which the Team can't change. */
-  const lockedHelp = (days: number): ReactNode => (
-    <span className="inline-flex items-center gap-1">
-      <Lock aria-hidden size={12} />
-      Locked by the Organization defaults. Every Team uses {days} days.
-    </span>
-  );
-  const days = (
-    value: Value & { key: "threshold" | "headsUp" | "deletionWarning" },
-    label: string,
-    help: string,
-  ) => {
-    const { key, field } = value;
+  /**
+   * A value's row. One the Organization Locks shows its value, which the
+   * Team can't change. A blank one follows the Organization default.
+   */
+  const row = (value: Value) => {
+    const { key, field, lock: lockKey } = value;
     const inOrg = o[key];
-    return (
-      <DaysSetting
-        label={label}
-        help={
-          inOrg.locked
-            ? lockedHelp(inOrg.days)
-            : `${help} Organization default: ${String(inOrg.days)}.`
-        }
-        value={inOrg.locked ? String(inOrg.days) : values[key]}
-        disabled={inOrg.locked}
-        placeholder={`Organization default: ${String(inOrg.days)}`}
-        width="max-w-56"
-        changed={changed(key)}
-        errors={errors[field]}
-        lock={lock(value, label.replace(/ \(days\)$/, "").toLowerCase())}
-        onChange={(text) => {
-          unfill(key);
-          form.set(key, text);
-        }}
-      />
-    );
+    const text = values[key].trim();
+    const own = !inOrg.locked && text !== "";
+    return {
+      value: inOrg.locked ? String(inOrg.days) : values[key],
+      days: !own ? inOrg.days : wholeDays.test(text) ? Number(text) : null,
+      inherited: !own,
+      lockedAbove: inOrg.locked
+        ? `Locked by the Organization defaults. Every Team uses ${plural(inOrg.days, "day")}.`
+        : undefined,
+      lock: lock(value),
+      changed: changed(key),
+      errors: errors[field],
+      source: `Organization default: ${String(inOrg.days)}.`,
+      // Not while it's Locked: a Lock needs a value of the Team's to hold.
+      follow: own &&
+        !values[lockKey] && {
+          text: "Follow the Organization default",
+          onPress: () => {
+            unfill(key);
+            form.set(key, "");
+          },
+        },
+      placeholder: `Organization default: ${String(inOrg.days)}`,
+      width: "max-w-48",
+      onChange: (typed) => {
+        unfill(key);
+        form.set(key, typed);
+      },
+    } satisfies ScheduleRow;
   };
   const [lifetime, threshold, headsUp, deletionWarning] = fields;
+  const lifetimeRow = row(lifetime);
 
   return (
     <SettingsForm
@@ -540,6 +554,7 @@ function TeamDefaultsForm({
       <Card
         title={title}
         description={intro}
+        bodyClassName="@container/settings"
         footer={<FormStatus changed={form.count > 0} defaults={saved} />}
       >
         <Setting
@@ -603,57 +618,27 @@ function TeamDefaultsForm({
             </Callout>
           )}
         </Setting>
-        <Setting
-          label="Lifetime"
-          help={
-            o.lifetime.locked
-              ? lockedHelp(o.lifetime.days)
-              : "How long each new client secret stays valid."
-          }
-          changed={changed("lifetime")}
-          errors={errors.lifetimeDays}
-          lock={lock(lifetime, "Lifetime")}
-          input={(props) => (
-            <Select
-              {...props}
-              className="max-w-56"
-              disabled={o.lifetime.locked}
-              value={o.lifetime.locked ? String(o.lifetime.days) : values.lifetime}
-              onChange={(e) => {
-                unfill("lifetime");
-                form.set("lifetime", e.target.value);
-              }}
-            >
-              {o.lifetime.locked ? (
-                <option value={o.lifetime.days}>{o.lifetime.days} days</option>
-              ) : (
-                <>
-                  <option value="">{`Organization default (${String(o.lifetime.days)} days)`}</option>
-                  {lifetimeChoices(org, values.lifetime).map((d) => (
-                    <option key={d} value={d}>
-                      {d} days
-                    </option>
-                  ))}
-                </>
-              )}
-            </Select>
-          )}
+        <RotationScheduleFields
+          className="border-t border-border pt-4"
+          saving={form.saving}
+          lifetime={{
+            ...lifetimeRow,
+            days: lifetimeRow.days ?? o.lifetime.days,
+            options: o.lifetime.locked
+              ? [{ value: String(o.lifetime.days), label: `${String(o.lifetime.days)} days` }]
+              : [
+                  { value: "", label: `Organization default (${String(o.lifetime.days)} days)` },
+                  ...lifetimeChoices(org, values.lifetime).map((d) => ({
+                    value: String(d),
+                    label: `${String(d)} days`,
+                  })),
+                ],
+            width: "max-w-64",
+          }}
+          headsUp={row(headsUp)}
+          threshold={row(threshold)}
+          deletionWarning={row(deletionWarning)}
         />
-        {days(
-          threshold,
-          "Rotation threshold (days)",
-          "How many days before the current client secret expires Lookout rotates it.",
-        )}
-        {days(
-          headsUp,
-          "Heads-up offset (days)",
-          "How many days before a managed client secret expires the Heads-up goes out.",
-        )}
-        {days(
-          deletionWarning,
-          "Deletion-warning offset (days)",
-          "How many days before a superseded client secret expires the Deletion warning goes out.",
-        )}
         {clearing.length > 0 && (
           <Callout
             tone="warning"
@@ -700,18 +685,6 @@ function TheirChange({
       <Time at={theirs.updatedAt} timeOnly />, after you opened them.
     </>
   );
-}
-
-/**
- * The Lifetimes the Team may choose: the Organization's allowed ones, and
- * one it chose before that the Organization no longer allows, so the form
- * shows what's saved, and says why it can't stay.
- */
-function lifetimeChoices(org: OrganizationDefaults, chosen: string): LifetimeDays[] {
-  const allowed = [...org.lifetime.allowedDays];
-  const n = Number(chosen) as LifetimeDays;
-  if (chosen !== "" && !allowed.includes(n)) allowed.push(n);
-  return allowed.sort((a, b) => a - b);
 }
 
 /**

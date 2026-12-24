@@ -1663,7 +1663,7 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
     await page.getByRole("link", { name: team }).click();
     await page.getByRole("tab", { name: "Defaults" }).click();
     const form = page.getByRole("form", { name: `Team defaults of ${team}` });
-    const threshold = form.getByLabel("Rotation threshold (days)");
+    const threshold = form.getByRole("textbox", { name: "Rotation" });
     await expect(threshold).toHaveAttribute("placeholder", "Organization default: 30");
     for (const theme of themes) {
       await page.emulateMedia({ colorScheme: theme });
@@ -1682,7 +1682,7 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
     await expect(
       page
         .getByRole("form", { name: `Team defaults of ${team}` })
-        .getByLabel("Rotation threshold (days)"),
+        .getByRole("textbox", { name: "Rotation" }),
     ).toHaveValue("21");
   });
 
@@ -1691,7 +1691,7 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
     await expect(details).toContainText("Rotation threshold21 days· Team default");
     await page.getByRole("button", { name: `Edit ${named}` }).click();
     const form = page.getByRole("form", { name: `Edit ${named}` });
-    await expect(form.getByLabel("Rotation threshold (days)")).toHaveValue("21");
+    await expect(form.getByRole("textbox", { name: "Rotation" })).toHaveValue("21");
     await expect(form).toContainText(`${team} Team default.`);
     await page.keyboard.press("Escape");
   });
@@ -1705,6 +1705,39 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
         `Changed the ${team} Team’s defaults: rotation threshold Organization default → 21 days`,
       ),
     ).toBeVisible();
+  });
+
+  await test.step("a link in the dialog goes back to the Team default, and saves", async () => {
+    await page.goto(bindingPath);
+    const edit = page.getByRole("button", { name: `Edit ${named}` });
+    const form = page.getByRole("form", { name: `Edit ${named}` });
+    const rotation = form.getByRole("textbox", { name: "Rotation" });
+    await edit.click();
+    await rotation.fill("25");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(details).toContainText("Rotation threshold25 days· this binding’s own");
+    await edit.click();
+    await form.getByRole("button", { name: `Use the ${team} Team default` }).click();
+    await expect(rotation).toHaveValue("21");
+    await expect(rotation).toBeFocused();
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(details).toContainText("Rotation threshold21 days· Team default");
+  });
+
+  await test.step("and one on the Team's Defaults tab, to the Organization default", async () => {
+    await orgTab(page, "Teams").click();
+    await page.getByRole("link", { name: team }).click();
+    await page.getByRole("tab", { name: "Defaults" }).click();
+    const form = page.getByRole("form", { name: `Team defaults of ${team}` });
+    await form.getByRole("button", { name: "Follow the Organization default" }).click();
+    await expect(form.getByRole("textbox", { name: "Rotation" })).toHaveValue("");
+    await form
+      .getByRole("region", { name: "Unsaved changes" })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(form.getByRole("status")).toHaveText("Saved 1 change.");
+    await page.goto(bindingPath);
+    await expect(details).toContainText("Rotation threshold30 days· Organization default");
   });
 });
 
@@ -1722,7 +1755,7 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
   await test.step("the binding sets its own rotation threshold", async () => {
     await page.getByRole("button", { name: `Edit ${named}` }).click();
     const form = page.getByRole("form", { name: `Edit ${named}` });
-    await form.getByLabel("Rotation threshold (days)").fill("25");
+    await form.getByRole("textbox", { name: "Rotation" }).fill("25");
     await form.getByRole("button", { name: "Save" }).click();
     await expect(page.getByRole("status").filter({ hasText: `Saved ${named}.` })).toBeVisible();
     await expect(details).toContainText("Rotation threshold25 days· this binding’s own");
@@ -1733,10 +1766,10 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
     await page.getByRole("link", { name: team }).click();
     await page.getByRole("tab", { name: "Defaults" }).click();
     const form = page.getByRole("form", { name: `Team defaults of ${team}` });
-    await form.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
+    await form.getByRole("checkbox", { name: "Lock the rotation" }).check();
     // A Lock holds the value in force until another is typed.
-    await expect(form.getByLabel("Rotation threshold (days)")).toHaveValue("30");
-    await form.getByLabel("Rotation threshold (days)").fill("21");
+    await expect(form.getByRole("textbox", { name: "Rotation" })).toHaveValue("30");
+    await form.getByRole("textbox", { name: "Rotation" }).fill("21");
     const clears = form.getByRole("list", { name: "Overrides the Lock clears" });
     await expect(clears).toHaveText(
       `rotation threshold 25 days on the Rotation binding ${named} of Contoso HR Portal`,
@@ -1752,7 +1785,7 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
       .click();
     await expect(form.getByRole("status")).toHaveText("Saved 2 changes.");
     await expect(clears).toBeHidden();
-    await expect(form.getByRole("checkbox", { name: "Lock the rotation threshold" })).toBeChecked();
+    await expect(form.getByRole("checkbox", { name: "Lock the rotation" })).toBeChecked();
   });
 
   await test.step("the binding uses it, and its dialog can't set another", async () => {
@@ -1760,8 +1793,8 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
     await expect(details).toContainText("Rotation threshold21 daysLocked by");
     await page.getByRole("button", { name: `Edit ${named}` }).click();
     const form = page.getByRole("form", { name: `Edit ${named}` });
-    await expect(form.getByLabel("Rotation threshold (days)")).toBeDisabled();
-    await expect(form.getByLabel("Rotation threshold (days)")).toHaveValue("21");
+    await expect(form.getByRole("textbox", { name: "Rotation" })).toBeDisabled();
+    await expect(form.getByRole("textbox", { name: "Rotation" })).toHaveValue("21");
     await expect(form.getByRole("link", { name: `${team} Team’s defaults` })).toBeVisible();
     await page.keyboard.press("Escape");
   });
@@ -1878,7 +1911,7 @@ test("an Organization Lock clears a binding's own value after listing it, and th
 
   // Avery gives the binding its own rotation threshold, 21 days...
   let form = await edit();
-  await form.getByLabel("Rotation threshold (days)").fill("21");
+  await form.getByRole("textbox", { name: "Rotation" }).fill("21");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status").filter({ hasText: `Saved ${named}.` })).toBeVisible();
   await expect(details).toContainText("Rotation threshold21 days· this binding’s own");
@@ -1915,11 +1948,11 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   // The dialog shows the Locked value, and the rest still saves.
   await page.goto(bindingPath);
   form = await edit();
-  const threshold = form.getByLabel("Rotation threshold (days)");
+  const threshold = form.getByRole("textbox", { name: "Rotation" });
   await expect(threshold).toBeDisabled();
   await expect(threshold).toHaveValue("30");
   await expect(form).toContainText("Locked by the Organization defaults.");
-  await form.getByLabel("Heads-up offset (days)").fill("45");
+  await form.getByRole("textbox", { name: "Heads-up email" }).fill("45");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status").filter({ hasText: `Saved ${named}.` })).toBeVisible();
   await expect(details).toContainText("Heads-up offset45 days· this binding’s own");

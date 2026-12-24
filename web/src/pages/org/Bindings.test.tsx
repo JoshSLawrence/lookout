@@ -21,6 +21,7 @@ import {
   testMeWithOrgs,
 } from "../../test/handlers";
 import { renderApp } from "../../test/render";
+import { scheduleShapes } from "../../test/schedule";
 import { server } from "../../test/server";
 
 const tenant: EntraTenant = {
@@ -286,23 +287,23 @@ describe("creating a Rotation binding", () => {
     // the app registration's, and nothing pre-fills the extra addresses.
     expect(field("Vault URI")).toHaveValue("https://contoso-payments.vault.azure.net/");
     expect(field("Key Vault secret name")).toHaveValue("contoso-payroll-api-client-secret");
-    expect(field("Heads-up offset (days)")).toHaveValue("40");
-    expect(field("Rotation threshold (days)")).toHaveValue("30");
+    expect(field("Heads-up email")).toHaveValue("40");
+    expect(field("Rotation")).toHaveValue("30");
     expect(field("Extra addresses")).toHaveValue("");
-    await userEvent.clear(field("Heads-up offset (days)"));
-    await userEvent.type(field("Heads-up offset (days)"), "45");
+    await userEvent.clear(field("Heads-up email"));
+    await userEvent.type(field("Heads-up email"), "45");
     await userEvent.type(field("Extra addresses"), "oncall@contoso.example");
 
     // Inline validation, with the same rules as the API.
-    await userEvent.clear(field("Rotation threshold (days)"));
-    await userEvent.type(field("Rotation threshold (days)"), "50");
+    await userEvent.clear(field("Rotation"));
+    await userEvent.type(field("Rotation"), "50");
     expect(form).toHaveTextContent(
       "must go out before the rotation: more than 50 days before expiry",
     );
     const submit = within(form).getByRole("button", { name: "Create and rotate" });
     expect(submit).toBeDisabled();
-    await userEvent.clear(field("Rotation threshold (days)"));
-    await userEvent.type(field("Rotation threshold (days)"), "30");
+    await userEvent.clear(field("Rotation"));
+    await userEvent.type(field("Rotation"), "30");
     await userEvent.clear(field("Key Vault secret name"));
     await userEvent.type(field("Key Vault secret name"), "bad_name");
     expect(form).toHaveTextContent("Use 1 to 127 letters, digits and hyphens");
@@ -357,19 +358,51 @@ describe("creating a Rotation binding", () => {
     const field = (name: string) => within(form).getByLabelText(name);
     const team = app.teamName ?? "";
 
-    expect(field("Rotation threshold (days)")).toHaveValue("21");
+    expect(field("Rotation")).toHaveValue("21");
     expect(field("Lifetime")).toHaveValue("365");
     expect(form).toHaveTextContent(`${team} Team default.`);
     // The Organization's, where the Team sets none.
-    expect(field("Heads-up offset (days)")).toHaveValue("40");
+    expect(field("Heads-up email")).toHaveValue("40");
+    expect(field("Heads-up email")).toHaveAccessibleDescription(
+      /a rotation is coming\. Organization default\./,
+    );
+    expect(scheduleShapes(form)).toMatchObject({
+      created: "hollow",
+      headsUp: "hollow",
+      rotation: "hollow",
+    });
 
-    await userEvent.clear(field("Deletion-warning offset (days)"));
-    await userEvent.type(field("Deletion-warning offset (days)"), "10");
+    await userEvent.clear(field("Deletion warning email"));
+    await userEvent.type(field("Deletion warning email"), "10");
     expect(form).toHaveTextContent("This binding’s own. The Organization default is 15 days.");
-    await userEvent.clear(field("Rotation threshold (days)"));
-    await userEvent.type(field("Rotation threshold (days)"), "25");
+    await userEvent.clear(field("Rotation"));
+    await userEvent.type(field("Rotation"), "25");
     expect(form).toHaveTextContent(`This binding’s own. The ${team} Team default is 21 days.`);
+    expect(scheduleShapes(form)).toMatchObject({
+      headsUp: "hollow",
+      rotation: "filled",
+      deletionWarning: "filled",
+    });
 
+    // Each link names the default it goes back to, and puts its value in the box.
+    const links = () => within(form).queryAllByRole("button", { name: /^Use the/ });
+    expect(links().map((b) => b.textContent)).toEqual([
+      `Use the ${team} Team default`,
+      "Use the Organization default",
+    ]);
+    await userEvent.click(links()[1] as HTMLElement);
+    expect(field("Deletion warning email")).toHaveValue("15");
+    expect(field("Deletion warning email")).toHaveFocus();
+    await userEvent.click(links()[0] as HTMLElement);
+    expect(field("Rotation")).toHaveValue("21");
+    expect(links()).toEqual([]);
+    expect(scheduleShapes(form)).toMatchObject({ rotation: "hollow", deletionWarning: "hollow" });
+
+    await userEvent.clear(field("Rotation"));
+    expect(field("Rotation")).toHaveAccessibleDescription(/Enter a whole number of days\./);
+    await userEvent.type(field("Rotation"), "25");
+    await userEvent.clear(field("Deletion warning email"));
+    await userEvent.type(field("Deletion warning email"), "10");
     await userEvent.type(field("Vault URI"), "https://contoso-payments.vault.azure.net/");
     await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
     await screen.findByRole("status");
@@ -403,9 +436,11 @@ describe("creating a Rotation binding", () => {
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
-    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    const threshold = within(form).getByLabelText("Rotation");
     expect(threshold).toBeDisabled();
     expect(threshold).toHaveValue("21");
+    expect(scheduleShapes(form)).toMatchObject({ rotation: "lock" });
+    expect(within(form).queryByRole("button", { name: /^Use the/ })).toBeNull();
     const link = within(form).getByRole("link", { name: `${app.teamName ?? ""} Team’s defaults` });
     expect(link).toHaveAttribute("href", `/o/contoso/teams/${app.teamId ?? ""}?tab=defaults`);
     expect(form).toHaveTextContent(`Locked by the ${app.teamName ?? ""} Team’s defaults.`);
@@ -455,7 +490,7 @@ describe("creating a Rotation binding", () => {
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
-    expect(within(form).getByLabelText("Rotation threshold (days)")).toBeDisabled();
+    expect(within(form).getByLabelText("Rotation")).toBeDisabled();
     expect(form).toHaveTextContent("Locked by the Organization defaults.");
     await userEvent.type(
       within(form).getByLabelText("Vault URI"),

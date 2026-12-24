@@ -75,6 +75,17 @@ export function sameLifetime(
   );
 }
 
+/**
+ * The Lifetimes a Team or a Rotation binding may choose: the Organization's
+ * allowed ones, and the one it has if that's no longer allowed, so that its
+ * form shows what's in force, and says why it can't stay.
+ */
+export function lifetimeChoices(d: RotationDefaults, chosen: string): number[] {
+  const choices = new Set<number>(d.lifetime.allowedDays);
+  if (chosen !== "") choices.add(Number(chosen));
+  return [...choices].sort((a, b) => a - b);
+}
+
 /** What an Entra tenant's app management policy says about client secrets. */
 export interface TenantPolicy {
   /**
@@ -580,21 +591,21 @@ export function validateTeamDefaults(
     [f.lifetime, "Lifetime", t.locked?.lifetimeDays, d.lifetime.locked, t.lifetimeDays],
     [
       f.threshold,
-      "rotation threshold",
+      "rotation",
       t.locked?.rotationThresholdDays,
       d.rotationThreshold.locked,
       t.rotationThresholdDays,
     ],
     [
       f.headsUp,
-      "heads-up offset",
+      "Heads-up email",
       t.locked?.headsUpOffsetDays,
       d.headsUpOffset.locked,
       t.headsUpOffsetDays,
     ],
     [
       f.deletionWarning,
-      "deletion-warning offset",
+      "Deletion warning email",
       t.locked?.deletionWarningOffsetDays,
       d.deletionWarningOffset.locked,
       t.deletionWarningOffsetDays,
