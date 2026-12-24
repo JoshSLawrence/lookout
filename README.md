@@ -188,19 +188,23 @@ explain, and when it already tried in that browser tab within the last
 minute, so it can't loop.
 
 Sign-in returns to the page it started from, such as a link to a Team, and
-otherwise lands in the Default Organization. The API keeps that page with the
-sign-in attempt in Postgres, and accepts only a path of the web app: one
-leading `/`, no `//`, backslash, scheme or control character, even
-percent-encoded, and nothing under `/api/`. It checks the path again when sign-in
-finishes. If sign-in fails, the sign-in page keeps it, so trying again
-still returns there. A page in an Organization the person isn't a member of
-says it wasn't found, as it would if they'd opened it signed in.
+otherwise lands in the Default Organization. Someone with no Organizations
+lands on their Account page, to accept an Invitation, or, as a Platform
+operator, on a page that links to the operator console, to create one. The API
+keeps the page to return to with the sign-in attempt in Postgres, and accepts
+only a path of the web app: one leading `/`, no `//`, backslash, scheme or
+control character, even percent-encoded, and nothing under `/api/`. It checks
+the path again when sign-in finishes. If sign-in fails, the sign-in page keeps
+it, so trying again still returns there. A page in an Organization the person
+isn't a member of says it wasn't found, as it would if they'd opened it signed
+in.
 
 In fake mode, sign-in opens a fake sign-in page that lists
 seeded identities instead: a Platform operator, someone whose Entra tenant
-isn't registered, someone from another Entra tenant to invite
-(`dana@fabrikam.example`), someone whose email claim copies Dana's address
-but whose UPN doesn't, and a personal Microsoft account.
+isn't registered, two people from another Entra tenant to invite
+(`dana@fabrikam.example` and `robin@fabrikam.example`), someone whose email
+claim copies Dana's address but whose UPN doesn't, and a personal Microsoft
+account.
 
 ### Organizations
 

@@ -71,6 +71,46 @@ test("an invitee signs in, accepts the Invitation and sees the Organization", as
   await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText("Accepted");
 });
 
+test("someone with no Organizations lands on their Account page, invited or not", async ({
+  page,
+  browser,
+}) => {
+  const org = unique("E2E Newcomer");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const invited = await page.request.post(`/api/v1/orgs/${org.slug}/invitations`, {
+    headers: await csrf(page),
+    data: { email: "robin@fabrikam.example", role: "member" },
+  });
+  expect(invited.status(), await invited.text()).toBe(201);
+
+  // Robin, not Dana: no test has Robin accept an Invitation, so they have no
+  // Organizations whichever tests ran before.
+  const context = await browser.newContext();
+  const robin = await context.newPage();
+  await signIn(robin, /Robin Newcomer/);
+  await expect(robin).toHaveURL(/\/account$/);
+  const me = (await (await robin.request.get("/api/v1/me")).json()) as { organizations: unknown[] };
+  expect(me.organizations).toEqual([]);
+
+  // Only this test's Invitation: another run's may be waiting too.
+  const decline = robin.getByRole("button", { name: `Decline the Invitation to ${org.name}` });
+  await expect(
+    robin.getByRole("button", { name: `Accept the Invitation to ${org.name}` }),
+  ).toBeVisible();
+  await decline.click();
+  await expect(decline).toHaveCount(0);
+
+  // The home page still goes there, in place, so Back doesn't return to it.
+  await robin.goto("/sign-in?signedOut=true");
+  await robin.goto("/");
+  await expect(robin).toHaveURL(/\/account$/);
+  await expect(robin.getByRole("heading", { level: 1, name: "Robin Newcomer" })).toBeVisible();
+  await robin.goBack();
+  await expect(robin).toHaveURL(/\/sign-in\?signedOut=true$/);
+  await context.close();
+});
+
 test("an Invitation's role is chosen, can be changed, and is what the invitee gets", async ({
   page,
   browser,
