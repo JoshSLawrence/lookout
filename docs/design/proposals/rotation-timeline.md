@@ -203,6 +203,7 @@ Where the build differs from the sections above, or settles something they left 
 
 - **A point out of order is let back from where it is**, a day at a time, and no further out: its limits take in the value it has. In the mockup it jumps to the nearest day in order. Where its neighbours leave it no day at all, they don't hold it, as in the mockup.
 - **Points nearer than 44px to each other** share the space between them, so that a press goes to the nearer one, even where they overlap. In the mockup the later one covers its neighbour.
+- **A neighbour with no number holds nothing**, such as one whose box is empty on the Organization defaults: it has no point, so a point can be moved past where it was. Once it has a number again, whichever is out of order is red.
 - **A press without a move changes nothing**, even on a hollow point, or on one whose value is off the scale and so drawn at its start.
 - **The scale can shrink as well as grow** when a drag ends or a key is pressed, as it does when a typed number is finished.
 - **Only the points are sliders**, with the names on the line hidden from screen readers. As a row's box and its point have the same name, tests find the box as a `textbox`.

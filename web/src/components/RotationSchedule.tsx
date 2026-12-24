@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEven
 
 import { limitsOf, placeNames, scaleFor, type ScheduleDays } from "../rotationSchedule";
 import { useWidth } from "../useWidth";
-import { cx } from "./ui";
+import { cx, notASetting } from "./ui";
 
 /** One value of the schedule, which has a point on the line. */
 export interface SchedulePoint {
@@ -240,6 +240,9 @@ export function RotationSchedule({
       },
     };
   };
+  const release = (e: PointerEvent) => {
+    if (grab?.pointerId === e.pointerId) setGrab(null);
+  };
   // Where each can be pressed: no further than halfway to the next one that
   // moves, so that where two overlap, a press goes to the nearer.
   const movable = points.filter(({ move }) => move).sort((a, b) => a.at - b.at);
@@ -258,6 +261,8 @@ export function RotationSchedule({
     <div className="pt-1 pb-4">
       <div
         ref={ref}
+        // Its row's box is the setting: Save names that, and gives it focus.
+        {...notASetting}
         className="relative select-none"
         style={{ height: `calc(${String(LINE + 10)}px + ${String(rows * NAME_ROW)}rem)` }}
       >
@@ -308,9 +313,10 @@ export function RotationSchedule({
               key={key}
               {...slider(point)}
               // On every point, as one that's held may stop being a slider.
-              onLostPointerCapture={(e) => {
-                if (grab?.pointerId === e.pointerId) setGrab(null);
-              }}
+              // Both, as a press right after a release can take the capture
+              // before it's said to be lost.
+              onPointerUp={release}
+              onLostPointerCapture={release}
               data-point={key}
               data-shape={locked ? "lock" : inherited ? "hollow" : "filled"}
               className={cx(

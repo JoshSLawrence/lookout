@@ -1919,6 +1919,19 @@ describe("Organization defaults' one save bar", () => {
       );
     });
 
+    it("gives focus to the box of a number out of order, not to its point on the line", async () => {
+      useDefaults();
+      useOverview();
+      renderApp("/o/contoso/defaults");
+      await changeThreshold("50");
+      await userEvent.click(overview());
+      await userEvent.click(within(dialog()).getByRole("button", { name: "Save and leave" }));
+      await waitFor(() => {
+        expect(screen.getByRole("textbox", { name: "Heads-up email" })).toHaveFocus();
+      });
+      expect(screen.getByRole("slider", { name: "Heads-up email" })).toBeInvalid();
+    });
+
     it("stays, and the bar says why, when Save and leave fails", async () => {
       useDefaults();
       useOverview();
