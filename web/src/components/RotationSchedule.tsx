@@ -100,12 +100,12 @@ function inDays(n: number): string {
  * The life of one client secret as a line of five points, in time order:
  * Created, Heads-up email, Rotates, Deletion warning and Expires, each with
  * its days under it, then how long applications have to pick up the new
- * one (docs/design/proposals/rotation-timeline.md §3). Both client secrets
+ * one (docs/design/direction.md §3, Rotation schedule). Both client secrets
  * work where the line is in the accent. Where the line can't hold the whole
  * Lifetime, a break after Created says days are left out.
  *
  * With a Grace period, the last point is Deleted, right of a small dot that
- * stays at expiry (§4). The days between are dotted, at a scale of their
+ * stays at expiry. The days between are dotted, at a scale of their
  * own, and while they can be changed there's room for the most there can be.
  *
  * A point with a `move` is a slider, dragged by itself or moved with keys, a
