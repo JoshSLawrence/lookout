@@ -5,7 +5,7 @@ SELECT * FROM organization_defaults WHERE organization_id = $1;
 -- name: UpsertOrganizationDefaults :exec
 INSERT INTO organization_defaults (
     organization_id,
-    lifetime_days, lifetime_locked, allowed_lifetime_days,
+    lifetime_days, lifetime_locked, max_lifetime_days,
     rotation_threshold_days, rotation_threshold_locked,
     heads_up_offset_days, heads_up_offset_locked,
     deletion_warning_offset_days, deletion_warning_offset_locked,
@@ -14,7 +14,7 @@ INSERT INTO organization_defaults (
 ON CONFLICT (organization_id) DO UPDATE SET
     lifetime_days = EXCLUDED.lifetime_days,
     lifetime_locked = EXCLUDED.lifetime_locked,
-    allowed_lifetime_days = EXCLUDED.allowed_lifetime_days,
+    max_lifetime_days = EXCLUDED.max_lifetime_days,
     rotation_threshold_days = EXCLUDED.rotation_threshold_days,
     rotation_threshold_locked = EXCLUDED.rotation_threshold_locked,
     heads_up_offset_days = EXCLUDED.heads_up_offset_days,

@@ -273,7 +273,7 @@ test("an Organization admin changes and locks the Organization defaults", async 
   await orgTab(page, "Defaults").click();
 
   const defaults = page.getByRole("form", { name: "Organization defaults" });
-  const threshold = page.getByRole("textbox", { name: "Rotation" });
+  const threshold = page.getByRole("textbox", { name: /^Rotation/ });
   const headsUp = page.getByRole("textbox", { name: "Heads-up email" });
   // There's no Save until something changes.
   const save = defaults.getByRole("button", { name: "Save" });

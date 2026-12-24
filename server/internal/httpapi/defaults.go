@@ -92,16 +92,12 @@ func validationFailed(code string, v rotationpolicy.Violations) api.ValidationFa
 }
 
 func defaultsJSON(d tenancy.OrganizationDefaults) api.OrganizationDefaults {
-	allowed := make([]api.LifetimeDays, len(d.Lifetime.AllowedDays))
-	for i, x := range d.Lifetime.AllowedDays {
-		allowed[i] = api.LifetimeDays(x)
-	}
 	offsets := d.UnmanagedExpiryWarningOffsets.Days
 	if offsets == nil {
 		offsets = []int{}
 	}
 	return api.OrganizationDefaults{
-		Lifetime:                      api.LifetimeDefault{Days: api.LifetimeDays(d.Lifetime.Days), Locked: d.Lifetime.Locked, AllowedDays: allowed},
+		Lifetime:                      api.LifetimeDefault(d.Lifetime),
 		RotationThreshold:             api.DaysDefault(d.RotationThreshold),
 		HeadsUpOffset:                 api.DaysDefault(d.HeadsUpOffset),
 		DeletionWarningOffset:         api.DaysDefault(d.DeletionWarningOffset),
@@ -112,17 +108,13 @@ func defaultsJSON(d tenancy.OrganizationDefaults) api.OrganizationDefaults {
 }
 
 func defaultsFromJSON(b api.OrganizationDefaults) tenancy.OrganizationDefaults {
-	allowed := make([]int, len(b.Lifetime.AllowedDays))
-	for i, x := range b.Lifetime.AllowedDays {
-		allowed[i] = int(x)
-	}
 	offsets := b.UnmanagedExpiryWarningOffsets.Days
 	if offsets == nil {
 		offsets = []int{}
 	}
 	return tenancy.OrganizationDefaults{
 		Defaults: rotationpolicy.Defaults{
-			Lifetime:                      rotationpolicy.LifetimeDefault{Days: int(b.Lifetime.Days), Locked: b.Lifetime.Locked, AllowedDays: allowed},
+			Lifetime:                      rotationpolicy.LifetimeDefault(b.Lifetime),
 			RotationThreshold:             rotationpolicy.DaysDefault(b.RotationThreshold),
 			HeadsUpOffset:                 rotationpolicy.DaysDefault(b.HeadsUpOffset),
 			DeletionWarningOffset:         rotationpolicy.DaysDefault(b.DeletionWarningOffset),

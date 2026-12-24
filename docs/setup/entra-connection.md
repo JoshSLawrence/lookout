@@ -77,9 +77,9 @@ every app registration, so it can't sync the tenant and says so.
 Lookout can read the tenant's default app management policy. When the policy
 sets a `passwordLifetime`, Lookout shows it with the Entra tenant, and the
 client secrets Lookout creates must not outlive it. Lookout refuses a change
-to the default Lifetime if it, or any Lifetime it lets a Rotation binding
-choose, is longer, and warns about saved Lifetimes the policy has since
-tightened below. Without the permission, Lookout shows the limit as unknown
+to the default Lifetime if it, or the longest Lifetime a Team or Rotation
+binding may choose, is longer, and warns about saved Lifetimes the policy has
+since tightened below. Without the permission, Lookout shows the limit as unknown
 and can't check it. A tenant that doesn't offer the policy, as Graph may
 answer for an Azure AD B2C tenant, shows it as not offered, which no
 permission changes.

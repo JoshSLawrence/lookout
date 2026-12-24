@@ -52,7 +52,7 @@ All pairs below were checked with the WCAG 2.x formula; every text-on-background
 
 Notes:
 
-- `--accent` is a cold-sea blue-teal with white text in both themes. In dark it's a deep fill rather than a bright one with dark text, so a column of `Claim` buttons sits quietly in a table; `--accent-hover` is a step lighter there, and still 4.6:1 with white. Every scheme's dark primary is a deep fill with white text, except Sundown's (§2.5).
+- `--accent` is a cold-sea blue-teal with white text in both themes. In dark it's a deep fill rather than a bright one with dark text, so a column of `Claim` buttons sits quietly in a table; `--accent-hover` is a step lighter there, and still 4.6:1 with white. Every scheme's dark primary is a deep fill with white text, except Sundown's and Abyss's, which are pale fills with dark text (§2.5).
 - The brand mark keeps its own colours (`--mark-sky-1`, `--mark-sky-2`, `--mark-sun`, `--mark-ink`, and `--mark-edge` for its outline), only for the mark. In dark mode they're a step darker and softer, so the tile doesn't glow.
 - Red is reserved for "expires in < 7 days", a Many severity, destructive actions and errors. Amber for "< 30 days", a Some severity, pending, superseded-awaiting-cleanup. Green, the success tone, for Managed/Active/Sent and a None severity, and as an outline for Partially managed: the accent is a blue-teal, so green is free for "all good". Violet-blue for Lookout's own connections, apart from the accent. Grey for Unmanaged and counts. Red, amber and green are tuned to stay apart for colour-blind readers, and each still has its dot or icon and its word.
 - A severity figure (a stat card's number, icon and bar, §3) uses `--success-soft-fg`, `--warning-soft-fg` or `--danger-soft-fg` straight on `--surface`, with no soft fill. On `--surface` / `--surface-2` (hover) they are 6.6 / 5.8 (success), 6.1 / 5.4 (warning) and 10.6 / 9.4 (danger) in light, and 10.9 / 9.9, 11.7 / 10.6 and 8.4 / 7.6 in dark; the bar against its `--surface-3` track is 4.9:1 or better.
@@ -104,7 +104,7 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 
 ### 2.5 Colour schemes
 
-A colour scheme is a set of values for every colour token of §2.1, the mark's among them, in light and in dark. The shadows of §2.4 are shared. Light and dark stay the theme's: a scheme has both. Tidewater is the default; Evergreen, Dusk and Sundown are the others. Each person chooses one for their browser, on the Account page (§5). Each scheme gives the mark its own colours (§7), which the page's mark and the browser tab's favicon follow. In the code a colour scheme is a **palette**, since "theme" already means System, Light or Dark: `web/src/palettes.ts` lists them, and `data-palette` on `<html>` applies one. Emails, the app icons (`apple-touch-icon.png`, `icon-192.png`), the PNG favicon and the manifest's `theme_color` stay Tidewater's in every scheme.
+A colour scheme is a set of values for every colour token of §2.1, the mark's among them, in light and in dark. The shadows of §2.4 are shared. Light and dark stay the theme's: a scheme has both. Tidewater is the default; Evergreen, Dusk, Sundown and Abyss are the others. Each person chooses one for their browser, on the Account page (§5). Each scheme gives the mark its own colours (§7), which the page's mark and the browser tab's favicon follow. In the code a colour scheme is a **palette**, since "theme" already means System, Light or Dark: `web/src/palettes.ts` lists them, and `data-palette` on `<html>` applies one. Emails, the app icons (`apple-touch-icon.png`, `icon-192.png`), the PNG favicon and the manifest's `theme_color` stay Tidewater's in every scheme.
 
 - **Tidewater** is `index.css`'s own three blocks, whose values are §2.1's and §2.4's. Each block also answers to `[data-palette="tidewater"]`, so a part of the page, such as the picker's preview, can show Tidewater while another scheme is chosen.
 - **Each other scheme** is a file, `web/src/palettes/<id>.css`, imported by `index.css`, with three blocks: `:root[data-palette="<id>"], [data-palette="<id>"]` for light, and for each dark block (`@media (prefers-color-scheme: dark)` and a stored Dark choice) the dark block's selector with `[data-palette="<id>"]` on `<html>` and on an element inside it. Each is more specific than the default's block it replaces, so the order of the files doesn't matter. A scheme sets every token in every block, even where its value is Tidewater's: one it left out would come from whichever of Tidewater's blocks matched. It sets nothing else: not the shadows, and not `color-scheme`, which is the theme's.
@@ -204,7 +204,7 @@ The sky after the sun has gone: lavender-tinted neutrals in light and indigo in 
 
 #### Sundown
 
-Warm stone and a low sun: warm stone neutrals and a low-sun orange in light. Its dark theme has a character of its own: coloured twilight-blue surfaces, and a soft apricot primary, a pale fill with dark text, where the other schemes' dark primary is a deep fill with white text. Its red is a rose red, kept apart from the orange and the apricot for colour-blind readers. Its lowest text pair is `link` on `danger-soft` in light, 4.90:1.
+Warm stone and a low sun: warm stone neutrals and a low-sun orange in light. Its dark theme has a character of its own: coloured twilight-blue surfaces, and a soft apricot primary, a pale fill with dark text, where every other scheme's dark primary but Abyss's is a deep fill with white text. Its red is a rose red, kept apart from the orange and the apricot for colour-blind readers. Its lowest text pair is `link` on `danger-soft` in light, 4.90:1.
 
 | Token | Light | Dark |
 |---|---|---|
@@ -242,6 +242,47 @@ Warm stone and a low sun: warm stone neutrals and a low-sun orange in light. Its
 | `--mark-sun` | `#fcd34d` | `#fde0a6` |
 | `--mark-ink` | `#3b1a35` | `#0d1430` |
 | `--mark-edge` | `rgba(59,26,53,.12)` | `rgba(238,240,248,.2)` |
+
+#### Abyss
+
+Sea foam and fathomless black: neutral greys with no tint, on white in light and on true black in dark. The primary is near-black with white text in light and near-white with dark text in dark, so it's told from a status by having no hue at all. Slate is only in the links, the focus ring and the mark's sky. In dark a card is a near-black step above the page, and the hairline draws its edge more than the fill does. Info is a muted violet, apart from the slate links. Its lowest text pair is `success-soft-fg` on `success-soft` in light, 5.22:1.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg` | `#fafafa` | `#000000` |
+| `--surface` | `#ffffff` | `#090909` |
+| `--surface-2` | `#f4f4f4` | `#121212` |
+| `--surface-3` | `#e8e8e8` | `#242424` |
+| `--border` | `#e3e3e3` | `#262626` |
+| `--border-strong` | `#cecece` | `#383838` |
+| `--fg` | `#111111` | `#f5f5f5` |
+| `--fg-2` | `#484848` | `#b8b8b8` |
+| `--fg-3` | `#656565` | `#939393` |
+| `--accent` | `#171717` | `#ededed` |
+| `--accent-fg` | `#ffffff` | `#101010` |
+| `--accent-hover` | `#343434` | `#d6d6d6` |
+| `--accent-soft` | `#ececec` | `#222222` |
+| `--accent-soft-fg` | `#111111` | `#fafafa` |
+| `--link` | `#23566d` | `#b3ddf2` |
+| `--ring` | `#487184` | `#cadce6` |
+| `--danger` | `#ae242d` | `#f48888` |
+| `--danger-fg` | `#ffffff` | `#1f0707` |
+| `--danger-soft` | `#ffebeb` | `#2b1215` |
+| `--danger-soft-fg` | `#981c25` | `#ff948e` |
+| `--warning-soft` | `#fff3d7` | `#271d0d` |
+| `--warning-soft-fg` | `#8a5700` | `#efc378` |
+| `--success-soft` | `#e1f5eb` | `#0e241b` |
+| `--success-soft-fg` | `#21714f` | `#86d6aa` |
+| `--info-soft` | `#ecebf8` | `#1b1930` |
+| `--info-soft-fg` | `#4b4590` | `#bdb7f0` |
+| `--neutral-soft` | `#efefef` | `#202020` |
+| `--neutral-soft-fg` | `#444444` | `#c3c3c3` |
+| `--scrim` | `rgba(17,17,17,.45)` | `rgba(0,0,0,.6)` |
+| `--mark-sky-1` | `#607f8d` | `#34454e` |
+| `--mark-sky-2` | `#cde0df` | `#b0cbcc` |
+| `--mark-sun` | `#fff0c6` | `#ffedc3` |
+| `--mark-ink` | `#101619` | `#080c0f` |
+| `--mark-edge` | `rgba(16,22,25,.14)` | `rgba(255,255,255,.22)` |
 
 ## 3. Component patterns
 
@@ -355,19 +396,22 @@ A table that pages, and has a row action that means the same on every row, lets 
 
 `Field` = label (12px/500) + control + optional help (12px `--fg-3`) + error (12px danger). Controls are 34px, `--surface`, `--border-strong`, focus = `--ring` border + 3px 25% ring. Selects are styled (custom chevron, `appearance: none`), with `color-scheme` set so native popups match the theme. Settings forms group into cards, with one save bar for the page or tab (Saving settings). `Locked` checkboxes align in a fixed column beside the control.
 
-A settings form's rows are `Setting` (`DaysSetting` for a number typed as text): label, control, help, errors, warnings, and the Locked column, which keeps its width on a row with no Lock, so the controls line up. A form with no Locks at all, a Rotation binding's, leaves the column out (`lockColumn={false}`). A number whose unit isn't in its label has it beside it (`unit`, 13px `--fg-2`, part of its description), in a 76px box: `30` days before expiry. In a card whose body is a `@container/settings`, narrower than 420px, the Locked box goes under its setting instead. A value the level above Locks, such as an Organization default on a Team's Defaults tab, shows its value disabled, with a 12px lock and who Locks it in its help ("Locked by the Organization defaults. Every Team uses 60 days."), and no Locked box. A blank value that follows the level above says what that is, in its placeholder ("Organization default: 30") or its first option ("Organization default (180 days)"). Ticking Locked on a blank value fills in the value in force, as a Lock needs one to hold. Ticking a Lock that clears what's set below lists those before saving, in a warning `Callout` under the rows: "Locking clears 2 overrides:", one a line, five at most and then "and 59 more" (Counts that stand for a list), then what follows and that the audit log keeps them. A setting whose control is a group, such as a `radiogroup`, is a `Setting` with `group`: its label names the group by `aria-labelledby`. A Team's Defaults tab starts with one, "Key Vault for new Rotation bindings", the `VaultPicker` with a first row "No default" and its Locked box; locking it shows an info `Callout` under it counting the bindings on other vaults, which the Lock leaves where they are ("3 Rotation bindings write to another vault."). A Team member sees it first in the list of values: "Payments production" then `· Team default` or a 12px lock and "Locked by this Team", or "None: whoever creates a binding chooses."
+A settings form's rows are `Setting` (`DaysSetting` for a number typed as text): label, control, help, errors, warnings, and the Locked column, which keeps its width on a row with no Lock, so the controls line up. A form with no Locks at all, a Rotation binding's, leaves the column out (`lockColumn={false}`). A number whose unit isn't in its label has it beside it (`unit`, 13px `--fg-2`, part of its description), in a 76px box: `30` days before expiry. In a card whose body is a `@container/settings`, narrower than 420px, the Locked box goes under its setting instead. A value the level above Locks, such as an Organization default on a Team's Defaults tab, shows its value disabled, with a 12px lock and who Locks it in its help ("Locked by the Organization defaults. Every Team uses 60 days."), and no Locked box. A blank value that follows the level above says what that is, in its placeholder ("Organization default: 30"). Ticking Locked on a blank value fills in the value in force, as a Lock needs one to hold. Ticking a Lock that clears what's set below lists those before saving, in a warning `Callout` under the rows: "Locking clears 2 overrides:", one a line, five at most and then "and 59 more" (Counts that stand for a list), then what follows and that the audit log keeps them. A setting that belongs to another is `nested` in it, under its errors, in a `--surface-2` box with its own label, help and errors: the longest Lifetime a Team or Rotation binding may choose, in the Lifetime's row on the Organization defaults. A setting whose control is a group, such as a `radiogroup`, is a `Setting` with `group`: its label names the group by `aria-labelledby`. A Team's Defaults tab starts with one, "Key Vault for new Rotation bindings", the `VaultPicker` with a first row "No default" and its Locked box; locking it shows an info `Callout` under it counting the bindings on other vaults, which the Lock leaves where they are ("3 Rotation bindings write to another vault."). A Team member sees it first in the list of values: "Payments production" then `· Team default` or a 12px lock and "Locked by this Team", or "None: whoever creates a binding chooses."
 
 **Where a value comes from** (`ValueSource`, `RotationValueList`): a Rotation binding's, or a Team's, four values, with the rotation schedule's names and in its order: Lifetime, Heads-up email, Rotation, Deletion warning email. Each is its days (`--fg`), "180 days" for the Lifetime and "30 days before expiry" for the others, then `· Team default`, `· Organization default` or `· this binding’s own` (`--fg-3`), or a 12px lock and who Locks it ("Locked by the Organization", "Locked by Payments", "Locked by this Team"). A binding's page lists them in its Details; a Team member sees a Team's on its Defaults tab, where each goes under its name when the list is narrower than 520px. In a binding's dialog, a line under each row's help says the same: "Payments Team default.", "Organization default." or "This binding’s own. The Organization default is 15 days."; a Locked one has, in place of its help, a 12px lock and "Locked by the Organization defaults.", or "Locked by the Payments Team’s defaults.", whose "Payments Team’s defaults" links to the Team's Defaults tab for those who may change them.
 
-**Rotation schedule** (`RotationSchedule`, [the proposal](proposals/rotation-timeline.md)): the life of one managed client secret as one line, above the rows that set it, in time order. Organization defaults (the card "Rotation schedule"), a Team's Defaults tab (in "Rotation bindings", after the Key Vault) and a Rotation binding's create and edit dialogs (between two rules) share it, line and rows, as `RotationScheduleFields`: the line, then Lifetime, Heads-up email, Rotation and Deletion warning email, each number followed by "days before expiry". A Team member sees the line above the Team's list of values.
+**Rotation schedule** (`RotationSchedule`, [the proposal](proposals/rotation-timeline.md)): the life of one managed client secret as one line, above the rows that set it, in time order. Organization defaults (the card "Rotation schedule"), a Team's Defaults tab (in "Rotation bindings", after the Key Vault) and a Rotation binding's create and edit dialogs (between two rules) share it, line and rows, as `RotationScheduleFields`: the line, then Lifetime, in "days", and Heads-up email, Rotation and Deletion warning email, in "days before expiry". A Team member sees the line above the Team's list of values.
 
 - **The line** is 3px, `--border-strong`, and `--accent` from the rotation to expiry, while both client secrets work. Its five points are circles, 14px at any text size, with a 3px `--surface` ring: Created and Expires `--fg`, Heads-up email and Deletion warning `--fg-3`, Rotates `--accent`. Each has its name (12px/600 `--fg`) and its days (12px `--fg-2`) under it: "Rotates", "30 days"; the first "Created", "lasts 180 days"; the last "Expires", "deleted that day". One sentence under it says how long applications have to pick up the new client secret.
-- **The scale** is the last 60, 90, 180, 365 or 730 days: the smallest that holds the largest value with a fifth to spare, and never more than the Lifetime. While it's less, a break, two short slanted strokes, follows Created. It's fitted when the page loads and when a number is finished, not while it's typed. If a press on something else finishes the number, the press gets its click first, so nothing moves from under the pointer.
+- **The Lifetime's box** has quick picks after it, `xs` secondary buttons in a group "Common Lifetimes": 90, 180, 365 and 730, up to the longest the Organization allows. Pressing one does what typing it does. A Lifetime Locked above has none.
+- **The scale** is the last 60, 90, 180, 365 or 730 days: the smallest that holds the largest value with a fifth to spare, and never more than the Lifetime. While it's less, a break, two short slanted strokes, follows Created. It's fitted when the page loads, when a number is finished, not while it's typed, and when a drag ends, not under a moving point. If a press on something else finishes the number, the press gets its click first, so nothing moves from under the pointer. While the Lifetime is typed, or isn't 7 to 730 days, the line stays as drawn for the last one that was, and Created says the number typed.
 - **States:** a value set at this level is a filled point; one that follows the level above is hollow, a 2.5px ring in the same colour. A Locked value is a 16px lock in its point's place: in its point's colour when this level Locks it, `--fg-2` when a level above does. One that can't be saved, such as a Heads-up email after the rotation, has its point and name in `--danger`, and its row says why. While a box has no number, there's no point.
 - **Names** share one row. One moves down a row only when it would cover its neighbour, and may sit up to 12px off its point if that saves a row. Each is centred on its point, but the first and last, which start and end with the line. Under 440px "Heads-up email" shortens to "Heads-up" and the first point's days lose "lasts".
-- **Motion:** points and names move to a new value in 180ms, and not as the page is resized.
+- **Moving a point:** in a form, Heads-up email, Rotation and Deletion warning email are dragged, or moved with keys, unless a level above Locks them. It does what typing the number does, so nothing saves until the form does. A point stops a day short of its neighbours, 1 day before expiry, and a day under the Lifetime; one already out of order can only be moved back. It takes a drag only on itself, a 44px target, less where the next point that moves is nearer (each has its half of the space between), so a finger scrolls the page from anywhere else and a press on the line does nothing. Hovered or held, it has a second ring, 3px `--accent-soft`, and a grab cursor. Created and Expires don't move.
+- **Keys:** each point that moves is a `slider` named by its row, with its value in words ("40 days before expiry, Organization default"). Left and Right move it the way they point, a day at a time; Up and Down add and take a day; Page Up and Page Down a week; Home and End go to its limits, left and right.
+- **Motion:** points and names move to a new value in 180ms, and not during a drag or as the page is resized.
 - **Going back to a default:** a row whose value is set at this level has a 13px link after its unit, on a line of its own where there's no room: "Follow the Organization default" on a Team, "Use the Payments Team default" on a binding, or "Use the Organization default" where that's what it would follow. It does what clearing the box, or typing the default, does, and nothing saves until the form does. It goes once pressed, so focus goes to the box. A row Locked at any level has none, as a Lock holds a value. For a screen reader its name ends with its row's: "Follow the Organization default for the rotation".
-- It can't be moved or focused, and is hidden from screen readers, as its rows say the same, in words: what a value follows, whether it's the binding's own, and who Locks it. Its sentence isn't.
+- All of it but the sliders and its sentence is hidden from screen readers, as its rows say the same, in words: what a value follows, whether it's the binding's own, and who Locks it. Where it only shows, as to a Team member, no point moves or takes focus.
 
 **Several numbers in one setting**, as Expiry warning emails under Unmanaged client secrets, are a `Setting` with `group`: a 76px box for each in one row, then the unit once. Each box is named by its place ("Expiry warning email 2"), and an empty one is none. Never a list typed into one box.
 

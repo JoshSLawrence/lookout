@@ -964,8 +964,8 @@ export interface paths {
          *     defaults do, or the request answers 422 with a violation for each
          *     rule broken, naming the fields of `own`:
          *
-         *     - The Lifetime is one of the Organization's allowed Lifetimes
-         *       (`lifetime_max`, `lifetime_not_offered`, `lifetime_not_allowed`).
+         *     - The Lifetime is 7 to 730 days (`lifetime_range`), and no longer
+         *       than the longest the Organization allows (`lifetime_not_allowed`).
          *     - rotation threshold < Lifetime, rotation threshold < heads-up
          *       offset < Lifetime, and deletion-warning offset < rotation
          *       threshold (`threshold_below_lifetime`, `heads_up_above_threshold`,
@@ -1274,8 +1274,7 @@ export interface paths {
          *     the sync interval. The values must satisfy these rules, or the request answers 422 with a
          *     violation for each rule broken, and nothing changes:
          *
-         *     - The Lifetime is one of 90, 180, 365, 545 or 730 days, and never
-         *       more than 730 (`lifetime_max`, `lifetime_not_offered`).
+         *     - The Lifetime is 7 to 730 days (`lifetime_range`).
          *     - rotation threshold < Lifetime (`threshold_below_lifetime`).
          *     - rotation threshold < heads-up offset < Lifetime
          *       (`heads_up_above_threshold`, `heads_up_below_lifetime`).
@@ -1285,12 +1284,13 @@ export interface paths {
          *       (`days_positive`).
          *     - Expiry warning offsets are 1 to 730 days, each once
          *       (`unmanaged_offset_range`, `unmanaged_offset_duplicate`).
-         *     - The allowed Lifetimes are Lifetimes Lookout offers, each once
-         *       (`allowed_lifetimes_invalid`). Unless the Lifetime is Locked, they
-         *       include the default (`allowed_lifetimes_exclude_default`).
-         *     - If the Lifetime changes (its `days`, `locked` or `allowedDays`),
+         *     - The longest Lifetime a Team or a Rotation binding may choose,
+         *       `lifetime.maxDays`, is 7 to 730 days (`max_lifetime_range`).
+         *       Unless the Lifetime is Locked, it's at least the default
+         *       (`max_lifetime_below_default`).
+         *     - If the Lifetime changes (its `days`, `locked` or `maxDays`),
          *       neither its `days` (`lifetime_policy_cap`) nor, unless it's
-         *       Locked, any allowed Lifetime (`allowed_lifetimes_policy_cap`) is
+         *       Locked, its `maxDays` (`max_lifetime_policy_cap`) is
          *       longer than the `passwordLifetime` policy of any of the
          *       Organization's Entra tenants. Each violation names the Entra
          *       tenant, and suggests Lifetimes within the strictest policy.
@@ -4671,22 +4671,19 @@ export interface components {
         /**
          * @description The rule broken. `lifetime_policy_cap` (the Lifetime is over an
          *     Entra tenant's passwordLifetime policy) applies to Organization
-         *     defaults and Rotation bindings; `allowed_lifetimes_policy_cap` (an
-         *     allowed Lifetime is over an Entra tenant's passwordLifetime policy)
-         *     to Organization defaults only. `lifetime_not_allowed` (a Lifetime
-         *     the Organization doesn't allow) applies to Rotation bindings and
+         *     defaults and Rotation bindings; `max_lifetime_policy_cap` (the
+         *     longest Lifetime allowed is over an Entra tenant's passwordLifetime
+         *     policy) to Organization defaults only. `lifetime_not_allowed` (a
+         *     Lifetime longer than the Organization allows) applies to Rotation bindings and
          *     Team defaults, and `locked` (an override of a Locked Organization
          *     default, or of a Locked Team default) to Rotation bindings.
          *     `lock_needs_value` (a Team Locks a value it doesn't set) applies to
          *     Team defaults only.
          * @enum {string}
          */
-        ViolationRule: "lifetime_max" | "lifetime_not_offered" | "lifetime_not_allowed" | "lifetime_policy_cap" | "allowed_lifetimes_policy_cap" | "allowed_lifetimes_invalid" | "allowed_lifetimes_exclude_default" | "days_positive" | "threshold_below_lifetime" | "heads_up_above_threshold" | "heads_up_below_lifetime" | "deletion_warning_below_threshold" | "unmanaged_offset_range" | "unmanaged_offset_duplicate" | "locked" | "lock_needs_value";
-        /**
-         * @description A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
-         * @enum {integer}
-         */
-        LifetimeDays: 90 | 180 | 365 | 545 | 730;
+        ViolationRule: "lifetime_range" | "lifetime_not_allowed" | "lifetime_policy_cap" | "max_lifetime_range" | "max_lifetime_below_default" | "max_lifetime_policy_cap" | "days_positive" | "threshold_below_lifetime" | "heads_up_above_threshold" | "heads_up_below_lifetime" | "deletion_warning_below_threshold" | "unmanaged_offset_range" | "unmanaged_offset_duplicate" | "locked" | "lock_needs_value";
+        /** @description A Lifetime, in days. It's never more than 730 (24 months). */
+        LifetimeDays: number;
         /** @description A number of days. */
         DefaultDays: number;
         /**
@@ -5190,25 +5187,19 @@ export interface components {
         };
         /**
          * @description How long a new client secret stays valid. Locked, every Rotation
-         *     binding uses `days`. Unlocked, a Rotation binding may choose any of
-         *     `allowedDays`.
+         *     binding uses `days`. Unlocked, a Team or a Rotation binding may
+         *     choose its own, up to `maxDays`.
          * @example {
          *       "days": 180,
          *       "locked": false,
-         *       "allowedDays": [
-         *         90,
-         *         180,
-         *         365,
-         *         545,
-         *         730
-         *       ]
+         *       "maxDays": 730
          *     }
          */
         LifetimeDefault: {
             days: components["schemas"]["LifetimeDays"];
             locked: boolean;
-            /** @description The Lifetimes a Rotation binding may choose while the Lifetime isn't Locked. They include `days`. Ignored while it's Locked. */
-            allowedDays: components["schemas"]["LifetimeDays"][];
+            /** @description The longest Lifetime a Team or a Rotation binding may choose, in days. It's at least `days`, except while the Lifetime is Locked, when it isn't used. */
+            maxDays: number;
         };
         /** @description A number of days before a managed client secret expires, and whether it's Locked. */
         DaysDefault: {
@@ -6733,7 +6724,7 @@ export interface components {
          *     Locked value never comes back here.
          */
         BindingOverrides: {
-            /** @description The Lifetime, one of the Organization's allowed Lifetimes. */
+            /** @description The Lifetime, no longer than the Organization allows (`lifetime.maxDays` of its defaults). */
             lifetimeDays?: number | null;
             rotationThresholdDays?: number | null;
             headsUpOffsetDays?: number | null;
@@ -6751,7 +6742,7 @@ export interface components {
          *     missing follows the Organization default.
          */
         TeamDefaultValues: {
-            /** @description The Lifetime, one of the Organization's allowed Lifetimes. */
+            /** @description The Lifetime, no longer than the Organization allows (`lifetime.maxDays` of its defaults). */
             lifetimeDays?: number | null;
             rotationThresholdDays?: number | null;
             headsUpOffsetDays?: number | null;

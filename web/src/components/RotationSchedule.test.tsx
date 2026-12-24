@@ -1,8 +1,11 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { scheduleColour, scheduleShapes } from "../test/schedule";
 import { RotationSchedule } from "./RotationSchedule";
+import { RotationScheduleFields } from "./RotationScheduleFields";
 
 // jsdom lays nothing out: the line is 720px wide here, which leaves 658px
 // after the first point and the break.
@@ -85,5 +88,56 @@ describe("RotationSchedule", () => {
     const { container } = render(<RotationSchedule {...defaults} />);
     expect(container.querySelector("[tabindex], button, [role]")).toBeNull();
     expect(container.querySelector("[data-point]")?.closest("[aria-hidden]")).not.toBeNull();
+  });
+});
+
+/** A form whose Heads-up email follows the Organization, which Locks its Deletion warning. */
+function Form() {
+  const [headsUp, setHeadsUp] = useState("");
+  const [rotation, setRotation] = useState("30");
+  const setsNothing = () => undefined;
+  return (
+    <RotationScheduleFields
+      saving={false}
+      lifetime={{ value: "180", days: 180, longest: 365, onChange: setsNothing }}
+      headsUp={{
+        value: headsUp,
+        days: headsUp === "" ? 40 : Number(headsUp),
+        inherited: headsUp === "" && "Organization default",
+        onChange: setHeadsUp,
+      }}
+      threshold={{ value: rotation, days: Number(rotation), onChange: setRotation }}
+      deletionWarning={{ value: "15", days: 15, lockedAbove: "Locked.", onChange: setsNothing }}
+    />
+  );
+}
+
+describe("RotationScheduleFields", () => {
+  it("moves a point with keys, as typing its number does, and stops it a day short of the next", async () => {
+    render(<Form />);
+    const headsUp = screen.getByRole("slider", { name: "Heads-up email" });
+    expect(headsUp).toHaveAttribute(
+      "aria-valuetext",
+      "40 days before expiry, Organization default",
+    );
+    headsUp.focus();
+
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("textbox", { name: "Heads-up email" })).toHaveValue("41");
+    expect(headsUp).toHaveAttribute("aria-valuetext", "41 days before expiry");
+    await userEvent.keyboard("{ArrowDown}{PageUp}");
+    expect(headsUp).toHaveAttribute("aria-valuenow", "47");
+
+    await userEvent.keyboard("{End}{ArrowRight}");
+    expect(headsUp).toHaveAttribute("aria-valuenow", "31");
+    expect(headsUp).toHaveFocus();
+  });
+
+  it("has no slider for a point Locked from above, nor for Created and Expires", () => {
+    render(<Form />);
+    expect(screen.getAllByRole("slider").map((el) => el.getAttribute("aria-label"))).toEqual([
+      "Heads-up email",
+      "Rotation",
+    ]);
   });
 });

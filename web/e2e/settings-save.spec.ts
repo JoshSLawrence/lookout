@@ -35,7 +35,7 @@ async function openDefaults(page: Page) {
   await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
   await orgTab(page, "Defaults").click();
   const form = page.getByRole("form", { name: "Organization defaults" });
-  await expect(form.getByRole("textbox", { name: "Rotation" })).toHaveValue("30");
+  await expect(form.getByRole("textbox", { name: /^Rotation/ })).toHaveValue("30");
   await expect(form.getByRole("combobox", { name: "Organization time zone" })).toHaveValue("UTC");
   return { org, form, path: `/o/${org.slug}/defaults`, ...parts(page) };
 }
@@ -44,7 +44,7 @@ async function openDefaults(page: Page) {
 function parts(page: Page) {
   const form = page.getByRole("form", { name: "Organization defaults" });
   return {
-    threshold: form.getByRole("textbox", { name: "Rotation" }),
+    threshold: form.getByRole("textbox", { name: /^Rotation/ }),
     timeZone: form.getByRole("combobox", { name: "Organization time zone" }),
     handling: form.getByRole("combobox", { name: "Orphan handling" }),
     bar: form.getByRole("region", { name: "Unsaved changes" }),
@@ -108,6 +108,56 @@ test("nothing is sent until Save, which sends every change at once", async ({ pa
   await expect(timeZone).toHaveValue("Europe/London");
   await expect(handling).toHaveValue("report_only");
   await expect(form.getByRole("region", { name: "Unsaved changes" })).toHaveCount(0);
+});
+
+test("dragging a point of the Rotation schedule changes its number, and Save saves it", async ({
+  page,
+}) => {
+  const { form, threshold, bar, status } = await openDefaults(page);
+  const point = form.getByRole("slider", { name: "Rotation" });
+  const middle = async () => {
+    const box = await point.boundingBox();
+    if (!box) throw new Error("The point isn't shown.");
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+
+  await test.step("a drag stops a day short of the next point, and nothing is sent until Save", async () => {
+    const writes = recordWrites(page);
+    const from = await middle();
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    // Past the Deletion warning, 15 days before expiry.
+    await page.mouse.move(from.x + 400, from.y + 30, { steps: 8 });
+    await expect(threshold).toHaveValue("16");
+    await page.mouse.up();
+    await expect(bar).toContainText("1 unsaved change");
+    expect(writes).toEqual([]);
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(status).toContainText("Saved");
+    await page.reload();
+    await expect(threshold).toHaveValue("16");
+  });
+
+  await test.step("a finger drags it on a phone, and the page doesn't scroll", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await point.scrollIntoViewIfNeeded();
+    const from = await middle();
+    const scrolled = await page.evaluate(() => scrollY);
+    const client = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) =>
+      client.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: type === "touchEnd" ? [] : [{ x: from.x + x, y: from.y + y }],
+      });
+    await touch("touchStart");
+    // Up as well, which would scroll the page from anywhere else.
+    for (const step of [1, 2, 3, 4, 5]) await touch("touchMove", -8 * step, -20 * step);
+    await touch("touchEnd");
+    // 40px is about 9 days here.
+    expect(Number(await threshold.inputValue())).toBeGreaterThan(20);
+    await expect(bar).toContainText("1 unsaved change");
+    expect(await page.evaluate(() => scrollY)).toBe(scrolled);
+  });
 });
 
 test("Discard puts every setting back without asking, and a setting put back isn't a change", async ({
@@ -1029,7 +1079,7 @@ async function openTeamDefaults(page: Page) {
     teamId: teamPath.split("/").at(-1) ?? "",
     form,
     threshold: form.getByRole("textbox", { name: "Rotation" }),
-    lifetime: form.getByRole("combobox", { name: /^Lifetime/ }),
+    lifetime: form.getByRole("textbox", { name: /^Lifetime/ }),
     deletion: form.getByRole("textbox", { name: /^Deletion warning email/ }),
     lockLifetime: form.getByRole("checkbox", { name: /^Lock the Lifetime/ }),
     bar: form.getByRole("region", { name: "Unsaved changes" }),
@@ -1050,7 +1100,7 @@ test.describe("a Team's Defaults tab", () => {
     await expect(form.getByRole("button", { name: /^Save/ })).toHaveCount(0);
 
     await threshold.fill("25");
-    await lifetime.selectOption("365");
+    await lifetime.fill("365");
     await lockLifetime.check();
     await expect(bar).toContainText("3 unsaved changes");
     await bar.getByRole("button", { name: "Discard" }).click();
@@ -1060,7 +1110,8 @@ test.describe("a Team's Defaults tab", () => {
     expect(writes).toEqual([]);
 
     await threshold.fill("25");
-    await lifetime.selectOption("365");
+    // Any whole number of days will do.
+    await lifetime.fill("227");
     await deletion.fill("10");
     await lockLifetime.check();
     await expect(bar).toContainText("4 unsaved changes");
@@ -1074,7 +1125,7 @@ test.describe("a Team's Defaults tab", () => {
     // Saved, a reload asks nothing, and shows them.
     await page.reload();
     await expect(threshold).toHaveValue("25");
-    await expect(lifetime).toHaveValue("365");
+    await expect(lifetime).toHaveValue("227");
     await expect(deletion).toHaveValue("10");
     await expect(lockLifetime).toBeChecked();
     await expect(form).toContainText("Last changed by Avery Operator");
@@ -1159,7 +1210,7 @@ test.describe("a Team's Defaults tab", () => {
         },
       });
     });
-    await lifetime.selectOption("365");
+    await lifetime.fill("365");
     await bar.getByRole("button", { name: "Save" }).click();
     const alert = bar.getByRole("alert");
     await expect(alert).toHaveText("1 setting needs fixing before this can save.Lifetime");
@@ -1233,7 +1284,7 @@ test.describe("a Team's Defaults tab", () => {
       },
     );
     expect(put.ok(), await put.text()).toBe(true);
-    await lifetime.selectOption("365");
+    await lifetime.fill("365");
     await bar.getByRole("button", { name: "Save" }).click();
     await expect(bar.getByRole("alert")).toHaveText(
       /^Avery Operator changed the Team defaults at \d{1,2}:\d{2}.*, after you opened them\.Your 1 change wasn’t saved\. Discard yours to see theirs, then change what you still need\.$/,

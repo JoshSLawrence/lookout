@@ -1238,7 +1238,7 @@ const orgRoleName: Record<Role, string> = {
 
 /** What each role lets the invitee do, under its name in the Invite dialog. */
 const roleHelp: Record<Role, string> = {
-  member: "Sees its app registrations and Teams, and can be added to Teams.",
+  member: "Sees its app registrations and Teams, and can create Teams or ask to join them.",
   admin:
     "Also manages its members, Entra tenants, Key Vaults, defaults and mail configuration, and can act as a Team owner of any Team.",
 };

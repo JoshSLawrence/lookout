@@ -1821,13 +1821,24 @@ function Settings() {
             onChange={() => undefined}
           />
           <DaysSetting
-            label="Lifetime (days)"
-            help="How long each new client secret stays valid."
-            value="200"
-            errors={[
-              "200 days isn’t a Lifetime Lookout offers. Choose 90, 180, 365, 545 or 730 days.",
-            ]}
+            label="Lifetime"
+            unit="days"
+            help="How long a new client secret stays valid, from the day it’s created: 7 to 730 days."
+            value="731"
+            errors={["A Lifetime must be 7 to 730 days. Choose 730 days or less."]}
             warnings={["A saved value an Entra tenant’s policy has since tightened below."]}
+            nested={
+              <div className="mt-2 rounded-md bg-surface-2 px-3 py-2.5">
+                <DaysSetting
+                  label="A setting that belongs to it"
+                  unit="days"
+                  lockColumn={false}
+                  help="Under its errors, in a box."
+                  value="365"
+                  onChange={() => undefined}
+                />
+              </div>
+            }
             onChange={() => undefined}
           />
         </Card>
@@ -1852,7 +1863,7 @@ function RotationSchedules() {
   return (
     <Section
       title="Rotation schedule"
-      description="RotationScheduleFields: the life of one client secret as a line, over the rows that set it. Type a number, and its point follows. RotationSchedule is the line alone. A hollow point follows the level above, a filled one is set here, and a Locked one is a lock, grey if the level above Locks it."
+      description="RotationScheduleFields: the life of one client secret as a line, over the rows that set it. Type a number, and its point follows, or drag the point. RotationSchedule is the line alone. A hollow point follows the level above, a filled one is set here, and a Locked one is a lock, grey if the level above Locks it."
     >
       <Card title="As a Team sets it" className="max-w-3xl" bodyClassName="@container/settings">
         <TeamScheduleDemo />
@@ -1934,7 +1945,7 @@ function TeamScheduleDemo() {
     value,
     onChange,
     days: value === "" ? organization : daysIn(value),
-    inherited: value === "",
+    inherited: value === "" && "Organization default",
     errors: value !== "" && daysIn(value) === null ? ["Enter a whole number of days."] : [],
     source: `Organization default: ${String(organization)}.`,
     placeholder: `Organization default: ${String(organization)}`,
@@ -1953,12 +1964,7 @@ function TeamScheduleDemo() {
       saving={false}
       lifetime={{
         ...row(lifetime, setLifetime, 180, [false, () => undefined]),
-        days: daysIn(lifetime) ?? 180,
-        options: [
-          { value: "", label: "Organization default (180 days)" },
-          { value: "365", label: "365 days" },
-        ],
-        width: "max-w-64",
+        longest: 730,
       }}
       headsUp={row(headsUp, setHeadsUp, 40, [headsUpLocked, setHeadsUpLocked])}
       threshold={row(rotation, setRotation, 30, [rotationLocked, setRotationLocked])}
@@ -1987,7 +1993,7 @@ function BindingScheduleDemo() {
     value,
     onChange,
     days: daysIn(value),
-    inherited: daysIn(value) === base,
+    inherited: daysIn(value) === base && whose,
     errors: daysIn(value) === null ? ["Enter a whole number of days."] : [],
     source: (
       <span className="block">
@@ -2009,11 +2015,7 @@ function BindingScheduleDemo() {
       lockColumn={false}
       lifetime={{
         ...row(lifetime, setLifetime, 180, "Organization default"),
-        days: Number(lifetime),
-        options: [
-          { value: "180", label: "180 days" },
-          { value: "365", label: "365 days" },
-        ],
+        longest: 365,
       }}
       headsUp={row(headsUp, setHeadsUp, 40, "Organization default")}
       threshold={row(rotation, setRotation, 21, "Payments Team default")}

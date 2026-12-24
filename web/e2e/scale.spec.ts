@@ -155,13 +155,8 @@ test.beforeAll(async ({ browser }, testInfo) => {
   });
 
   // 64 Teams that set their own Lifetime, 6 of them Locked.
-  const defaults = await api<{ lifetime: { days: number; allowedDays: number[] } }>(
-    "GET",
-    `${o}/defaults`,
-  );
-  const other =
-    defaults.lifetime.allowedDays.find((d) => d !== defaults.lifetime.days) ??
-    defaults.lifetime.days;
+  const defaults = await api<{ lifetime: { days: number } }>("GET", `${o}/defaults`);
+  const other = defaults.lifetime.days === 90 ? 180 : 90;
   for (let i = 1; i <= 64; i++) {
     const t = await api<{ id: string }>("POST", `${o}/teams`, {
       name: `Payments Platform ${String(i).padStart(2, "0")} Operations`,

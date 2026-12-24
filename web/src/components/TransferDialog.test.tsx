@@ -123,9 +123,12 @@ describe("TransferDialog", () => {
     const table = within(dialog).getByRole("table", { name: "Rotation bindings that move" });
     expect(within(table).getByText("Not shared with Operations")).toBeInTheDocument();
     expect(within(table).getByText("Failing")).toBeInTheDocument();
+    expect(within(table).getByRole("term")).toHaveTextContent("Heads-up email");
     const changes = within(table).getByRole("definition");
-    expect(changes).toHaveTextContent("21 days · Locked by Operations");
-    expect(changes).toHaveTextContent("was 14 days · this binding’s own, which is cleared");
+    expect(changes).toHaveTextContent("21 days before expiry · Locked by Operations");
+    expect(changes).toHaveTextContent(
+      "was 14 days before expiry · this binding’s own, which is cleared",
+    );
 
     await waitFor(() => {
       expect(transfer).toBeEnabled();
@@ -329,7 +332,7 @@ describe("AcceptTransferDialog", () => {
     ).toHaveTextContent("Take it from the Payments Team for the Operations Team?");
     const table = within(dialog).getByRole("table", { name: "Rotation bindings that move" });
     expect(within(table).getByRole("definition")).toHaveTextContent(
-      "21 days · Locked by Operations",
+      "21 days before expiry · Locked by Operations",
     );
     const accept = within(dialog).getByRole("button", { name: "Accept" });
     await waitFor(() => {

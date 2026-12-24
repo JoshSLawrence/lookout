@@ -48,7 +48,6 @@ import { describeExpiry, plural } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import {
   layer,
-  lifetimeChoices,
   resolveTeam,
   type Overrides,
   type TeamDefaults,
@@ -1571,7 +1570,7 @@ function BindingForm({
     return {
       value,
       days: typed,
-      inherited: follows,
+      inherited: follows && whose,
       lockedAbove: lockedBy(base),
       errors: errors[field],
       source: (
@@ -1765,7 +1764,6 @@ function BindingForm({
     </span>
   ) : undefined;
   const label = binding ? `Edit ${bindingLabel(binding)}` : "Create a Rotation binding";
-  const lifetimeRow = row("lifetime", "lifetimeDays");
 
   if (nowhere) {
     return (
@@ -1878,12 +1876,8 @@ function BindingForm({
         saving={save.isPending}
         lockColumn={false}
         lifetime={{
-          ...lifetimeRow,
-          days: lifetimeRow.days ?? inherited.lifetimeDays.days,
-          options: (org.lifetime.locked
-            ? [org.lifetime.days]
-            : lifetimeChoices(defaults, days.lifetime)
-          ).map((d) => ({ value: String(d), label: `${String(d)} days` })),
+          ...row("lifetime", "lifetimeDays"),
+          longest: defaults.lifetime.maxDays,
         }}
         headsUp={row("headsUp", "headsUpOffsetDays")}
         threshold={row("threshold", "rotationThresholdDays")}

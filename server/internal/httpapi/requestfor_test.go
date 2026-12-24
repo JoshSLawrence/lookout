@@ -812,7 +812,7 @@ func bindingPathOf(app api.AppRegistration, b api.RotationBinding) string {
 func matrixDefaults() api.OrganizationDefaults {
 	// Valid, and within the fake Entra tenants' passwordLifetime policy.
 	d := builtinDefaults()
-	d.Lifetime.AllowedDays = []api.LifetimeDays{90, 180, 365}
+	d.Lifetime.MaxDays = 365
 	d.RotationThreshold = api.DaysDefault{Days: 21}
 	return d
 }

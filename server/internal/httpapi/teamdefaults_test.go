@@ -185,9 +185,13 @@ func TestTeamRotationDefaults(t *testing.T) {
 		e.Violations[0].Field != "headsUpOffsetDays" || e.Violations[0].Rule != api.HeadsUpAboveThreshold {
 		t.Errorf("422 = %+v", e)
 	}
-	res = o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(200)})
+	longest := builtinDefaults()
+	longest.Lifetime.MaxDays = 200
+	wantStatus(t, h.setDefaults(o.avery, "contoso", longest), http.StatusOK)
+	res = o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(201)})
 	wantStatus(t, res, http.StatusUnprocessableEntity)
-	if e := decode[api.ValidationError](t, res); len(e.Violations) != 1 || e.Violations[0].Rule != api.LifetimeNotOffered {
+	if e := decode[api.ValidationError](t, res); len(e.Violations) != 1 || e.Violations[0].Rule != api.LifetimeNotAllowed ||
+		!strings.Contains(e.Violations[0].Message, "Choose 200 days or less.") {
 		t.Errorf("422 = %+v", e)
 	}
 	if v := h.teamDefaultsVersion(o.payments.Id); v != 2 {

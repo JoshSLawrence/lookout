@@ -42,6 +42,7 @@ export function Setting({
   changed,
   input,
   children,
+  nested,
 }: {
   label: string;
   help: ReactNode;
@@ -63,7 +64,10 @@ export function Setting({
    */
   group?: boolean;
   input: (props: SettingInputProps) => ReactNode;
+  /** Under the help, such as a note about the value. */
   children?: ReactNode;
+  /** A setting that belongs to this one, under its errors. */
+  nested?: ReactNode;
 }) {
   const id = useId();
   const labelClass = "text-xs font-medium text-fg-2";
@@ -115,6 +119,7 @@ export function Setting({
             </p>
           ))}
         </div>
+        {nested}
       </div>
       {/* Level with the input: under the label's 16px line and 4px gap. */}
       {lockColumn && (
@@ -181,6 +186,8 @@ export function DaysSetting({
   lockColumn?: boolean;
   /** Under the help, such as a note about the value. */
   children?: ReactNode;
+  /** A setting that belongs to this one, under its errors. */
+  nested?: ReactNode;
 }) {
   return (
     <Setting

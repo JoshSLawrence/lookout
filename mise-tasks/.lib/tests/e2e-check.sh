@@ -140,7 +140,8 @@ shard_args() {
 }
 shard_args "components.spec.ts's shard, components and components-visual, needs no stack" yes \
   --project=components --project=components-visual '/components\.spec\.ts$'
-shard_args "only components needs none either" yes --project=components '/a\.spec\.ts$'
+shard_args "components-a11y.spec.ts's, only components, needs none either" yes \
+  --project=components '/components-a11y\.spec\.ts$'
 shard_args "a shard with chromium too needs the stack" no \
   --project=components --project=chromium '/a\.spec\.ts$'
 shard_args "so does one with visual, or scale" no --project=visual --project=scale '/a\.spec\.ts$'

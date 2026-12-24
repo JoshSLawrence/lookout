@@ -779,7 +779,7 @@ var isolationEndpoints = []isolationEndpoint{
 		// policy, and different from the target's, sync interval included,
 		// so a write would show.
 		d := builtinDefaults()
-		d.Lifetime.AllowedDays = []api.LifetimeDays{90, 180, 365}
+		d.Lifetime.MaxDays = 365
 		d.RotationThreshold = api.DaysDefault{Days: 21, Locked: true}
 		d.SyncIntervalSeconds = 45
 		return d
@@ -788,7 +788,7 @@ var isolationEndpoints = []isolationEndpoint{
 		// refuse are checked against the attacker's own Entra tenants, and
 		// a refusal names none of the target's (the leak check).
 		d := builtinDefaults()
-		d.Lifetime = api.LifetimeDefault{Days: 730, AllowedDays: []api.LifetimeDays{730}}
+		d.Lifetime = api.LifetimeDefault{Days: 730, MaxDays: 730}
 		d.RotationThreshold = api.DaysDefault{Days: 22}
 		return []attack{{path: "/api/v1/orgs/" + from.slug + "/defaults", body: d}}
 	}),

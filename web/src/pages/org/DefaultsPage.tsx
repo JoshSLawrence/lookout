@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
+import { Lock } from "lucide-react";
 import { useEffect } from "react";
 
 import {
@@ -7,6 +8,7 @@ import {
   type EntraTenant,
   type OrganizationDefaults,
   type OrphanHandling,
+  type RotationValues,
 } from "../../api/client";
 import {
   entraTenantsQuery,
@@ -23,11 +25,9 @@ import { LockClears, PolicyCapMessage, TeamsSetTheirOwn } from "../../components
 import { RotationScheduleFields, type ScheduleRow } from "../../components/RotationScheduleFields";
 import {
   Card,
-  ChangedMark,
   DaysSetting,
   ErrorAlert,
   Input,
-  NotSavedText,
   PageHeader,
   Select,
   Setting,
@@ -39,15 +39,14 @@ import {
   useSettingsForm,
 } from "../../components/ui";
 import {
-  ALLOWED_LIFETIMES_FIELD,
-  LIFETIMES,
+  MAX_LIFETIME_DAYS,
+  MAX_LIFETIME_FIELD,
   MAX_OFFSET_DAYS,
   POLICY_CAP_RULES,
   UNMANAGED_OFFSETS_FIELD,
   policyCaps,
   sameLifetime,
   validateDefaults,
-  type LifetimeDays,
   type PolicyCap,
   type TenantPolicy,
 } from "../../rotationPolicy";
@@ -90,7 +89,7 @@ function Defaults({ orgSlug }: { orgSlug: string }) {
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="Organization defaults"
-        description="These apply to every Rotation binding that doesn’t set its own, where its Team doesn’t either. Lock one and every Rotation binding uses it. The Lifetime, and the Lifetimes a Rotation binding may choose, must meet the passwordLifetime policy of each of the Organization’s Entra tenants, where Lookout knows it."
+        description="These apply to every Rotation binding that doesn’t set its own, where its Team doesn’t either. Lock one and every Rotation binding uses it. The Lifetime, and the longest a Team or Rotation binding may choose, must meet the passwordLifetime policy of each of the Organization’s Entra tenants, where Lookout knows it."
       />
       {defaults.isPending && <FormSkeleton />}
       <ErrorAlert error={defaults.error} />
@@ -134,9 +133,10 @@ function policiesOf(tenants: EntraTenant[]): TenantPolicy[] {
 
 /** What the person has typed. Numbers stay text until they're checked. */
 type Draft = {
-  lifetimeDays: LifetimeDays;
+  lifetime: string;
   lifetimeLocked: boolean;
-  allowedDays: LifetimeDays[];
+  /** The longest a Team or a Rotation binding may choose. */
+  maxLifetime: string;
   threshold: string;
   thresholdLocked: boolean;
   headsUp: string;
@@ -156,9 +156,9 @@ function draftOf(d: OrganizationDefaults): Draft {
   const offsets = d.unmanagedExpiryWarningOffsets.days.map(String);
   while (offsets.length < EXPIRY_WARNING_BOXES) offsets.push("");
   return {
-    lifetimeDays: d.lifetime.days,
+    lifetime: String(d.lifetime.days),
     lifetimeLocked: d.lifetime.locked,
-    allowedDays: d.lifetime.allowedDays,
+    maxLifetime: String(d.lifetime.maxDays),
     threshold: String(d.rotationThreshold.days),
     thresholdLocked: d.rotationThreshold.locked,
     headsUp: String(d.headsUpOffset.days),
@@ -218,6 +218,8 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
     errors[field] = [notANumber];
     return 0;
   };
+  const lifetime = days("lifetime.days", d.lifetime);
+  const maxLifetime = days(MAX_LIFETIME_FIELD, d.maxLifetime);
   const threshold = days("rotationThreshold.days", d.threshold);
   const headsUp = days("headsUpOffset.days", d.headsUp);
   const deletionWarning = days("deletionWarningOffset.days", d.deletionWarning);
@@ -237,7 +239,7 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
   return {
     errors,
     defaults: {
-      lifetime: { days: d.lifetimeDays, locked: d.lifetimeLocked, allowedDays: d.allowedDays },
+      lifetime: { days: lifetime, locked: d.lifetimeLocked, maxDays: maxLifetime },
       rotationThreshold: { days: threshold, locked: d.thresholdLocked },
       headsUpOffset: { days: headsUp, locked: d.headsUpLocked },
       deletionWarningOffset: { days: deletionWarning, locked: d.deletionWarningLocked },
@@ -257,9 +259,9 @@ type Values = Draft & {
 };
 
 const DEFAULTS_KEYS = [
-  "lifetimeDays",
+  "lifetime",
   "lifetimeLocked",
-  "allowedDays",
+  "maxLifetime",
   "threshold",
   "thresholdLocked",
   "headsUp",
@@ -384,6 +386,8 @@ function DefaultsForm({
     invalid: (values) => Object.keys(check(values, saved, policies).errors).length > 0,
     // What's typed as text is compared as the numbers it is.
     sameValue: {
+      lifetime: sameNumber,
+      maxLifetime: sameNumber,
       threshold: sameNumber,
       headsUp: sameNumber,
       deletionWarning: sameNumber,
@@ -436,33 +440,33 @@ function DefaultsForm({
   const clearingTeams = (overrides.data?.teamDefaults ?? []).filter((t) => locking.has(t.field));
   // Each unlocked default names the Teams that set their own value of it,
   // beside its value as saved.
-  const savedDays: Record<string, number> = {
+  const savedDays: Record<keyof RotationValues, number> = {
     lifetimeDays: saved.lifetime.days,
     rotationThresholdDays: saved.rotationThreshold.days,
     headsUpOffsetDays: saved.headsUpOffset.days,
     deletionWarningOffsetDays: saved.deletionWarningOffset.days,
   };
-  const teamsOwn = (field: string, locked: boolean) =>
+  const teamsOwn = (field: keyof RotationValues, locked: boolean) =>
     !locked && (
       <TeamsSetTheirOwn
         orgSlug={orgSlug}
         field={field}
-        defaultDays={savedDays[field] ?? 0}
+        defaultDays={savedDays[field]}
         teams={(overrides.data?.teamDefaults ?? []).filter((t) => t.field === field)}
       />
     );
 
   /** One of the Rotation schedule's numbers: the default's field, and its overrides'. */
   const daysRow = (
-    key: "headsUp" | "threshold" | "deletionWarning",
-    lockKey: "headsUpLocked" | "thresholdLocked" | "deletionWarningLocked",
+    key: "lifetime" | "headsUp" | "threshold" | "deletionWarning",
+    lockKey: "lifetimeLocked" | "headsUpLocked" | "thresholdLocked" | "deletionWarningLocked",
     field: string,
-    overridden: string,
+    overridden: keyof RotationValues,
   ): ScheduleRow => ({
     value: draft[key],
     days: wholeNumber.test(draft[key].trim()) ? Number(draft[key].trim()) : null,
     changed: changed(key),
-    errors: errors[field],
+    errors: errors[field]?.map(rich),
     onChange: (days) => {
       form.set(key, days);
     },
@@ -475,6 +479,19 @@ function DefaultsForm({
     },
     children: teamsOwn(overridden, draft[lockKey]),
   });
+
+  /** The warnings about the Lifetime, or about the longest, as saved. */
+  const policyWarnings = (field: string) =>
+    lifetimeWarnings
+      .filter((cap) => cap.field === field)
+      .map((cap) => (
+        <PolicyCapMessage
+          key={cap.message}
+          cap={cap}
+          after={`Until then, Rotation bindings in ${cap.entraTenants.length === 1 ? "that Entra tenant" : "those Entra tenants"} can’t use the longer Lifetimes.`}
+        />
+      ));
+  const lifetimeRow = daysRow("lifetime", "lifetimeLocked", "lifetime.days", "lifetimeDays");
 
   return (
     <SettingsForm form={form} label="Organization defaults" className="max-w-3xl">
@@ -489,75 +506,48 @@ function DefaultsForm({
             <RotationScheduleFields
               saving={form.saving}
               lifetime={{
-                value: String(draft.lifetimeDays),
-                days: draft.lifetimeDays,
-                options: LIFETIMES.map((days) => ({
-                  value: String(days),
-                  label: `${String(days)} days`,
-                })),
-                changed: changed("lifetimeDays"),
-                errors: [
-                  ...(errors["lifetime.days"] ?? []),
-                  ...(errors[ALLOWED_LIFETIMES_FIELD] ?? []),
-                ].map(rich),
-                // The allowed Lifetimes' errors aren't about the point.
-                invalid: errors["lifetime.days"] !== undefined,
-                warnings: lifetimeWarnings.map((cap) => (
-                  <PolicyCapMessage
-                    key={cap.message}
-                    cap={cap}
-                    after={`Until then, Rotation bindings in ${cap.entraTenants.length === 1 ? "that Entra tenant" : "those Entra tenants"} can’t use the longer Lifetimes.`}
-                  />
-                )),
-                onChange: (days) => {
-                  form.set("lifetimeDays", Number(days) as LifetimeDays);
-                },
+                ...lifetimeRow,
+                longest: MAX_LIFETIME_DAYS,
+                warnings: policyWarnings("lifetime.days"),
                 lock: {
                   locked: draft.lifetimeLocked,
                   changed: changed("lifetimeLocked"),
-                  onChange: (lifetimeLocked) => {
-                    form.set("lifetimeLocked", lifetimeLocked);
+                  onChange: (locked) => {
+                    form.set("lifetimeLocked", locked);
+                    // It can't be changed while the Lifetime is Locked, so a
+                    // number that can't be saved mustn't be left in it.
+                    if (locked) form.set("maxLifetime", String(saved.lifetime.maxDays));
                   },
                 },
-                children: (
-                  <>
-                    {teamsOwn("lifetimeDays", draft.lifetimeLocked)}
-                    <fieldset className="mt-2 rounded-md bg-surface-2 px-3 py-2.5">
-                      <legend className="float-left w-full text-xs font-medium text-fg-2">
-                        <ChangedMark changed={changed("allowedDays")} />
-                        Lifetimes a Rotation binding may choose
-                        <NotSavedText changed={changed("allowedDays")} />
-                      </legend>
-                      <p className="clear-left pt-0.5 text-xs text-fg-3">
-                        {draft.lifetimeLocked
-                          ? "Ignored while the Lifetime is Locked: every Rotation binding uses the default."
-                          : "Include the default. Lock the Lifetime instead to allow only the default."}
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
-                        {LIFETIMES.map((days) => (
-                          <label
-                            key={days}
-                            className="flex cursor-pointer items-center gap-1.5 text-[13.5px] text-fg"
-                          >
-                            <input
-                              type="checkbox"
-                              className="size-4 cursor-pointer accent-accent"
-                              checked={draft.allowedDays.includes(days)}
-                              onChange={(e) => {
-                                form.set(
-                                  "allowedDays",
-                                  e.target.checked
-                                    ? [...draft.allowedDays, days].sort((a, b) => a - b)
-                                    : draft.allowedDays.filter((x) => x !== days),
-                                );
-                              }}
-                            />
-                            {days} days
-                          </label>
-                        ))}
-                      </div>
-                    </fieldset>
-                  </>
+                nested: (
+                  <div className="mt-2 rounded-md bg-surface-2 px-3 py-2.5">
+                    <DaysSetting
+                      label="Longest Lifetime a Team or Rotation binding may choose"
+                      help={
+                        draft.lifetimeLocked ? (
+                          <span className="inline-flex items-start gap-1">
+                            <Lock aria-hidden size={12} className="mt-0.5 shrink-0" />
+                            <span>
+                              Not used while the Lifetime is Locked: every Team and Rotation binding
+                              uses the default.
+                            </span>
+                          </span>
+                        ) : (
+                          "A Team or a Rotation binding can set its own Lifetime in place of the default, but never longer than this."
+                        )
+                      }
+                      unit="days"
+                      lockColumn={false}
+                      value={draft.maxLifetime}
+                      disabled={draft.lifetimeLocked}
+                      changed={changed("maxLifetime")}
+                      errors={errors[MAX_LIFETIME_FIELD]?.map(rich)}
+                      warnings={policyWarnings(MAX_LIFETIME_FIELD)}
+                      onChange={(maxLifetime) => {
+                        form.set("maxLifetime", maxLifetime);
+                      }}
+                    />
+                  </div>
                 ),
               }}
               headsUp={daysRow(

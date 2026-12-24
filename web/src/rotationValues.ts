@@ -12,6 +12,11 @@ export const rotationValueNames: [keyof RotationValues, string][] = [
   ["deletionWarningOffsetDays", "Deletion warning email"],
 ];
 
+/** A value's name to start a heading with: "Rotation", "Heads-up email". */
+export function rotationValueName(field: keyof RotationValues): string {
+  return rotationValueNames.find(([f]) => f === field)?.[1] ?? field;
+}
+
 /** A value's days, and what they count: "180 days" of Lifetime, "30 days before expiry". */
 export function valueText(field: keyof RotationValues, days: number): string {
   return field === "lifetimeDays" ? plural(days, "day") : `${plural(days, "day")} before expiry`;

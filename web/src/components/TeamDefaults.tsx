@@ -22,7 +22,7 @@ import {
 import { vaultUriProblem } from "../bindings";
 import { keptVault, vaultHost, type VaultChoice } from "../keyVaults";
 import { describeOverride, plural } from "../labels";
-import { lifetimeChoices, validateTeamDefaults, type RotationValue } from "../rotationPolicy";
+import { validateTeamDefaults, type RotationValue } from "../rotationPolicy";
 import { useOrg } from "../useOrg";
 import { VaultPicker } from "./KeyVaults";
 import { RotationSchedule, type SchedulePoint } from "./RotationSchedule";
@@ -117,7 +117,7 @@ function PanelSkeleton() {
 function TeamDefaultsSummary({ defaults }: { defaults: TeamRotationDefaults }) {
   const { lifetimeDays, headsUpOffsetDays, rotationThresholdDays, deletionWarningOffsetDays } =
     defaults.effective;
-  const point = (v: RotationValue): SchedulePoint & { days: number } => ({
+  const point = (v: RotationValue): SchedulePoint => ({
     days: v.days,
     inherited: v.source !== "team",
     locked: v.lockedBy === null ? undefined : v.lockedBy === "team" ? "here" : "above",
@@ -411,6 +411,7 @@ function TeamDefaultsForm({
     invalid: (values) => Object.keys(check(values, org).errors).length > 0,
     refusal: refusalOf,
     sameValue: {
+      lifetime: sameDays,
       threshold: sameDays,
       headsUp: sameDays,
       deletionWarning: sameDays,
@@ -517,7 +518,7 @@ function TeamDefaultsForm({
     return {
       value: inOrg.locked ? String(inOrg.days) : values[key],
       days: !own ? inOrg.days : wholeDays.test(text) ? Number(text) : null,
-      inherited: !own,
+      inherited: !own && "Organization default",
       lockedAbove: inOrg.locked
         ? `Locked by the Organization defaults. Every Team uses ${plural(inOrg.days, "day")}.`
         : undefined,
@@ -543,7 +544,6 @@ function TeamDefaultsForm({
     } satisfies ScheduleRow;
   };
   const [lifetime, threshold, headsUp, deletionWarning] = fields;
-  const lifetimeRow = row(lifetime);
 
   return (
     <SettingsForm
@@ -621,20 +621,7 @@ function TeamDefaultsForm({
         <RotationScheduleFields
           className="border-t border-border pt-4"
           saving={form.saving}
-          lifetime={{
-            ...lifetimeRow,
-            days: lifetimeRow.days ?? o.lifetime.days,
-            options: o.lifetime.locked
-              ? [{ value: String(o.lifetime.days), label: `${String(o.lifetime.days)} days` }]
-              : [
-                  { value: "", label: `Organization default (${String(o.lifetime.days)} days)` },
-                  ...lifetimeChoices(org, values.lifetime).map((d) => ({
-                    value: String(d),
-                    label: `${String(d)} days`,
-                  })),
-                ],
-            width: "max-w-64",
-          }}
+          lifetime={{ ...row(lifetime), longest: org.lifetime.maxDays }}
           headsUp={row(headsUp)}
           threshold={row(threshold)}
           deletionWarning={row(deletionWarning)}

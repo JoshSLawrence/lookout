@@ -165,10 +165,10 @@ func newPolicyScene(t *testing.T, pool *pgxpool.Pool, account uuid.UUID, i int, 
 	}
 	if c.OrgSaved {
 		x := c.Defaults
-		exec(ctx, t, pool, `INSERT INTO organization_defaults (organization_id, lifetime_days, lifetime_locked, allowed_lifetime_days,
+		exec(ctx, t, pool, `INSERT INTO organization_defaults (organization_id, lifetime_days, lifetime_locked, max_lifetime_days,
 			rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked,
 			deletion_warning_offset_days, deletion_warning_offset_locked, unmanaged_expiry_warning_offset_days)
-			VALUES ($1, $2, $3, '{90,180,365,545,730}', $4, $5, $6, $7, $8, $9, '{30,14,7}')`,
+			VALUES ($1, $2, $3, 730, $4, $5, $6, $7, $8, $9, '{30,14,7}')`,
 			s.org, x.Lifetime.Days, x.Lifetime.Locked, x.RotationThreshold.Days, x.RotationThreshold.Locked,
 			x.HeadsUpOffset.Days, x.HeadsUpOffset.Locked, x.DeletionWarningOffset.Days, x.DeletionWarningOffset.Locked)
 	}
