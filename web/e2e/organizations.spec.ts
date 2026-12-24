@@ -233,8 +233,8 @@ test("an Organization admin changes and locks the Organization defaults", async 
   await orgTab(page, "Defaults").click();
 
   const defaults = page.getByRole("form", { name: "Organization defaults" });
-  const threshold = page.getByRole("textbox", { name: "Rotation threshold (days)" });
-  const headsUp = page.getByRole("textbox", { name: "Heads-up offset (days)" });
+  const threshold = page.getByRole("textbox", { name: "Rotation" });
+  const headsUp = page.getByRole("textbox", { name: "Heads-up email" });
   // There's no Save until something changes.
   const save = defaults.getByRole("button", { name: "Save" });
   const refused = defaults
@@ -247,7 +247,7 @@ test("an Organization admin changes and locks the Organization defaults", async 
   // The page checks the rules as you type.
   await threshold.fill("40");
   await expect(headsUp).toHaveAccessibleDescription(
-    /must be more than the rotation threshold \(40 days\)/,
+    /must go out before the rotation: more than 40 days before expiry/,
   );
   // Save sends nothing, and goes to the setting.
   await save.click();
@@ -255,7 +255,7 @@ test("an Organization admin changes and locks the Organization defaults", async 
   await expect(headsUp).toBeFocused();
 
   await headsUp.fill("45");
-  await page.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
+  await page.getByRole("checkbox", { name: "Lock the rotation" }).check();
   // From its start: the list sync interval's name holds it. A changed
   // setting's name ends "not saved".
   const syncInterval = page.getByRole("textbox", {
@@ -283,7 +283,7 @@ test("an Organization admin changes and locks the Organization defaults", async 
 
   await page.reload();
   await expect(threshold).toHaveValue("40");
-  await expect(page.getByRole("checkbox", { name: "Lock the rotation threshold" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Lock the rotation" })).toBeChecked();
   await expect(syncInterval).toHaveValue("120");
   await expect(listSyncInterval).toHaveValue("900");
 

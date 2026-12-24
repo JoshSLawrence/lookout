@@ -145,3 +145,9 @@ export const toneStyles = {
 } as const;
 
 export type Tone = keyof typeof toneStyles;
+
+/** A setting's number boxes, and what they count, in a row that wraps. */
+export const numberRow = "flex flex-wrap items-center gap-x-2.5 gap-y-1";
+
+/** A box for a number of days, in a numberRow. */
+export const daysBox = "max-w-[76px] tabular-nums";

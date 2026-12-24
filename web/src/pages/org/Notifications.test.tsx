@@ -287,11 +287,11 @@ describe("the Notifications page", () => {
     );
   });
 
-  it("points Organization admins to Notification timing and the Email page", async () => {
+  it("points Organization admins to the Rotation schedule and the Email page", async () => {
     usePage();
     renderApp("/o/contoso/notifications");
     expect(
-      await screen.findByRole("link", { name: "Defaults’ Notification timing" }),
+      await screen.findByRole("link", { name: "Defaults’ Rotation schedule" }),
     ).toHaveAttribute("href", "/o/contoso/defaults#notification-timing");
     expect(within(screen.getByRole("main")).getByRole("link", { name: "Email" })).toHaveAttribute(
       "href",
@@ -303,7 +303,7 @@ describe("the Notifications page", () => {
     usePage(fabrikam);
     renderApp("/o/fabrikam/notifications");
     await screen.findByRole("region", { name: "Organization digest" });
-    expect(screen.queryByRole("link", { name: "Defaults’ Notification timing" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Defaults’ Rotation schedule" })).toBeNull();
   });
 });
 

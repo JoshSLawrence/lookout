@@ -35,7 +35,7 @@ async function openDefaults(page: Page) {
   await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
   await orgTab(page, "Defaults").click();
   const form = page.getByRole("form", { name: "Organization defaults" });
-  await expect(form.getByRole("textbox", { name: "Rotation threshold (days)" })).toHaveValue("30");
+  await expect(form.getByRole("textbox", { name: "Rotation" })).toHaveValue("30");
   await expect(form.getByRole("combobox", { name: "Organization time zone" })).toHaveValue("UTC");
   return { org, form, path: `/o/${org.slug}/defaults`, ...parts(page) };
 }
@@ -44,7 +44,7 @@ async function openDefaults(page: Page) {
 function parts(page: Page) {
   const form = page.getByRole("form", { name: "Organization defaults" });
   return {
-    threshold: form.getByRole("textbox", { name: "Rotation threshold (days)" }),
+    threshold: form.getByRole("textbox", { name: "Rotation" }),
     timeZone: form.getByRole("combobox", { name: "Organization time zone" }),
     handling: form.getByRole("combobox", { name: "Orphan handling" }),
     bar: form.getByRole("region", { name: "Unsaved changes" }),
@@ -74,7 +74,7 @@ test("nothing is sent until Save, which sends every change at once", async ({ pa
   await timeZone.selectOption("Europe/London");
   await handling.selectOption("report_only");
   await expect(bar).toContainText("3 unsaved changes");
-  await expect(threshold).toHaveAccessibleName("Rotation threshold (days) not saved");
+  await expect(threshold).toHaveAccessibleName("Rotation not saved");
 
   // Reloading drops them: the browser asks first, and nothing was sent.
   page.once("dialog", (dialog) => {
@@ -153,7 +153,7 @@ test("a save that partly fails keeps what failed, and the next Save sends only t
   );
   await expect(timeZone).toHaveAccessibleName("Organization time zone not saved");
   await expect(timeZone).toHaveAccessibleDescription(/couldn’t reach its database/);
-  await expect(threshold).toHaveAccessibleName("Rotation threshold (days)");
+  await expect(threshold).toHaveAccessibleName("Rotation");
   await expect(bar).toContainText("1 unsaved change");
 
   await page.unroute("**/api/v1/orgs/*/time-zone");
@@ -780,7 +780,7 @@ test("with the keyboard only: Tab reaches Discard, then Save, after the settings
   await page.keyboard.press("Tab");
   await expect(bar.getByRole("button", { name: "Save" })).toBeFocused();
 
-  const headsUp = form.getByRole("textbox", { name: "Heads-up offset (days)" });
+  const headsUp = form.getByRole("textbox", { name: "Heads-up email" });
   await headsUp.fill("45");
   await headsUp.press("Enter");
   await expect(status).toHaveText("Saved 2 changes.");

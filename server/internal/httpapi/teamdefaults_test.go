@@ -279,7 +279,7 @@ func TestBindingsFollowTeamDefaults(t *testing.T) {
 	// binding as it is, and says why, as an Organization default does.
 	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(90)}), http.StatusOK)
 	got = binding(o.build, build.Id)
-	if got.Effective != nil || got.InvalidReason == nil || !strings.Contains(*got.InvalidReason, "heads-up offset (100 days)") ||
+	if got.Effective != nil || got.InvalidReason == nil || !strings.Contains(*got.InvalidReason, "The Heads-up email must go out after the client secret is created: fewer than 90 days before expiry") ||
 		got.Overrides.HeadsUpOffsetDays == nil || *got.Overrides.HeadsUpOffsetDays != 100 {
 		t.Errorf("Build Pipeline's binding under a 90-day Lifetime: effective %+v, invalid %v", got.Effective, got.InvalidReason)
 	}

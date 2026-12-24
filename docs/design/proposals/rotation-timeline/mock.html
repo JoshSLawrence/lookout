@@ -1,0 +1,1451 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rotation schedule: mockup</title>
+    <style>
+      /* Token values copied from web/src/index.css (Tidewater), light and dark. */
+      :root {
+        --bg: #f3f5f4;
+        --surface: #ffffff;
+        --surface-2: #eef1f0;
+        --surface-3: #e3e8e6;
+        --border: #dde3e0;
+        --border-strong: #c3ccc8;
+        --fg: #14201d;
+        --fg-2: #4a5753;
+        --fg-3: #62706b;
+        --accent: #0e5f7d;
+        --accent-fg: #ffffff;
+        --accent-soft: #dceef6;
+        --link: #0c5673;
+        --ring: #1d8fb8;
+        --danger: #a61b26;
+        --shadow-sm: 0 1px 2px rgba(20, 32, 29, 0.06);
+        --shadow-md: 0 4px 12px -2px rgba(20, 32, 29, 0.1), 0 1px 3px rgba(20, 32, 29, 0.06);
+        --shadow-lg: 0 20px 40px -12px rgba(20, 32, 29, 0.25);
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --bg: #0c1211;
+        --surface: #141c1a;
+        --surface-2: #1b2523;
+        --surface-3: #24302d;
+        --border: #26322f;
+        --border-strong: #384743;
+        --fg: #e9efed;
+        --fg-2: #a7b4b0;
+        --fg-3: #84928d;
+        --accent: #19779b;
+        --accent-fg: #ffffff;
+        --accent-soft: #0f2c3a;
+        --link: #8fd3f0;
+        --ring: #5bbbe3;
+        --danger: #f47a72;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+        --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+        --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          14px/21px "Inter Variable",
+          Inter,
+          ui-sans-serif,
+          system-ui,
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        max-width: 800px;
+        margin: 0 auto;
+        padding: 24px 16px 96px;
+      }
+      h1 {
+        font-size: 22px;
+        line-height: 28px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        margin: 0;
+      }
+      h2 {
+        font-size: 15px;
+        line-height: 22px;
+        font-weight: 600;
+        margin: 40px 0 4px;
+      }
+      .note {
+        color: var(--fg-2);
+        font-size: 13px;
+        line-height: 19px;
+        margin: 0 0 12px;
+        max-width: 68ch;
+      }
+      .top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      .seg {
+        display: inline-flex;
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      .seg button {
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        height: 30px;
+        padding: 0 12px;
+        border: 0;
+        background: var(--surface);
+        color: var(--fg-2);
+        cursor: pointer;
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--surface-3);
+        color: var(--fg);
+      }
+      button:focus-visible,
+      input:focus-visible,
+      .pt:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+      }
+
+      /* Card, as web/src/components/ui/Card.tsx */
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--shadow-sm);
+        padding: 20px;
+        container-type: inline-size;
+      }
+      .card + .card {
+        margin-top: 16px;
+      }
+      .card > h3,
+      .dialog > h3 {
+        font-size: 15px;
+        line-height: 22px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .card > .desc {
+        color: var(--fg-2);
+        font-size: 13px;
+        line-height: 19px;
+        margin: 2px 0 16px;
+      }
+
+      /* Setting rows, as web/src/components/ui/Setting.tsx */
+      .setting {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 76px;
+        column-gap: 16px;
+        border-top: 1px solid var(--border);
+        padding: 16px 0;
+      }
+      .setting.nolock {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .setting:last-child {
+        padding-bottom: 0;
+      }
+      .setting.first {
+        border-top: 0;
+        padding-top: 0;
+      }
+      .setting .body {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+      .setting .name {
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        color: var(--fg-2);
+      }
+      .mark {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--fg);
+        margin-right: 6px;
+        vertical-align: 1px;
+      }
+      .notsaved {
+        font-weight: 400;
+        color: var(--fg-3);
+      }
+      .control {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+      }
+      .control .unit {
+        font-size: 13px;
+        color: var(--fg-2);
+      }
+      input.days {
+        font: inherit;
+        font-size: 14px;
+        height: 34px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--fg);
+        padding: 0 10px;
+      }
+      input.days {
+        width: 76px;
+        font-variant-numeric: tabular-nums;
+      }
+      input.days.wide {
+        width: 208px;
+      }
+      input::placeholder {
+        color: var(--fg-3);
+      }
+      input:disabled {
+        background: var(--surface-2);
+        color: var(--fg-2);
+      }
+      input[aria-invalid="true"] {
+        border-color: var(--danger);
+      }
+      .help {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--fg-3);
+        margin: 0;
+      }
+      .help svg {
+        vertical-align: -2px;
+        margin-right: 3px;
+      }
+      .error {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--danger);
+        margin: 4px 0 0;
+      }
+      .linkbtn {
+        font: inherit;
+        font-size: 13px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--link);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        cursor: pointer;
+      }
+      .pick {
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        height: 24px;
+        padding: 0 8px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--fg-2);
+        cursor: pointer;
+        font-variant-numeric: tabular-nums;
+      }
+      .picks {
+        display: inline-flex;
+        gap: 4px;
+      }
+      .nested {
+        margin-top: 8px;
+        border-radius: 10px;
+        background: var(--surface-2);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .lockcol {
+        margin-top: 20px;
+        height: 34px;
+        display: flex;
+        align-items: center;
+        align-self: start;
+      }
+      .lockcol label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: var(--fg-2);
+        cursor: pointer;
+      }
+      .lockcol input {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+
+      /* The schedule: a line, its points, and a name and a number under each. */
+      .sched-wrap {
+        border-top: 1px solid var(--border);
+        padding: 20px 0 16px;
+      }
+      .sched-wrap.first {
+        border-top: 0;
+        padding-top: 4px;
+      }
+      .sched {
+        position: relative;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .seg-line {
+        position: absolute;
+        height: 3px;
+        border-radius: 2px;
+        background: var(--border-strong);
+      }
+      /* A break in the line: the days between the creation and the part drawn to scale are left out. */
+      .brk {
+        position: absolute;
+        width: 7px;
+        height: 13px;
+        margin: -6.5px 0 0 -3.5px;
+        background: var(--surface);
+        border-left: 2px solid var(--fg-3);
+        border-right: 2px solid var(--fg-3);
+        transform: skewX(-22deg);
+      }
+      .seg-line.both {
+        background: var(--accent);
+      }
+      /* After expiry: still listed in Entra, no longer works. */
+      .seg-line.after {
+        height: 0;
+        background: none;
+        border-top: 3px dotted var(--border-strong);
+      }
+      .seg-line.after.waiting {
+        border-top-color: var(--fg-3);
+      }
+      .pt {
+        position: absolute;
+        width: 14px;
+        height: 14px;
+        margin: -7px 0 0 -7px;
+        border-radius: 999px;
+        background: var(--fg-3);
+        box-shadow: 0 0 0 3px var(--surface);
+        color: var(--fg-3);
+        touch-action: none;
+      }
+      .pt[data-key="rotation"] {
+        background: var(--accent);
+        color: var(--accent);
+      }
+      .pt[data-key="created"],
+      .pt[data-key="grace"],
+      .pt.expiry {
+        background: var(--fg);
+        color: var(--fg);
+      }
+      .pt.expiry.small {
+        width: 8px;
+        height: 8px;
+        margin: -4px 0 0 -4px;
+      }
+      .pt.movable {
+        cursor: grab;
+      }
+      .pt.movable:hover,
+      .pt.dragging {
+        box-shadow:
+          0 0 0 3px var(--surface),
+          0 0 0 6px var(--accent-soft);
+      }
+      .pt.dragging {
+        cursor: grabbing;
+      }
+      /* A 44px target round a 14px point. */
+      .pt.movable::before {
+        content: "";
+        position: absolute;
+        inset: -15px;
+        border-radius: 999px;
+      }
+      /* Follows the level above: hollow. */
+      .pt.followed {
+        background: var(--surface);
+        border: 2.5px solid currentColor;
+      }
+      /* Locked: a lock in place of the circle. */
+      .pt.lock {
+        background: var(--surface);
+        width: 18px;
+        height: 18px;
+        margin: -9px 0 0 -9px;
+        box-shadow: none;
+        display: grid;
+        place-items: center;
+      }
+      .pt.lock.above {
+        color: var(--fg-2);
+        cursor: not-allowed;
+      }
+      .pt.bad {
+        background: var(--danger);
+        color: var(--danger);
+      }
+      .lab {
+        position: absolute;
+        text-align: center;
+        white-space: nowrap;
+        font-size: 12px;
+        line-height: 17px;
+        pointer-events: none;
+      }
+      .lab b {
+        display: block;
+        font-weight: 600;
+        color: var(--fg);
+      }
+      .lab span {
+        display: block;
+        color: var(--fg-2);
+        font-variant-numeric: tabular-nums;
+      }
+      .lab.bad b {
+        color: var(--danger);
+      }
+      .today {
+        position: absolute;
+        width: 1px;
+        height: 15px;
+        background: var(--fg);
+      }
+      .todaylab {
+        position: absolute;
+        transform: translateX(-50%);
+        font-size: 11px;
+        line-height: 14px;
+        font-weight: 600;
+        color: var(--fg);
+      }
+      .gap {
+        margin: 12px 0 0;
+        font-size: 13px;
+        line-height: 19px;
+        color: var(--fg-2);
+      }
+      .gap b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .sched.settle .pt,
+        .sched.settle .lab,
+        .sched.settle .seg-line {
+          transition:
+            left 180ms cubic-bezier(0.2, 0, 0, 1),
+            width 180ms cubic-bezier(0.2, 0, 0, 1);
+        }
+      }
+
+      /* Save bar, as web/src/components/ui/SaveBar.tsx (not stuck to the window here). */
+      .savebar {
+        margin-top: 20px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 14px;
+        box-shadow: var(--shadow-md);
+        padding: 10px 12px 10px 16px;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .savebar .count {
+        margin-right: auto;
+      }
+      .btn {
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        height: 34px;
+        padding: 0 14px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--fg);
+        cursor: pointer;
+      }
+      .btn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-fg);
+      }
+      .dialog {
+        max-width: 520px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--shadow-lg);
+        padding: 20px;
+        container-type: inline-size;
+      }
+      .dialog > h3 {
+        margin-bottom: 16px;
+      }
+      .dialog .foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 20px;
+      }
+      .phone {
+        width: 390px;
+        max-width: 100%;
+        border: 1px solid var(--border-strong);
+        border-radius: 24px;
+        padding: 16px;
+        background: var(--bg);
+      }
+      .phone .card {
+        padding: 16px;
+      }
+      @container (max-width: 420px) {
+        .setting {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .lockcol {
+          margin-top: 8px;
+          height: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="top">
+        <div>
+          <h1>Rotation schedule: mockup</h1>
+          <p class="note" style="margin-top: 4px">
+            For <code>docs/design/proposals/rotation-timeline.md</code>, round 3. Everything here
+            works: drag a point, or focus one and use the arrow keys, or type a number. Nothing is
+            sent anywhere. Names are invented.
+          </p>
+        </div>
+        <div class="seg" role="group" aria-label="Theme">
+          <button type="button" data-theme-btn="dark" aria-pressed="true">Dark</button>
+          <button type="button" data-theme-btn="light" aria-pressed="false">Light</button>
+        </div>
+      </div>
+
+      <h2>Organization defaults</h2>
+      <p class="note">
+        One line and five points: the whole life of a client secret. The first is the day it’s
+        created, always at the left end, set by the Lifetime’s box. The break after it leaves out
+        the days the line has no room for. The others stop a day short of each other; the last
+        slides right, up to 7 days after expiry. Tick a Locked box and its point becomes a lock.
+      </p>
+      <div id="org"></div>
+      <div id="unmanaged"></div>
+
+      <h2>A Team’s defaults</h2>
+      <p class="note">
+        Payments follows the Organization’s Lifetime, Heads-up and Grace period (hollow), sets its
+        own rotation (filled), and can’t move the Deletion warning, which the Organization Locks.
+      </p>
+      <div id="team"></div>
+
+      <h2>A Rotation binding’s dialog</h2>
+      <p class="note">
+        This binding sets its own Heads-up, follows the Payments Team’s rotation, and keeps its
+        superseded client secrets 3 days.
+      </p>
+      <div id="binding"></div>
+
+      <h2>A Rotation binding’s page</h2>
+      <p class="note">The same line, not movable, with real dates and today.</p>
+      <div id="bindingpage"></div>
+
+      <h2>Close values: 16, 15 and 14 days</h2>
+      <p class="note">A name moves down a row only when it would cover its neighbour.</p>
+      <div id="close"></div>
+
+      <h2>Deleted on the day it expires, and 7 days after</h2>
+      <div id="grace0"></div>
+      <div id="grace7" style="margin-top: 16px"></div>
+
+      <h2>A short Lifetime: 27 days, and 86</h2>
+      <p class="note">
+        A Lifetime is any whole number of days, 7 to 730. When the whole life fits the line, as
+        27 days does, there’s no break and every distance is true. At 86 the break is back.
+      </p>
+      <div id="life27"></div>
+      <div id="life86" style="margin-top: 16px"></div>
+
+      <h2>A Lifetime over the longest the Organization allows</h2>
+      <p class="note">This Organization allows at most 365 days, so the quick picks stop there.</p>
+      <div id="lifeover"></div>
+
+      <h2>At 390px</h2>
+      <div class="phone"><div id="phone"></div></div>
+
+      <h2>Unmanaged client secrets: an Organization that saved five</h2>
+      <p class="note">It sees a box for each it saved. Emptied boxes past the third go on Save.</p>
+      <div id="unmanaged5"></div>
+    </main>
+
+    <script>
+      const LOCK =
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+      const LOCK_SMALL = LOCK.replace('width="16" height="16"', 'width="12" height="12"');
+
+      /* The four points that move, in time order. Three count days before expiry; the last, days after. The first point on the line, Created, is the Lifetime. */
+      const NODES = [
+        {
+          key: "headsUp",
+          label: "Heads-up email",
+          short: "Heads-up",
+          unit: "days before expiry",
+          help: "Tells the Team that a rotation is coming.",
+        },
+        {
+          key: "rotation",
+          label: "Rotation",
+          point: "Rotates",
+          short: "Rotates",
+          unit: "days before expiry",
+          help: "Lookout creates a new client secret and writes it to Key Vault. The one it replaces is now superseded, and keeps working until it expires.",
+        },
+        {
+          key: "warning",
+          label: "Deletion warning email",
+          point: "Deletion warning",
+          short: "Deletion warning",
+          unit: "days before expiry",
+          help: "Says the superseded client secret is about to expire and be deleted.",
+        },
+        {
+          key: "grace",
+          label: "Grace period",
+          unit: "days after expiry",
+          help: "How long Lookout leaves the superseded client secret in Entra after it expires: 0 to 7 days. It no longer works, but anyone looking for it can see that it expired.",
+        },
+      ];
+      const BEFORE = NODES.slice(0, 3);
+      const STOPS = [60, 90, 180, 365, 730];
+      const PAD = 9;
+      const MAX_GRACE = 7;
+      const MIN_LIFETIME = 7;
+      const MAX_LIFETIME = 730;
+      const PICKS = [90, 180, 365, 730];
+
+      /* How many of the last days the line shows: room to drag left, never more than the Lifetime. */
+      function axisRange(largest, lifetime, atLeast = 0) {
+        const want = Math.max(Math.ceil(largest * 1.2), atLeast);
+        return Math.min(STOPS.find((s) => s >= want) ?? 730, lifetime);
+      }
+      function el(tag, attrs = {}, html = "") {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (v === false || v == null) continue;
+          e.setAttribute(k, v === true ? "" : String(v));
+        }
+        e.innerHTML = html;
+        return e;
+      }
+      const same = (a, b) => {
+        const [x, y] = [a.trim(), b.trim()];
+        return x === y || (/^\d+$/.test(x) && /^\d+$/.test(y) && Number(x) === Number(y));
+      };
+      let uid = 0;
+
+      /**
+       * cfg.layer: "org" | "team" | "binding"
+       * cfg.values[key]: { text, base?: {days, name}, lockedBy?, lock? }
+       * cfg.drag, cfg.rows, cfg.locks, cfg.saveBar, cfg.dates
+       */
+      function schedule(root, cfg) {
+        const id = `s${++uid}`;
+        const s = { lifetime: cfg.lifetime, v: structuredClone(cfg.values), range: 0 };
+        if (cfg.life) s.v.life = structuredClone(cfg.life);
+        if (cfg.longest) s.v.longest = { text: String(cfg.longest) };
+        const num = (t) => (/^\d{1,4}$/.test(t.trim()) ? Number(t.trim()) : NaN);
+        /* The Lifetime as typed: this level's own, or the one it follows. */
+        const lifeTyped = () => {
+          const x = s.v.life;
+          if (!x) return cfg.lifetime;
+          if (x.lockedBy) return x.base.days;
+          if (x.text.trim() === "") return cfg.layer === "team" && x.base ? x.base.days : NaN;
+          return num(x.text);
+        };
+        /* The longest a Team or a binding may choose: the Organization's own box, or what it saved. */
+        const longest = () => (s.v.longest ? num(s.v.longest.text) : (cfg.maxLife ?? MAX_LIFETIME));
+        const lifeErrors = () => {
+          const x = s.v.life;
+          if (!x || x.lockedBy) return [];
+          const d = lifeTyped();
+          if (Number.isNaN(d))
+            return [
+              cfg.layer === "team"
+                ? "Enter a whole number of days, or leave it blank to follow the Organization default."
+                : "Enter a whole number of days.",
+            ];
+          if (d < MIN_LIFETIME) return [`A Lifetime must be at least ${MIN_LIFETIME} days.`];
+          if (d > MAX_LIFETIME) return [`A Lifetime can’t be longer than ${MAX_LIFETIME} days (24 months).`];
+          if (cfg.layer !== "org" && d > longest())
+            return [`The Organization defaults allow a Lifetime of at most ${longest()} days. Enter ${longest()} or less.`];
+          return [];
+        };
+        const longestErrors = () => {
+          if (!s.v.longest) return [];
+          const l = longest();
+          if (Number.isNaN(l) || l < MIN_LIFETIME || l > MAX_LIFETIME)
+            return [`Enter a whole number of days, ${MIN_LIFETIME} to ${MAX_LIFETIME}.`];
+          const d = lifeTyped();
+          if (!Number.isNaN(d) && d > l)
+            return [`The longest Lifetime (${l} days) is shorter than the default (${d} days). Raise it, or lower the default.`];
+          return [];
+        };
+        const lifeState = () => {
+          const x = s.v.life;
+          if (!x) return "own";
+          if (x.lockedBy) return "locked";
+          if (cfg.layer === "team") return x.text.trim() === "" ? "followed" : "own";
+          return cfg.layer === "binding" && lifeTyped() === x.base.days ? "followed" : "own";
+        };
+        const syncLife = () => {
+          const d = lifeTyped();
+          if (!Number.isNaN(d) && d >= 2 && d <= MAX_LIFETIME) s.lifetime = d;
+        };
+        syncLife();
+        let saved = structuredClone({ lifetime: s.lifetime, v: s.v });
+        const readOnly = !cfg.drag;
+
+        const eff = (k) => {
+          const x = s.v[k];
+          if (x.lockedBy) return x.base.days;
+          const t = x.text.trim();
+          if (t === "") return cfg.layer === "team" && x.base ? x.base.days : NaN;
+          return /^\d{1,4}$/.test(t) ? Number(t) : NaN;
+        };
+        const stateOf = (k) => {
+          const x = s.v[k];
+          if (x.lockedBy) return "locked";
+          if (cfg.layer === "team") return x.text.trim() === "" ? "followed" : "own";
+          if (cfg.layer === "binding") return eff(k) === x.base.days ? "followed" : "own";
+          return "own";
+        };
+        const errorsOf = (k) => {
+          const x = s.v[k];
+          if (x.lockedBy) return [];
+          const d = eff(k);
+          if (Number.isNaN(d))
+            return [
+              cfg.layer === "team"
+                ? "Enter a whole number of days, or leave it blank to follow the Organization default."
+                : "Enter a whole number of days.",
+            ];
+          if (k === "grace")
+            return d > MAX_GRACE
+              ? [`Lookout deletes a superseded client secret at most ${MAX_GRACE} days after it expires. Enter 0 to ${MAX_GRACE}.`]
+              : [];
+          const h = eff("headsUp"),
+            r = eff("rotation"),
+            w = eff("warning");
+          const out = [];
+          const name = NODES.find((n) => n.key === k).label;
+          if (d < 1) out.push(`The ${name} must be at least 1 day before expiry.`);
+          if (k === "headsUp" && h <= r)
+            out.push(`The Heads-up email must go out before the rotation: more than ${r} days before expiry.`);
+          if (k === "headsUp" && h >= s.lifetime)
+            out.push(`The Heads-up email must be less than the Lifetime (${s.lifetime} days).`);
+          if (k === "rotation" && r >= s.lifetime)
+            out.push(
+              `The rotation must be less than the Lifetime (${s.lifetime} days), or a new client secret would be rotated as soon as it’s created.`,
+            );
+          if (k === "warning" && w >= r)
+            out.push(`The Deletion warning email must go out after the rotation: fewer than ${r} days before expiry.`);
+          return out;
+        };
+        /* How far a point may go: a day short of each neighbour, wherever that neighbour's value comes from. */
+        const bounds = (k) => {
+          if (k === "grace") return [0, MAX_GRACE];
+          const h = eff("headsUp"),
+            r = eff("rotation"),
+            w = eff("warning");
+          let lo = 1,
+            hi = s.lifetime - 1;
+          if (k === "headsUp" && r) lo = r + 1;
+          if (k === "rotation") {
+            if (w) lo = w + 1;
+            if (h) hi = h - 1;
+          }
+          if (k === "warning" && r) hi = r - 1;
+          // Neighbours already out of order (a default changed under it): don't trap the point.
+          return lo > hi ? [1, s.lifetime - 1] : [lo, hi];
+        };
+        const largest = () => Math.max(...BEFORE.map((n) => eff(n.key)).filter((d) => !Number.isNaN(d)), 1);
+        const fit = (grow) => {
+          s.range = axisRange(largest(), s.lifetime, grow ? Math.min(s.range, s.lifetime) : 0);
+        };
+        fit(false);
+
+        /* ---------- build ---------- */
+        const card = el("div", { class: cfg.frame ?? "card" });
+        root.append(card);
+        if (cfg.title) card.append(el("h3", {}, cfg.title));
+        if (cfg.desc) card.append(el("p", { class: "desc" }, cfg.desc));
+
+        let life;
+        if (cfg.life) {
+          const x = s.v.life;
+          const row = el("div", { class: `setting${cfg.locks ? "" : " nolock"}` });
+          const body = el("div", { class: "body" });
+          const name = el("label", { class: "name", for: `${id}-life` });
+          const input = el("input", {
+            id: `${id}-life`,
+            class: `days${cfg.layer === "team" ? " wide" : ""}`,
+            inputmode: "numeric",
+            "aria-describedby": `${id}-life-help ${id}-life-err`,
+          });
+          const picks = el("span", { class: "picks", role: "group", "aria-label": "Common Lifetimes" });
+          const follow = el("button", { type: "button", class: "linkbtn", hidden: true });
+          const control = el("div", { class: "control" });
+          control.append(input, el("span", { class: "unit" }, "days"), picks, follow);
+          const help = el("p", { class: "help", id: `${id}-life-help` });
+          const err = el("div", { id: `${id}-life-err` });
+          body.append(name, control, help, err);
+          const set = (text) => {
+            x.text = text;
+            syncLife();
+            fit(false);
+            update(true);
+          };
+          input.addEventListener("input", () => {
+            x.text = input.value;
+            syncLife();
+            update(false);
+          });
+          input.addEventListener("change", () => set(x.text));
+          picks.addEventListener("click", (e) => {
+            if (e.target.dataset.days) set(e.target.dataset.days);
+          });
+          follow.addEventListener("click", () => set(cfg.layer === "team" ? "" : String(x.base.days)));
+          life = { name, input, picks, follow, help, err };
+          if (s.v.longest) {
+            const box = el("div", { class: "nested" });
+            const lname = el("label", { class: "name", for: `${id}-longest` });
+            const linput = el("input", { id: `${id}-longest`, class: "days", inputmode: "numeric" });
+            const lcontrol = el("div", { class: "control" });
+            lcontrol.append(linput, el("span", { class: "unit" }, "days"));
+            const lhelp = el("p", { class: "help" });
+            const lerr = el("div");
+            box.append(lname, lcontrol, lhelp, lerr);
+            body.append(box);
+            linput.addEventListener("input", () => {
+              s.v.longest.text = linput.value;
+              update(false);
+            });
+            Object.assign(life, { lname, linput, lhelp, lerr });
+          }
+          row.append(body);
+          if (cfg.locks) {
+            const col = el("div", { class: "lockcol" });
+            if (!x.lockedBy) {
+              const l = el("label");
+              const lock = el("input", { type: "checkbox", "aria-label": "Lock the Lifetime" });
+              l.append(lock, document.createTextNode("Locked"));
+              col.append(l);
+              lock.addEventListener("change", () => {
+                x.lock = lock.checked;
+                if (lock.checked && x.text.trim() === "" && x.base) x.text = String(x.base.days);
+                update(true);
+              });
+              life.lock = lock;
+            }
+            row.append(col);
+          }
+          life.row = row;
+        }
+
+        const wrap = el("div", { class: "sched-wrap first" });
+        const pic = el("div", {
+          class: "sched",
+          role: "group",
+          "aria-label": "Rotation schedule of one client secret",
+        });
+        const gap = el("p", { class: "gap" });
+        wrap.append(pic, gap);
+        card.append(wrap);
+        if (life) card.append(life.row);
+
+        const lineBefore = el("div", { class: "seg-line" });
+        const lineBoth = el("div", { class: "seg-line both" });
+        const lineAfter = el("div", { class: "seg-line after" });
+        const lineWaiting = el("div", { class: "seg-line after waiting" });
+        const expiry = el("div", { class: "pt expiry small", "aria-hidden": "true" });
+        // The first point: the day the client secret is created. Always the left end, so it is set in its box, not dragged.
+        const brk = el("div", { class: "brk", "aria-hidden": "true" });
+        const created = el("div", { class: "pt", "data-key": "created", "aria-hidden": "true" });
+        const createdLab = el("div", { class: "lab" });
+        createdLab.style.textAlign = "left";
+        const todayLine = el("div", { class: "today", hidden: true });
+        const todayLab = el("div", { class: "todaylab", hidden: true }, "Today");
+        pic.append(lineBefore, lineBoth, lineAfter, lineWaiting, brk, todayLine, todayLab, expiry, created, createdLab);
+        const expiryLab = el("div", { class: "lab" });
+        pic.append(expiryLab);
+        const parts = {};
+        for (const n of NODES) {
+          const pt = el("div", { class: "pt", "data-key": n.key });
+          const lab = el("div", { class: "lab" });
+          pic.append(lab, pt);
+          parts[n.key] = { pt, lab };
+          if (!readOnly) wire(n, pt);
+        }
+
+        const rows = {};
+        if (cfg.rows) {
+          for (const n of NODES) {
+            const x = s.v[n.key];
+            const row = el("div", { class: `setting${cfg.locks ? "" : " nolock"}` });
+            const body = el("div", { class: "body" });
+            const name = el("label", { class: "name", for: `${id}-${n.key}` });
+            const control = el("div", { class: "control" });
+            const input = el("input", {
+              id: `${id}-${n.key}`,
+              class: `days${cfg.layer === "team" ? " wide" : ""}`,
+              inputmode: "numeric",
+              "aria-describedby": `${id}-${n.key}-help ${id}-${n.key}-err`,
+            });
+            const follow = el("button", { type: "button", class: "linkbtn", hidden: true });
+            control.append(input, el("span", { class: "unit" }, n.unit), follow);
+            const help = el("p", { class: "help", id: `${id}-${n.key}-help` });
+            const err = el("div", { id: `${id}-${n.key}-err` });
+            body.append(name, control, help, err);
+            row.append(body);
+            let lock;
+            if (cfg.locks) {
+              const col = el("div", { class: "lockcol" });
+              if (!x.lockedBy) {
+                const l = el("label");
+                lock = el("input", { type: "checkbox", "aria-label": `Lock the ${n.label.toLowerCase()}` });
+                l.append(lock, document.createTextNode("Locked"));
+                col.append(l);
+                lock.addEventListener("change", () => {
+                  x.lock = lock.checked;
+                  if (lock.checked && x.text.trim() === "" && x.base) x.text = String(x.base.days);
+                  update(true);
+                });
+              }
+              row.append(col);
+            }
+            input.addEventListener("input", () => {
+              x.text = input.value;
+              update(false);
+            });
+            input.addEventListener("change", () => {
+              fit(false);
+              update(true);
+            });
+            follow.addEventListener("click", () => {
+              x.text = cfg.layer === "team" ? "" : String(x.base.days);
+              fit(false);
+              update(true);
+              input.focus();
+            });
+            card.append(row);
+            rows[n.key] = { name, input, help, err, follow, lock };
+          }
+        }
+
+        let bar;
+        if (cfg.saveBar) {
+          bar = el("div", { class: "savebar", role: "region", "aria-label": "Unsaved changes", hidden: true });
+          bar.innerHTML =
+            '<span class="mark"></span><span class="count"></span><button type="button" class="btn" data-a="discard">Discard</button><button type="button" class="btn primary" data-a="save">Save</button>';
+          bar.addEventListener("click", (e) => {
+            const a = e.target.dataset?.a;
+            if (a === "discard") {
+              s.lifetime = saved.lifetime;
+              s.v = structuredClone(saved.v);
+              fit(false);
+              update(true);
+            } else if (a === "save" && !NODES.some((n) => errorsOf(n.key).length) && !lifeErrors().length && !longestErrors().length) {
+              saved = structuredClone({ lifetime: s.lifetime, v: s.v });
+              update(true);
+            }
+          });
+          card.append(bar);
+        }
+        if (cfg.after) card.append(el("div", {}, cfg.after));
+
+        /* ---------- behaviour ---------- */
+        // The days after expiry are drawn at their own, fixed scale: 7 days would be a sliver beside 180.
+        const slot = () => (pic.clientWidth < 440 ? 9 : 14);
+        // A line that can't be moved keeps only the room it uses.
+        const room = () => (readOnly ? Math.min(eff("grace") || 0, MAX_GRACE) : MAX_GRACE) * slot();
+        const xExpiry = () => pic.clientWidth - PAD - room();
+        // Where the part drawn to scale starts: at the creation when the whole life fits, else after a break.
+        const gapW = () => (pic.clientWidth < 440 ? 28 : 44);
+        const xStart = () => (s.range >= s.lifetime ? PAD : PAD + gapW());
+        const xOf = (d) => xStart() + ((s.range - Math.min(d, s.range)) / s.range) * (xExpiry() - xStart());
+        const xAfter = (g) => xExpiry() + Math.min(g, MAX_GRACE) * slot();
+        const dateOf = (d) => {
+          const t = new Date(cfg.dates.expires);
+          t.setUTCDate(t.getUTCDate() - d);
+          return t.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+        };
+
+        function setDays(n, d, done) {
+          const [lo, hi] = bounds(n.key);
+          s.v[n.key].text = String(Math.max(lo, Math.min(hi, d)));
+          if (done) fit(true);
+          update(done);
+        }
+        function wire(n, pt) {
+          let grab = null;
+          pt.addEventListener("pointerdown", (e) => {
+            if (s.v[n.key].lockedBy || e.button > 0) return;
+            const rect = pic.getBoundingClientRect();
+            const at = n.key === "grace" ? xAfter(eff("grace") || 0) : xOf(eff(n.key) || 1);
+            grab = e.clientX - (rect.left + at);
+            pt.setPointerCapture(e.pointerId);
+            pt.classList.add("dragging");
+            pt.focus({ preventScroll: true });
+            e.preventDefault();
+          });
+          pt.addEventListener("pointermove", (e) => {
+            if (grab === null) return;
+            const px = e.clientX - pic.getBoundingClientRect().left - grab;
+            if (n.key === "grace") return setDays(n, Math.round((px - xExpiry()) / slot()), false);
+            const d = Math.round(s.range - ((px - xStart()) / (xExpiry() - xStart())) * s.range);
+            setDays(n, Math.min(d, s.range), false);
+          });
+          const up = () => {
+            if (grab === null) return;
+            grab = null;
+            pt.classList.remove("dragging");
+            fit(true);
+            update(true);
+          };
+          pt.addEventListener("pointerup", up);
+          pt.addEventListener("pointercancel", up);
+          pt.addEventListener("keydown", (e) => {
+            if (s.v[n.key].lockedBy) return;
+            const d = eff(n.key);
+            const [lo, hi] = bounds(n.key);
+            // Left and Right move the point the way they point. For the first three, left is more days.
+            const dir = n.key === "grace" ? -1 : 1;
+            const step = {
+              ArrowLeft: dir,
+              ArrowDown: -1,
+              ArrowRight: -dir,
+              ArrowUp: 1,
+              PageUp: 7,
+              PageDown: -7,
+            }[e.key];
+            let next;
+            if (step) next = (Number.isNaN(d) ? lo : d) + step;
+            else if (e.key === "Home") next = n.key === "grace" ? lo : hi;
+            else if (e.key === "End") next = n.key === "grace" ? hi : lo;
+            else return;
+            e.preventDefault();
+            setDays(n, next, true);
+          });
+        }
+
+        function update(settle) {
+          const W = pic.clientWidth;
+          if (!W) return;
+          pic.classList.toggle("settle", !!settle);
+          const narrow = W < 440;
+          const r = eff("rotation");
+          const g = Number.isNaN(eff("grace")) ? 0 : Math.min(eff("grace"), MAX_GRACE);
+          const Y = cfg.dates ? 34 : 10;
+          const x0 = xExpiry();
+          const whole = s.range >= s.lifetime;
+          const ok = !Number.isNaN(r) && r >= 1 && r < s.lifetime;
+
+          const place = (e, left, width) => {
+            e.style.left = `${left}px`;
+            e.style.width = `${Math.max(0, width)}px`;
+            e.style.top = `${Y - 1.5}px`;
+          };
+          place(lineBefore, PAD, x0 - PAD);
+          brk.hidden = whole;
+          brk.style.left = `${PAD + 7 + (gapW() - 7) / 2}px`;
+          brk.style.top = `${Y}px`;
+          lineBoth.hidden = !ok;
+          if (ok) place(lineBoth, xOf(r), x0 - xOf(r));
+          lineAfter.hidden = readOnly;
+          place(lineAfter, x0, xAfter(MAX_GRACE) - x0);
+          lineWaiting.hidden = g === 0;
+          place(lineWaiting, x0, xAfter(g) - x0);
+
+          // Expiry never moves. With no days after it, the last point is the expiry.
+          expiry.hidden = expiryLab.hidden = g === 0;
+          expiry.style.left = `${x0}px`;
+          expiry.style.top = `${Y}px`;
+
+          const labels = [];
+          {
+            const lst = lifeState();
+            const locked = lst === "locked" || !!s.v.life?.lock;
+            const bad = lifeErrors().length > 0;
+            const typed = lifeTyped();
+            created.className = `pt${lst === "followed" && !locked ? " followed" : ""}${locked ? ` lock${lst === "locked" ? " above" : ""}` : ""}${bad ? " bad" : ""}`;
+            created.innerHTML = locked ? LOCK : "";
+            created.style.left = `${PAD}px`;
+            created.style.top = `${Y}px`;
+            const sub = cfg.dates ? dateOf(s.lifetime) : Number.isNaN(typed) ? "" : `${narrow ? "" : "lasts "}${typed} days`;
+            createdLab.innerHTML = `<b>Created</b><span>${sub}</span>`;
+            createdLab.classList.toggle("bad", bad);
+            labels.push({ e: createdLab, x: PAD });
+          }
+          for (const n of NODES) {
+            const p = parts[n.key];
+            const x = s.v[n.key];
+            const d = eff(n.key);
+            const st = stateOf(n.key);
+            const bad = errorsOf(n.key).length > 0;
+            const isGrace = n.key === "grace";
+            p.pt.hidden = p.lab.hidden = Number.isNaN(d);
+            if (Number.isNaN(d)) continue;
+            const shown = isGrace ? Math.min(d, MAX_GRACE) : Math.max(0, d);
+            const px = isGrace ? xAfter(shown) : xOf(shown);
+            const locked = st === "locked" || !!x.lock;
+            const movable = !readOnly && st !== "locked";
+            p.pt.className = `pt${movable ? " movable" : ""}${st === "followed" && !locked ? " followed" : ""}${
+              locked ? ` lock${st === "locked" ? " above" : ""}` : ""
+            }${bad ? " bad" : ""}${p.pt.classList.contains("dragging") ? " dragging" : ""}`;
+            p.pt.innerHTML = locked ? LOCK : "";
+            p.pt.style.left = `${px}px`;
+            p.pt.style.top = `${Y}px`;
+
+            let name = narrow ? (n.short ?? n.label) : (n.point ?? n.label);
+            let sub = cfg.dates ? dateOf(shown) : `${shown} days`;
+            if (isGrace) {
+              name = shown === 0 ? "Expires" : "Deleted";
+              const day = new Date(cfg.dates?.expires ?? 0);
+              day.setUTCDate(day.getUTCDate() + shown);
+              const date = day.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+              if (cfg.dates) sub = shown === 0 ? `${date}, deleted` : date;
+              else sub = shown === 0 ? "deleted that day" : `${shown} day${shown === 1 ? "" : "s"} later`;
+            }
+            p.lab.innerHTML = `<b>${name}</b><span>${sub}</span>`;
+            p.lab.classList.toggle("bad", bad);
+            labels.push({ e: p.lab, x: px });
+            if (isGrace && shown > 0) {
+              expiryLab.innerHTML = `<b>Expires</b><span>${cfg.dates ? dateOf(0) : "stops working"}</span>`;
+              labels.push({ e: expiryLab, x: x0 });
+            }
+
+            const source = st === "locked" ? `, Locked by ${x.lockedBy}` : st === "followed" ? `, ${x.base.name}` : "";
+            if (!movable) {
+              for (const a of ["role", "tabindex", "aria-label", "aria-valuenow", "aria-valuemin", "aria-valuemax", "aria-valuetext"])
+                p.pt.removeAttribute(a);
+              p.pt.setAttribute("aria-hidden", "true");
+            } else {
+              const [lo, hi] = bounds(n.key);
+              p.pt.removeAttribute("aria-hidden");
+              p.pt.setAttribute("role", "slider");
+              p.pt.setAttribute("tabindex", "0");
+              p.pt.setAttribute("aria-orientation", "horizontal");
+              p.pt.setAttribute("aria-label", n.label);
+              p.pt.setAttribute("aria-valuemin", lo);
+              p.pt.setAttribute("aria-valuemax", hi);
+              p.pt.setAttribute("aria-valuenow", shown);
+              p.pt.setAttribute("aria-valuetext", `${shown} ${n.unit}${x.lock ? ", Locked" : ""}${source}`);
+            }
+
+            const row = rows[n.key];
+            if (!row) continue;
+            const was = saved.v[n.key];
+            const changed = cfg.saveBar && !same(x.text, was.text);
+            if (document.activeElement !== row.input) row.input.value = st === "locked" ? String(x.base.days) : x.text;
+            row.input.disabled = st === "locked";
+            row.input.setAttribute("aria-invalid", bad ? "true" : "false");
+            if (cfg.layer === "team" && x.base) row.input.placeholder = `Organization default: ${x.base.days}`;
+            row.name.innerHTML = `${changed ? '<span class="mark"></span>' : ""}${n.label}${changed ? '<span class="notsaved">, not saved</span>' : ""}`;
+            let help = n.help;
+            if (st === "locked")
+              help = `${LOCK_SMALL}Locked by ${x.lockedBy}.${cfg.layer === "team" ? ` Every Team uses ${x.base.days} days.` : ""}`;
+            else if (cfg.layer === "team") help = `${n.help} Organization default: ${x.base.days}.`;
+            else if (cfg.layer === "binding")
+              help = st === "own" ? `This binding’s own. The ${x.base.name} is ${x.base.days} days.` : `${x.base.name}.`;
+            row.help.innerHTML = help;
+            row.err.innerHTML = errorsOf(n.key)
+              .map((m) => `<p class="error">${m}</p>`)
+              .join("");
+            row.follow.hidden = !(st === "own" && x.base);
+            if (x.base)
+              row.follow.textContent = cfg.layer === "team" ? "Follow the Organization default" : `Use the ${x.base.name}`;
+            if (row.lock) row.lock.checked = !!x.lock;
+          }
+
+          if (life) {
+            const x = s.v.life;
+            const was = saved.v.life;
+            const st = lifeState();
+            const changed = cfg.saveBar && !same(x.text, was.text);
+            const errs = lifeErrors();
+            if (document.activeElement !== life.input) life.input.value = st === "locked" ? String(x.base.days) : x.text;
+            life.input.disabled = st === "locked";
+            life.input.setAttribute("aria-invalid", errs.length ? "true" : "false");
+            if (cfg.layer === "team" && x.base) life.input.placeholder = `Organization default: ${x.base.days}`;
+            life.name.innerHTML = `${changed ? '<span class="mark"></span>' : ""}Lifetime${changed ? '<span class="notsaved">, not saved</span>' : ""}`;
+            const most = cfg.layer === "org" ? MAX_LIFETIME : longest();
+            life.picks.hidden = st === "locked";
+            life.picks.innerHTML = PICKS.filter((d) => d <= most)
+              .map((d) => `<button type="button" class="pick" data-days="${d}">${d}</button>`)
+              .join("");
+            let help = `How long a new client secret stays valid, from the day it’s created: ${MIN_LIFETIME} to ${most} days.`;
+            if (st === "locked") help = `${LOCK_SMALL}Locked by ${x.lockedBy}.`;
+            else if (cfg.layer === "team") help += ` Organization default: ${x.base.days}.`;
+            else if (cfg.layer === "binding")
+              help = st === "own" ? `This binding’s own. The ${x.base.name} is ${x.base.days} days.` : `${x.base.name}. ${MIN_LIFETIME} to ${most} days.`;
+            life.help.innerHTML = help;
+            life.err.innerHTML = errs.map((m) => `<p class="error">${m}</p>`).join("");
+            life.follow.hidden = !(st === "own" && x.base);
+            if (x.base) life.follow.textContent = cfg.layer === "team" ? "Follow the Organization default" : `Use the ${x.base.name}`;
+            if (life.lock) life.lock.checked = !!x.lock;
+            if (life.linput) {
+              const lchanged = !same(s.v.longest.text, saved.v.longest.text);
+              const lerrs = x.lock ? [] : longestErrors();
+              if (document.activeElement !== life.linput) life.linput.value = s.v.longest.text;
+              life.linput.setAttribute("aria-invalid", lerrs.length ? "true" : "false");
+              life.linput.disabled = !!x.lock;
+              life.lname.innerHTML = `${lchanged ? '<span class="mark"></span>' : ""}Longest Lifetime a Team or Rotation binding may choose${lchanged ? '<span class="notsaved">, not saved</span>' : ""}`;
+              life.lhelp.innerHTML = x.lock
+                ? `${LOCK_SMALL}Not used while the Lifetime is Locked: every Team and Rotation binding uses the default.`
+                : "A Team or a Rotation binding can set its own Lifetime in place of the default, but never longer than this.";
+              life.lerr.innerHTML = lerrs.map((m) => `<p class="error">${m}</p>`).join("");
+            }
+          }
+
+          // Names sit in one row under the line. One that would cover its neighbour moves down a row.
+          labels.sort((a, b) => a.x - b.x);
+          const ends = [];
+          for (const l of labels) {
+            const w = l.e.offsetWidth;
+            let left = Math.max(0, Math.min(W - w, l.x - w / 2));
+            // A name may sit up to 12px off its point if that saves a row.
+            let row = ends.findIndex((end) => left >= end + 8 - 12 && end + 8 + w <= W);
+            if (row < 0) row = ends.length;
+            else left = Math.max(left, ends[row] + 8);
+            ends[row] = left + w;
+            l.e.style.left = `${left}px`;
+            l.e.style.top = `${Y + 16 + row * 40}px`;
+          }
+          pic.style.height = `${Y + 16 + Math.max(1, ends.length) * 40 - 6}px`;
+
+          const t = cfg.dates?.todayDays;
+          todayLine.hidden = todayLab.hidden = !(t <= s.range);
+          if (t <= s.range) {
+            todayLine.style.left = `${xOf(t)}px`;
+            todayLine.style.top = `${Y - 7}px`;
+            todayLab.style.left = `${Math.max(18, xOf(t))}px`;
+            todayLab.style.top = `${Y - 26}px`;
+          }
+
+          gap.innerHTML = ok
+            ? `Applications have <b>${r} days</b> to pick up the new client secret: from the rotation until the superseded one expires, both work.`
+            : "";
+
+          if (bar) {
+            let n = NODES.filter((k) => !same(s.v[k.key].text, saved.v[k.key].text)).length;
+            n += NODES.filter((k) => !!s.v[k.key].lock !== !!saved.v[k.key].lock).length;
+            for (const k of ["life", "longest"]) if (s.v[k] && !same(s.v[k].text, saved.v[k].text)) n++;
+            if (s.v.life && !!s.v.life.lock !== !!saved.v.life.lock) n++;
+            bar.hidden = n === 0;
+            bar.querySelector(".count").textContent = `${n} unsaved change${n === 1 ? "" : "s"}`;
+          }
+        }
+
+        new ResizeObserver(() => update(false)).observe(pic);
+        update(false);
+      }
+
+      /* Unmanaged client secrets: a box for each Expiry warning, three unless more were saved. */
+      function unmanaged(root, savedDays) {
+        const card = el("div", { class: "card" });
+        card.style.marginTop = "16px";
+        card.innerHTML = `<h3>Unmanaged client secrets</h3>
+          <p class="desc">Client secrets Lookout doesn’t rotate. It only emails before they expire. These apply to the whole Organization.</p>
+          <div class="setting first nolock"><div class="body">
+            <span class="name" id="${(root.id += "")}-l">Expiry warning emails</span>
+            <div class="control" role="group" aria-labelledby="${root.id}-l"></div>
+            <p class="help">One email for each, such as 30, 14 and 7 days before the client secret expires. Leave a box empty to send fewer.</p>
+            <div class="errs"></div>
+          </div></div>`;
+        root.append(card);
+        const control = card.querySelector(".control");
+        const errs = card.querySelector(".errs");
+        const n = Math.max(3, savedDays.length);
+        const ord = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"];
+        const inputs = [];
+        for (let i = 0; i < n; i++) {
+          const input = el("input", {
+            class: "days",
+            inputmode: "numeric",
+            value: savedDays[i] ?? "",
+            "aria-label": `${ord[i] ?? `Email ${i + 1}`} Expiry warning email, days before expiry`,
+          });
+          input.addEventListener("input", check);
+          inputs.push(input);
+          control.append(input);
+        }
+        control.append(el("span", { class: "unit" }, "days before expiry"));
+        function check() {
+          const seen = new Set();
+          const out = new Set();
+          for (const input of inputs) {
+            const t = input.value.trim();
+            let bad = false;
+            if (t !== "") {
+              const d = Number(t);
+              if (!/^\d{1,4}$/.test(t) || d < 1 || d > 730) {
+                bad = true;
+                out.add("Each must be between 1 and 730 days.");
+              } else if (seen.has(d)) {
+                bad = true;
+                out.add("Each can appear only once. Change or empty the repeated one.");
+              }
+              seen.add(d);
+            }
+            input.setAttribute("aria-invalid", bad ? "true" : "false");
+          }
+          errs.innerHTML = [...out].map((m) => `<p class="error">${m}</p>`).join("");
+        }
+      }
+
+      const ORG_DEFAULT = "Organization default";
+      const org = (h, r, w, g = 0) => ({
+        headsUp: { text: String(h) },
+        rotation: { text: String(r) },
+        warning: { text: String(w) },
+        grace: { text: String(g) },
+      });
+      const orgCard = {
+        layer: "org",
+        title: "Rotation schedule",
+        desc: "The life of one managed client secret, from the day it’s created to the day it’s deleted.",
+        lifetime: 180,
+        life: { text: "180" },
+        longest: 730,
+        values: org(40, 30, 15),
+        drag: true,
+        rows: true,
+        locks: true,
+        saveBar: true,
+      };
+
+      schedule(document.getElementById("org"), orgCard);
+      unmanaged(document.getElementById("unmanaged"), [30, 14, 7]);
+
+      schedule(document.getElementById("team"), {
+        layer: "team",
+        title: "Rotation bindings",
+        desc: "What this Team’s Rotation bindings use unless one sets its own. A blank value follows the Organization default.",
+        lifetime: 180,
+        life: { text: "", base: { days: 180, name: ORG_DEFAULT } },
+        maxLife: 365,
+        values: {
+          headsUp: { text: "", base: { days: 40, name: ORG_DEFAULT } },
+          rotation: { text: "21", base: { days: 30, name: ORG_DEFAULT } },
+          warning: { text: "", base: { days: 15, name: ORG_DEFAULT }, lockedBy: "the Organization defaults" },
+          grace: { text: "", base: { days: 0, name: ORG_DEFAULT } },
+        },
+        drag: true,
+        rows: true,
+        locks: true,
+        saveBar: true,
+      });
+
+      schedule(document.getElementById("binding"), {
+        layer: "binding",
+        frame: "dialog",
+        title: "Edit Rotation binding",
+        lifetime: 180,
+        life: { text: "180", base: { days: 180, name: ORG_DEFAULT } },
+        maxLife: 365,
+        values: {
+          headsUp: { text: "45", base: { days: 40, name: ORG_DEFAULT } },
+          rotation: { text: "21", base: { days: 21, name: "Payments Team default" } },
+          warning: { text: "15", base: { days: 15, name: ORG_DEFAULT }, lockedBy: "the Organization defaults" },
+          grace: { text: "3", base: { days: 0, name: ORG_DEFAULT } },
+        },
+        drag: true,
+        rows: true,
+        after:
+          '<div class="foot"><button type="button" class="btn">Cancel</button><button type="button" class="btn primary">Save</button></div>',
+      });
+
+      schedule(document.getElementById("bindingpage"), {
+        layer: "org",
+        title: "Rotation",
+        desc: "The current client secret of contoso-billing-api.",
+        lifetime: 180,
+        values: org(40, 30, 15, 3),
+        dates: { expires: "2027-02-13T00:00:00Z", todayDays: 52 },
+      });
+
+      schedule(document.getElementById("close"), { layer: "org", lifetime: 180, values: org(16, 15, 14), drag: true });
+      schedule(document.getElementById("grace0"), { layer: "org", lifetime: 180, values: org(40, 30, 15, 0), drag: true });
+      schedule(document.getElementById("grace7"), { layer: "org", lifetime: 180, values: org(40, 30, 15, 7), drag: true });
+      schedule(document.getElementById("phone"), orgCard);
+      schedule(document.getElementById("life27"), { layer: "org", lifetime: 27, life: { text: "27" }, values: org(10, 7, 3), drag: true });
+      schedule(document.getElementById("life86"), { layer: "org", lifetime: 86, life: { text: "86" }, values: org(40, 30, 15), drag: true });
+      schedule(document.getElementById("lifeover"), {
+        layer: "team",
+        title: "Rotation bindings",
+        desc: "What this Team’s Rotation bindings use unless one sets its own. A blank value follows the Organization default.",
+        lifetime: 180,
+        life: { text: "400", base: { days: 180, name: ORG_DEFAULT } },
+        maxLife: 365,
+        values: {
+          headsUp: { text: "", base: { days: 40, name: ORG_DEFAULT } },
+          rotation: { text: "", base: { days: 30, name: ORG_DEFAULT } },
+          warning: { text: "", base: { days: 15, name: ORG_DEFAULT } },
+          grace: { text: "", base: { days: 0, name: ORG_DEFAULT } },
+        },
+        drag: true,
+      });
+      unmanaged(document.getElementById("unmanaged5"), [60, 30, 14, 7, 1]);
+
+      for (const b of document.querySelectorAll("[data-theme-btn]")) {
+        b.addEventListener("click", () => {
+          document.documentElement.dataset.theme = b.dataset.themeBtn;
+          for (const o of document.querySelectorAll("[data-theme-btn]")) o.setAttribute("aria-pressed", String(o === b));
+        });
+      }
+    </script>
+  </body>
+</html>
