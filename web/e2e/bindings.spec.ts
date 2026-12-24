@@ -1969,3 +1969,115 @@ test("an Organization Lock leaves a binding's value, and the binding still saves
   );
   await expect(details).toContainText(kept);
 });
+
+test("update a Rotation binding to the current defaults, on a phone too, and see it rotate straight away, as the dialog says", async ({
+  page,
+}) => {
+  // As above, a rotation may wait for the scheduler.
+  test.setTimeout(180_000);
+  const { org, row, named } = await bindHrPortal(page, "E2E Update to defaults");
+  const team = `Payroll ${org.suffix.slice(-6)}`;
+  const appPath = new URL(page.url()).pathname;
+  const update = "Update to current defaults…";
+
+  // While nothing differs, it isn't there.
+  await row.getByRole("button", { name: /^More actions for/ }).click();
+  await expect(page.getByRole("menuitem", { name: "Edit…" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: update })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const bindingPath = await openBindingPage(page, row);
+  await expect(page.getByRole("button", { name: `Edit ${named}` })).toBeVisible();
+  await expect(page.getByRole("button", { name: update })).toHaveCount(0);
+
+  // Its client secret has 180 days left, inside the Team's new 200.
+  await orgTab(page, "Teams").click();
+  await page.getByRole("link", { name: team }).click();
+  await page.getByRole("tab", { name: "Defaults" }).click();
+  const defaults = page.getByRole("form", { name: `Team defaults of ${team}` });
+  await defaults.getByRole("textbox", { name: "Lifetime" }).fill("365");
+  await defaults.getByRole("textbox", { name: "Heads-up email" }).fill("250");
+  await defaults.getByRole("textbox", { name: "Rotation" }).fill("200");
+  await defaults
+    .getByRole("region", { name: "Unsaved changes" })
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(defaults.getByRole("status")).toHaveText("Saved 3 changes.");
+
+  const dialog = page.getByRole("dialog", { name: `Update to current defaults ${named}` });
+  const says = dialog.getByRole("status");
+  const headsUp = dialog.getByRole("checkbox", { name: "Heads-up email" });
+  const rotates =
+    /It rotates straight away\. Its current client secret expires in 180 days, on [^.]+, which is inside the new 200\. The superseded one keeps working until then\./;
+  const desktop = page.viewportSize();
+  if (!desktop) throw new Error("no viewport");
+  /** The dialog, open, with what it says of each kind, fits and has no violations. */
+  const check = async () => {
+    await expect(says).toHaveText(rotates);
+    await expect(says).toContainText("Its next client secret lasts 365 days.");
+    expect(await axeInEachTheme(page, { include: "[role=dialog]" })).toEqual([]);
+    await headsUp.uncheck();
+    await expect(says).toHaveText(
+      "These values don’t fit together. The Heads-up email, 40 days, must go out before the rotation, 200 days before expiry. Tick Heads-up email too, or untick Rotation. Nothing is changed until they do.",
+    );
+    await expect(dialog.getByRole("button", { name: "Update 2 values" })).toBeDisabled();
+    expect(await axeInEachTheme(page, { include: "[role=dialog]" })).toEqual([]);
+    // Nothing in it scrolls sideways.
+    expect(
+      await dialog
+        .locator("*")
+        .evaluateAll(
+          (els) =>
+            els.filter(
+              (el) =>
+                el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === "auto",
+            ).length,
+        ),
+    ).toBe(0);
+    await headsUp.check();
+  };
+
+  await test.step("on a phone, from its row's menu", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(appPath);
+    await choose(row, update);
+    await expect(dialog.getByRole("row", { name: /^Rotation/ })).toContainText(
+      "Saved: 30 days before expiryNew bindings use: 200 days",
+    );
+    await check();
+    await page.keyboard.press("Escape");
+    await expect(row.getByRole("button", { name: /^More actions/ })).toBeFocused();
+  });
+
+  await test.step("on its page, where it's saved", async () => {
+    await page.setViewportSize(desktop);
+    await page.goto(bindingPath);
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+    await page.getByRole("button", { name: update }).click();
+    await expect(dialog.getByRole("row", { name: /^Deletion warning email/ })).toHaveText(
+      "Deletion warning email15 days before expiry15 days",
+    );
+    await expect(dialog.getByRole("checkbox")).toHaveCount(3);
+    await check();
+    await dialog.getByRole("button", { name: "Update 3 values" }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: `Updated 3 values of ${named}.` }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: update })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: `Force rotation of ${named}` })).toBeFocused();
+    const details = page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Details", exact: true }) });
+    await expect(details).toContainText("Lifetime365 days");
+    await expect(details).toContainText("Rotation200 days before expiry");
+    await expect(details).not.toContainText("New bindings use");
+  });
+
+  await test.step("and Lookout does rotate it, with nobody asking", async () => {
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByRole("button", { name: `Write now to ${named}` })).toBeVisible({
+        timeout: 2_000,
+      });
+    }).toPass({ timeout: 90_000 });
+  });
+});

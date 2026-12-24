@@ -45,6 +45,7 @@ import {
   InterruptedRotationPill,
   RepairDialog,
   RotationProgress,
+  UpdateToDefaultsDialog,
   WriteNowDialog,
 } from "../../components/Bindings";
 import { NoteCard } from "../../components/NoteEditor";
@@ -188,7 +189,8 @@ function BindingView({
   const announcement = useRotationNews(orgSlug, b, () => {
     setRotationMessage(null);
   });
-  // Where focus goes when Write now, which had it, has gone.
+  // Where focus goes when Write now, or Update to current defaults…, which
+  // had it, has gone.
   const forceButton = useRef<HTMLButtonElement>(null);
   const done = rotationMessage ?? message;
   const action = { orgSlug, app, binding: b, size: "md", onOpen: clear } as const;
@@ -259,6 +261,12 @@ function BindingView({
                     waitSeconds={detail.rotationPropagationWaitSeconds}
                     buttonRef={forceButton}
                     onDone={setRotationMessage}
+                  />
+                  <UpdateToDefaultsDialog
+                    {...action}
+                    policy={policyOf(tenant)}
+                    returnFocus={forceButton}
+                    onDone={setMessage}
                   />
                   <EditBindingDialog
                     {...action}

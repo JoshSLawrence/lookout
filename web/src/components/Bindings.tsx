@@ -20,6 +20,7 @@ import {
   deleteRotationBinding,
   forceCleanup,
   forceRotation,
+  getRotationBinding,
   orgQuery,
   repairRotationBinding,
   teamKeyVaultsQuery,
@@ -42,7 +43,7 @@ import {
 import { bindingLabel } from "../bindingNames";
 import { blockedNote } from "../extraAddresses";
 import { keptUnregistered, keptVault, startingVault, vaultHost, vaultRequest } from "../keyVaults";
-import { describeExpiry, inGracePeriod, plural } from "../labels";
+import { describeExpiry, inGracePeriod, plural, rotationValueNames } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import {
   forTeam,
@@ -51,7 +52,17 @@ import {
   type TeamDefaults,
   type TenantPolicy,
 } from "../rotationPolicy";
-import { newBindingsUse } from "../rotationValues";
+import { newBindingsUse, valueText } from "../rotationValues";
+import {
+  differingValues,
+  effectsOf,
+  problemsOf,
+  updatedSchedule,
+  type Effects,
+  type Problems,
+  type ValueField,
+} from "../updateToDefaults";
+import { useWidth } from "../useWidth";
 import { BindingName } from "./BindingName";
 import { NoVaultShared, VaultPicker } from "./KeyVaults";
 import { useOpen, type OpenedBy } from "./openedBy";
@@ -60,6 +71,7 @@ import { RotationScheduleFields, type ScheduleRow } from "./RotationScheduleFiel
 import {
   Button,
   Callout,
+  Cell,
   Checkbox,
   DefinitionList,
   Dialog,
@@ -72,6 +84,7 @@ import {
   Pill,
   Radio,
   Select,
+  Table,
   Textarea,
   Time,
   cx,
@@ -1302,6 +1315,308 @@ export function EditBindingDialog({
         )}
       </WithDefaults>
     </Dialog>
+  );
+}
+
+/**
+ * Copies to a binding the current defaults that the person ticks, of those
+ * its values differ from, and says first what that does. Its button is there
+ * only while a value differs. Its dialog stays open whatever a reload says.
+ */
+export function UpdateToDefaultsDialog({
+  orgSlug,
+  app,
+  binding: b,
+  policy,
+  returnFocus,
+  onOpen,
+  onDone,
+  size = "sm",
+  openedBy,
+}: ActionProps & {
+  policy: TenantPolicy;
+  /** What stays beside its button, where focus goes once that has gone. */
+  returnFocus?: RefObject<HTMLButtonElement | null>;
+  openedBy?: OpenedBy;
+}) {
+  const { open, setOpen, onCloseAutoFocus } = useOpen(openedBy);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) onOpen();
+        setOpen(o);
+      }}
+      onCloseAutoFocus={
+        onCloseAutoFocus ??
+        ((event) => {
+          // Once nothing differs, its button has gone.
+          if (button.current) return;
+          event.preventDefault();
+          returnFocus?.current?.focus();
+        })
+      }
+      trigger={
+        openedBy || differingValues(b).length === 0 ? undefined : (
+          // Its words are its name, as the page it's on is the binding's.
+          <Button ref={button} size={size}>
+            Update to current defaults…
+          </Button>
+        )
+      }
+      title="Update to current defaults"
+      subject={<BindingName binding={b} form="inline" />}
+      description={`Tick the values to copy from what a new Rotation binding of ${app.teamName ?? "its Team"} would get. This binding then keeps them, whatever the defaults do next.`}
+      className="w-[min(560px,calc(100vw-32px))]"
+    >
+      <UpdateToDefaultsForm
+        orgSlug={orgSlug}
+        app={app}
+        binding={b}
+        policy={policy}
+        onDone={(text) => {
+          setOpen(false);
+          onDone(text);
+        }}
+      />
+    </Dialog>
+  );
+}
+
+/** Below this width, the table puts a value's two numbers under its name. */
+const UPDATE_COMPACT_WIDTH = 400;
+
+function UpdateToDefaultsForm({
+  orgSlug,
+  app,
+  binding: current,
+  policy,
+  onDone,
+}: Omit<ActionProps, "onOpen" | "size"> & { policy: TenantPolicy }) {
+  const reload = useReload(orgSlug);
+  // As the dialog opened: the values ticked are saved as it shows them,
+  // though the page behind it may load newer ones.
+  const [b] = useState(current);
+  const differing = differingValues(b);
+  const [ticked, setTicked] = useState<ReadonlySet<ValueField>>(() => new Set(differing));
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  const compact = width !== 0 && width < UPDATE_COMPACT_WIDTH;
+  const schedule = updatedSchedule(b, ticked);
+  const save = useMutation({
+    mutationFn: async () => {
+      // The API takes the whole binding. What isn't ticked is sent as it is
+      // now, so a change someone made since the dialog opened stays.
+      const fresh = await getRotationBinding(orgSlug, app.id, b.id);
+      return updateRotationBinding(orgSlug, app.id, b.id, {
+        ...vaultRequest(
+          fresh.registeredVault
+            ? { kind: "registered", id: fresh.registeredVault.id }
+            : { kind: "uri" },
+          fresh.vaultUri,
+        ),
+        keyVaultSecretName: fresh.keyVaultSecretName,
+        schedule: updatedSchedule({ schedule: fresh.schedule, defaults: b.defaults }, ticked),
+        extraRecipients: fresh.extraRecipients,
+      });
+    },
+    onSuccess: async (saved) => {
+      const updated = plural(ticked.size, "value");
+      await reload();
+      onDone(`Updated ${updated} of ${bindingLabel(saved)}.`);
+    },
+    // The defaults may have changed: opened again, it shows them.
+    onError: () => reload(),
+  });
+  const problems = problemsOf(b, ticked, policy, app.teamName ?? undefined);
+  const fits = problems.misfits.length + problems.refusals.length === 0;
+  const ready = ticked.size > 0 && fits;
+  const toggle = (field: ValueField) => {
+    const next = new Set(ticked);
+    if (!next.delete(field)) next.add(field);
+    setTicked(next);
+    // A refusal was for them as they were.
+    if (save.error) save.reset();
+  };
+  return (
+    <DialogForm
+      label={`Update ${bindingLabel(b)} to current defaults`}
+      onSubmit={() => {
+        if (ready) save.mutate();
+      }}
+      footer={
+        <>
+          <Cancel />
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={!ready}
+            loading={save.isPending}
+            loadingLabel="Updating…"
+          >
+            {ticked.size === 0 ? "Update" : `Update ${plural(ticked.size, "value")}`}
+          </Button>
+        </>
+      }
+    >
+      <div ref={root}>
+        <Table
+          head={compact ? ["Value"] : ["Value", "Saved", "New bindings use"]}
+          label="Values to update"
+        >
+          {rotationValueNames.map(([field, name]) => {
+            const differs = differing.includes(field);
+            const saved = valueText(field, b.schedule[field]);
+            const now = plural(b.defaults[field].days, "day");
+            const numbers = compact && (
+              <span className="block text-xs">
+                <span className="block">Saved: {saved}</span>
+                <span className="block">New bindings use: {now}</span>
+              </span>
+            );
+            return (
+              <tr key={field} className={differs ? undefined : "text-fg-3"}>
+                <Cell>
+                  {differs ? (
+                    <Checkbox
+                      label={<span className="font-medium">{name}</span>}
+                      help={numbers || undefined}
+                      checked={ticked.has(field)}
+                      onChange={() => {
+                        toggle(field);
+                      }}
+                    />
+                  ) : (
+                    // Under the names beside a box.
+                    <div className="pl-6">
+                      {name}
+                      {numbers}
+                    </div>
+                  )}
+                </Cell>
+                {!compact && (
+                  <>
+                    <Cell className="tabular-nums">{saved}</Cell>
+                    <Cell className="tabular-nums">{now}</Cell>
+                  </>
+                )}
+              </tr>
+            );
+          })}
+        </Table>
+      </div>
+      {/* It says what changes as the boxes do. */}
+      <div role="status" className="flex flex-col gap-2">
+        {ticked.size === 0 ? (
+          <p className="text-xs text-fg-3">Nothing is ticked, so nothing would change.</p>
+        ) : fits ? (
+          <UpdateEffects effects={effectsOf(b, schedule, policy)} binding={b} next={schedule} />
+        ) : (
+          <UpdateProblems problems={problems} />
+        )}
+      </div>
+      {save.error instanceof ValidationFailedError ? (
+        <Callout tone="danger">
+          {save.error.violations.map((v) => (
+            <p key={`${v.field} ${v.message}`}>{v.message}</p>
+          ))}
+        </Callout>
+      ) : (
+        <ErrorAlert error={save.error} />
+      )}
+    </DialogForm>
+  );
+}
+
+/** Why what's ticked can't be saved with what's kept. */
+function UpdateProblems({ problems: { misfits, refusals } }: { problems: Problems }) {
+  return (
+    <Callout tone="danger" role="none">
+      {misfits.length > 0 && (
+        <p>
+          <b className="font-semibold">These values don’t fit together.</b> {misfits.join(" ")}{" "}
+          Nothing is changed until they do.
+        </p>
+      )}
+      {refusals.map((text) => (
+        <p key={text}>{text}</p>
+      ))}
+    </Callout>
+  );
+}
+
+/** What updating a binding's values does, before it's done. */
+function UpdateEffects({
+  effects: { rotates, cleanup, lifetime },
+  binding: b,
+  next,
+}: {
+  effects: Effects;
+  binding: RotationBinding;
+  next: Schedule;
+}) {
+  const threshold = next.rotationThresholdDays;
+  const expiry = describeExpiry(rotates?.endAt);
+  const expired = expiry.startsWith("Expired");
+  return (
+    <>
+      {rotates && (
+        <Callout tone="warning">
+          <p>
+            <b className="font-semibold">
+              {rotates.when === "now"
+                ? "It rotates straight away."
+                : "Lookout tries to rotate it again within the hour."}
+            </b>{" "}
+            {rotates.endAt === undefined ? (
+              "A rotation was asked for, and its saved values stopped it."
+            ) : (
+              <>
+                Its current client secret {expiry.toLowerCase()}, on{" "}
+                <Time at={rotates.endAt} dateOnly />
+                {!expired &&
+                  `, which is inside ${threshold === b.schedule.rotationThresholdDays ? "its" : "the new"} ${String(threshold)}`}
+                .
+                {rotates.when === "now" &&
+                  !expired &&
+                  " The superseded one keeps working until then."}
+              </>
+            )}
+          </p>
+        </Callout>
+      )}
+      {cleanup && (
+        <Callout tone="warning">
+          <p>
+            {cleanup.count === 1
+              ? "Its superseded client secret is deleted "
+              : `Its ${String(cleanup.count)} superseded client secrets are deleted sooner, the first `}
+            {cleanup.at === null ? (
+              "straight away, not on "
+            ) : (
+              <>
+                on <Time at={cleanup.at} dateOnly />, not{" "}
+              </>
+            )}
+            <Time at={cleanup.was} dateOnly />.
+          </p>
+        </Callout>
+      )}
+      {lifetime && (
+        <p className="text-xs text-fg-3">
+          {lifetime.rotating
+            ? `The rotation in progress keeps the Lifetime it started with. The client secret after it lasts ${plural(lifetime.days, "day")}.`
+            : `Its next client secret lasts ${plural(lifetime.days, "day")}.`}
+          {!lifetime.rotating && lifetime.currentEndAt && (
+            <>
+              {" "}
+              The current one still expires on <Time at={lifetime.currentEndAt} dateOnly />.
+            </>
+          )}
+        </p>
+      )}
+    </>
   );
 }
 

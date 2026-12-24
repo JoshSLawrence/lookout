@@ -210,8 +210,8 @@ az ad app owner add --id <mail-client-id> --owner-object-id "$sp"
 Lookout finds out which of the mail app registration's client secrets you
 entered by its hint, the first three characters Entra shows, reading them
 through the Entra connection of the same Entra tenant (from its mirror, or
-live if it doesn't mirror the mail app registration). Once it's within the
-Organization default rotation threshold, Lookout creates a new client secret
+live if it doesn't mirror the mail app registration). Once its expiry is within
+`Rotation` on the Defaults page, Lookout creates a new client secret
 with the Organization default Lifetime, and switches to it only once Entra has
 issued a token for it. For an hour, it also keeps the old
 one, encrypted, and sends with that if Entra refuses the new one, as it can now

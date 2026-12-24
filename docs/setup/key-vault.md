@@ -318,8 +318,8 @@ az ad app owner add --id "$app_id" --owner-object-id "$sp"
 ```
 
 Lookout finds out which of the app registration's client secrets you entered
-by its hint, the first three characters Entra shows. Once it's within the
-Organization default rotation threshold, Lookout creates a new client secret
+by its hint, the first three characters Entra shows. Once its expiry is within
+`Rotation` on the Defaults page, Lookout creates a new client secret
 with the Organization default Lifetime, and switches to it only once Entra has
 issued a Key Vault token for it. It calls no vault. The
 vaults that use the connection carry on, with nothing to verify again, and a
