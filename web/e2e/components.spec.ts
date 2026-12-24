@@ -945,7 +945,7 @@ test("the rotation schedule's names don't cover each other at twice the text siz
         const words = document.createRange();
         words.selectNodeContents(el);
         return {
-          line: el.closest("[aria-hidden]"),
+          line: el.parentElement?.parentElement,
           text: el.textContent,
           ...words.getBoundingClientRect().toJSON(),
         } as { line: Element | null; text: string } & DOMRect;

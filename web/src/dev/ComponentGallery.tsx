@@ -1852,7 +1852,7 @@ function RotationSchedules() {
   return (
     <Section
       title="Rotation schedule"
-      description="RotationScheduleFields: the life of one client secret as a line, over the rows that set it. Type a number, and its point follows. RotationSchedule is the line alone. A hollow point follows the level above, a filled one is set here, and a Locked one is a lock, grey if the level above Locks it."
+      description="RotationScheduleFields: the life of one client secret as a line, over the rows that set it. Type a number, and its point follows, or drag the point. RotationSchedule is the line alone. A hollow point follows the level above, a filled one is set here, and a Locked one is a lock, grey if the level above Locks it."
     >
       <Card title="As a Team sets it" className="max-w-3xl" bodyClassName="@container/settings">
         <TeamScheduleDemo />
@@ -1934,7 +1934,7 @@ function TeamScheduleDemo() {
     value,
     onChange,
     days: value === "" ? organization : daysIn(value),
-    inherited: value === "",
+    inherited: value === "" && "Organization default",
     errors: value !== "" && daysIn(value) === null ? ["Enter a whole number of days."] : [],
     source: `Organization default: ${String(organization)}.`,
     placeholder: `Organization default: ${String(organization)}`,
@@ -1987,7 +1987,7 @@ function BindingScheduleDemo() {
     value,
     onChange,
     days: daysIn(value),
-    inherited: daysIn(value) === base,
+    inherited: daysIn(value) === base && whose,
     errors: daysIn(value) === null ? ["Enter a whole number of days."] : [],
     source: (
       <span className="block">

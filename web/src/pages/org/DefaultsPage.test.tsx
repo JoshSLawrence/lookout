@@ -992,7 +992,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     expect(four).toHaveTextContent(/^4 Teams set their own, 1 of them Locked\.$/);
     expect(within(four).queryByRole("link")).not.toBeInTheDocument();
     expect(
-      within(four).getByRole("button", { name: "4 Teams that set their own rotation threshold" }),
+      within(four).getByRole("button", { name: "4 Teams that set their own rotation" }),
     ).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.queryByText(/Search \(20 days\)/)).not.toBeInTheDocument();
   });
@@ -1272,7 +1272,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     expect(popover).toHaveTextContent("ContosoFabrikamLitwareNorthwind Traders");
   });
 
-  it("names each setting's count for its setting", async () => {
+  it("names each setting's count, and its list, for its setting", async () => {
     useDefaults();
     server.use(
       handlers.rotationOverrides({
@@ -1288,11 +1288,19 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       name: "4 Teams that set their own Lifetime",
     });
     const headsUp = screen.getByRole("button", {
-      name: "4 Teams that set their own heads-up offset",
+      name: "4 Teams that set their own Heads-up email",
     });
     // Each name starts with what it shows.
     expect(lifetime).toHaveTextContent(/^4 Teams$/);
     expect(headsUp).toHaveTextContent(/^4 Teams$/);
+
+    await userEvent.click(headsUp);
+    const dialog = screen.getByRole("dialog", { name: "Teams that set their own Heads-up email" });
+    expect(dialog).toHaveAccessibleDescription(
+      "The Organization default is 40 days before expiry.",
+    );
+    expect(within(dialog).getByRole("columnheader", { name: "Heads-up email" })).toBeVisible();
+    expect(within(dialog).getAllByText("45 days before expiry")).toHaveLength(4);
   });
 
   it("opens more than ten Entra tenants of a warning in a dialog, and an error for them blocks Save", async () => {
@@ -1909,6 +1917,19 @@ describe("Organization defaults' one save bar", () => {
       expect(within(theForm()).getByRole("alert")).toHaveTextContent(
         "1 setting needs fixing before this can save.",
       );
+    });
+
+    it("gives focus to the box of a number out of order, not to its point on the line", async () => {
+      useDefaults();
+      useOverview();
+      renderApp("/o/contoso/defaults");
+      await changeThreshold("50");
+      await userEvent.click(overview());
+      await userEvent.click(within(dialog()).getByRole("button", { name: "Save and leave" }));
+      await waitFor(() => {
+        expect(screen.getByRole("textbox", { name: "Heads-up email" })).toHaveFocus();
+      });
+      expect(screen.getByRole("slider", { name: "Heads-up email" })).toBeInvalid();
     });
 
     it("stays, and the bar says why, when Save and leave fails", async () => {

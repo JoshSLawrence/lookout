@@ -7,6 +7,7 @@ import {
   type EntraTenant,
   type OrganizationDefaults,
   type OrphanHandling,
+  type RotationValues,
 } from "../../api/client";
 import {
   entraTenantsQuery,
@@ -436,18 +437,18 @@ function DefaultsForm({
   const clearingTeams = (overrides.data?.teamDefaults ?? []).filter((t) => locking.has(t.field));
   // Each unlocked default names the Teams that set their own value of it,
   // beside its value as saved.
-  const savedDays: Record<string, number> = {
+  const savedDays: Record<keyof RotationValues, number> = {
     lifetimeDays: saved.lifetime.days,
     rotationThresholdDays: saved.rotationThreshold.days,
     headsUpOffsetDays: saved.headsUpOffset.days,
     deletionWarningOffsetDays: saved.deletionWarningOffset.days,
   };
-  const teamsOwn = (field: string, locked: boolean) =>
+  const teamsOwn = (field: keyof RotationValues, locked: boolean) =>
     !locked && (
       <TeamsSetTheirOwn
         orgSlug={orgSlug}
         field={field}
-        defaultDays={savedDays[field] ?? 0}
+        defaultDays={savedDays[field]}
         teams={(overrides.data?.teamDefaults ?? []).filter((t) => t.field === field)}
       />
     );
@@ -457,7 +458,7 @@ function DefaultsForm({
     key: "headsUp" | "threshold" | "deletionWarning",
     lockKey: "headsUpLocked" | "thresholdLocked" | "deletionWarningLocked",
     field: string,
-    overridden: string,
+    overridden: keyof RotationValues,
   ): ScheduleRow => ({
     value: draft[key],
     days: wholeNumber.test(draft[key].trim()) ? Number(draft[key].trim()) : null,
