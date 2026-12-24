@@ -44,6 +44,11 @@ import { EntraTenantPage } from "./pages/org/EntraTenantPage";
 import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
 import { validateMasterListSearch, type MasterListSearch } from "./pages/org/masterListSearch";
 import { DefaultsPage } from "./pages/org/DefaultsPage";
+import { DifferingBindingsPage } from "./pages/org/DifferingBindingsPage";
+import {
+  validateDifferingBindingsSearch,
+  type DifferingBindingsSearch,
+} from "./pages/org/differingBindingsSearch";
 import { EmailLayout } from "./pages/org/EmailLayout";
 import { ExtraAddressesPage } from "./pages/org/ExtraAddressesPage";
 import {
@@ -416,6 +421,29 @@ const defaultsRoute = createRoute({
   component: DefaultsPage,
 });
 
+// The Rotation bindings that differ from the current defaults, for whoever
+// may edit them, so also a Team owner, whom Defaults itself isn't for. Its
+// search and filters live in the URL.
+const differingBindingsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/defaults/rotation-bindings",
+  staticData: { crumb: "Rotation bindings that differ", crumbParent: defaultsRoute },
+  validateSearch: (search: Record<string, unknown>): DifferingBindingsSearch =>
+    validateDifferingBindingsSearch(search),
+  component: DifferingBindingsPage,
+});
+
+// The result page of an update of them to the defaults, the same page as
+// every bulk action's, whose crumb is the list it came from.
+const bindingBulkActionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/defaults/rotation-bindings/bulk-actions/$bulkActionId",
+  staticData: { crumb: BulkActionCrumb, crumbParent: differingBindingsRoute },
+  validateSearch: (search: Record<string, unknown>): BulkActionSearch =>
+    validateBulkActionSearch(search),
+  component: BulkActionPage,
+});
+
 // The Organization's email, for Organization admins, in four routed tabs:
 // the Mail connection, the Deliveries, the Organization digest's extra
 // addresses, and who gets Organization admin email.
@@ -643,6 +671,8 @@ export const routeTree = rootRoute.addChildren([
       keyVaultConnectionRoute,
       registeredVaultRoute,
       defaultsRoute,
+      differingBindingsRoute,
+      bindingBulkActionRoute,
       emailRoute.addChildren([
         mailConnectionRoute,
         deliveriesRoute,

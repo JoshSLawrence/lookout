@@ -139,6 +139,19 @@ describe("A Team's Defaults tab", () => {
     expect(tabs.slice(-2)).toEqual(["Defaults", "Activity"]);
   });
 
+  it("says how many of the Team's Rotation bindings differ from the current defaults", async () => {
+    server.use(handlers.differingBindingCounts(38, 212, payments.id));
+    const panel = await openDefaults(payments, nothingSet());
+    const review = await within(panel).findByRole("link", { name: "Review them" });
+    expect(review).toHaveAttribute(
+      "href",
+      `/o/contoso/defaults/rotation-bindings?teamId=${payments.id}`,
+    );
+    expect(review.closest("p")).toHaveTextContent(
+      "38 of this Team’s 212 Rotation bindings differ from the current defaults. Review them",
+    );
+  });
+
   it("isn't there for someone outside the Team", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),

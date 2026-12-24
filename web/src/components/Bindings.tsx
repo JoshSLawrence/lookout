@@ -98,7 +98,12 @@ import {
 /** After a change, reload what shows bindings. */
 function useReload(orgSlug: string) {
   const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
+      // Whether it differs from the current defaults.
+      queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "rotation-bindings"] }),
+    ]);
 }
 
 /**

@@ -26,6 +26,7 @@ export type RowsTable =
   | "audit"
   | "bulk-action-items"
   | "deliveries"
+  | "differing-bindings"
   | "invitations"
   | "members"
   | "requests"

@@ -131,6 +131,13 @@ export type TransferPreview = Schemas["TransferPreview"];
 export type TransferBinding = Schemas["TransferBinding"];
 export type TransferRequest = Schemas["TransferRequest"];
 export type RotationBinding = Schemas["RotationBinding"];
+/** A Rotation binding with a value that differs from the current defaults. */
+export type DifferingBinding = Schemas["DifferingBinding"];
+export type DifferingBindingList = Schemas["DifferingBindingList"];
+export type BindingDiffers = Schemas["BindingDiffers"];
+/** The search and filters of the Rotation bindings that differ, as its list and a bulk action's selection take them. */
+export type DifferingBindingFilters = Schemas["DifferingBindingListQuery"];
+export type RotationValueField = Schemas["RotationValueField"];
 export type ManagedClientSecret = Schemas["ManagedClientSecret"];
 export type CreateRotationBindingRequest = Schemas["CreateRotationBindingRequest"];
 export type UpdateRotationBindingRequest = Schemas["UpdateRotationBindingRequest"];

@@ -1381,6 +1381,30 @@ describe("bulk action labels", () => {
     ).toBe("Deleted 3 Teams; 1 failed");
   });
 
+  it("says which values a bulk update to the current defaults updates", () => {
+    const update = { action: "rotation_bindings.update_to_defaults" };
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.started", {
+          ...update,
+          rows: 1204,
+          skipped: 0,
+          values: ["lifetimeDays", "rotationThresholdDays"],
+        }),
+      ),
+    ).toBe("Started updating 1,204 Rotation bindings to current defaults (Lifetime, Rotation)");
+    expect(
+      describeAuditEntry(
+        bulk("bulk_action.stopped", { ...update, done: 1, notStarted: 2, failed: 0 }),
+      ),
+    ).toBe(
+      "Stopped updating Rotation bindings to current defaults: 1 Rotation binding updated, 2 not started",
+    );
+    expect(
+      describeAuditEntry(bulk("bulk_action.finished", { ...update, done: 3, failed: 1 })),
+    ).toBe("Updated 3 Rotation bindings to current defaults; 1 failed");
+  });
+
   it("says a bulk Remove's Team or the Organization, and a Revoke's or a Resend's Invitations", () => {
     expect(
       describeAuditEntry(

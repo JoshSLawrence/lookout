@@ -23,6 +23,7 @@ import { keptVault, vaultHost, type VaultChoice } from "../keyVaults";
 import { plural } from "../labels";
 import { validateTeamDefaults, type RotationValue } from "../rotationPolicy";
 import { useOrg } from "../useOrg";
+import { DifferingBindingsCount } from "./DifferingBindings";
 import { VaultPicker } from "./KeyVaults";
 import { RotationSchedule, type SchedulePoint } from "./RotationSchedule";
 import { RotationScheduleFields, type ScheduleRow } from "./RotationScheduleFields";
@@ -422,6 +423,7 @@ function TeamDefaultsForm({
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "rotation-bindings"] }),
         queryClient.invalidateQueries({ queryKey: teamKeyVaultsQuery(orgSlug, teamId).queryKey }),
       ]),
   });
@@ -536,7 +538,12 @@ function TeamDefaultsForm({
         title={title}
         description={intro}
         bodyClassName="@container/settings"
-        footer={<FormStatus changed={form.count > 0} defaults={saved} />}
+        footer={
+          <div className="flex flex-col gap-1">
+            <FormStatus changed={form.count > 0} defaults={saved} />
+            <DifferingBindingsCount orgSlug={orgSlug} teamId={teamId} />
+          </div>
+        }
       >
         <Setting
           label="Key Vault for new Rotation bindings"

@@ -56,6 +56,7 @@ export function TeamSearch({
   label,
   manageable = false,
   exclude,
+  placeholder = "Search Teams",
   className,
   ...mode
 }: {
@@ -69,6 +70,8 @@ export function TeamSearch({
   manageable?: boolean;
   /** Teams not to offer, such as those already chosen. */
   exclude?: ReadonlySet<string>;
+  /** What the empty box says, such as "All Teams" for a filter that keeps them all. */
+  placeholder?: string;
   className?: string;
 } & TeamSearchMode) {
   const value = mode.clearOnPick ? undefined : mode.value;
@@ -182,7 +185,7 @@ export function TeamSearch({
       message={message}
       footer={close ? closeLine : more ? showing : undefined}
       announcement={announcement}
-      placeholder="Search Teams"
+      placeholder={placeholder}
       // The one search's most.
       maxLength={MAX_SEARCH_LENGTH}
       showLabel="Show Teams"

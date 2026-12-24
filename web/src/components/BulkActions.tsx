@@ -13,7 +13,13 @@ import {
   type Ref,
 } from "react";
 
-import type { BulkAction, BulkActionName, BulkActionSkip, BulkSelection } from "../api/client";
+import type {
+  BulkAction,
+  BulkActionName,
+  BulkActionSkip,
+  BulkSelection,
+  RotationValueField,
+} from "../api/client";
 import {
   bulkActionItems,
   bulkActionQuery,
@@ -44,13 +50,20 @@ import {
   type BulkLine as Line,
 } from "../bulkActions";
 import {
+  onBindings,
+  rotationsFor,
+  startingValues as allValues,
+  updateConsequence,
+  updateVerbCount,
+} from "../bulkBindings";
+import {
   memberConsequence,
   memberPast,
   memberVerb,
   memberVerbCount,
   onMembers,
 } from "../bulkMembers";
-import { counted } from "../labels";
+import { counted, rotationValueNames } from "../labels";
 import { useWidth } from "../useWidth";
 import { JUSTIFICATION_MAX_LENGTH } from "./Claims";
 import { TeamSearch, type TeamRef } from "./TeamSearch";
@@ -58,6 +71,7 @@ import {
   Button,
   Callout,
   Cell,
+  Checkbox,
   Dialog,
   DialogClose,
   ErrorAlert,
@@ -88,7 +102,10 @@ import { controlMotion } from "./ui/styles";
  * Deny asks for one reason for all of them, optional, as one decision's is;
  * a Cancel, a Remove, a Revoke or a Resend asks for nothing but its phrase.
  * A Delete of Teams lists each Team with what it takes with it, and asks,
- * for one Team, for its name, typed exactly, as one Delete Team does.
+ * for one Team, for its name, typed exactly, as one Delete Team does. An
+ * update of Rotation bindings to the defaults asks which of the five values
+ * to update, and says what that does, with how many rotate straight away
+ * (defaults-grandfathering.md §2, "Update many").
  */
 export function BulkConfirmDialog({
   orgSlug,
@@ -98,11 +115,14 @@ export function BulkConfirmDialog({
   onStarted,
   afterStart,
   initialTeam,
+  startingValues,
 }: {
   orgSlug: string;
   action: BulkActionName;
   /** A Request's Team to start with, such as the Claim's whose rows it requests; none otherwise. */
   initialTeam?: TeamRef;
+  /** The values an update to the defaults starts with ticked: all five without them. */
+  startingValues?: RotationValueField[];
   /** The rows, as the list's selection gives them. */
   selection: BulkSelection;
   /** It's closing: the page stops rendering it. It's rendered only while it's open, so each opening starts afresh. */
@@ -127,6 +147,11 @@ export function BulkConfirmDialog({
   const [reason, setReason] = useState("");
   // Remove, Revoke and Resend, of a list of people or of Invitations.
   const members = onMembers(action);
+  // Update to current defaults, of Rotation bindings: which values.
+  const updates = onBindings(action);
+  const [values, setValues] = useState<ReadonlySet<RotationValueField>>(
+    () => new Set(startingValues ?? allValues("any")),
+  );
   // The Team to claim or request for: none until the person chooses one, as
   // a Claim's phrase names it.
   const [team, setTeam] = useState<TeamRef | undefined>(isRequest ? initialTeam : undefined);
@@ -143,6 +168,7 @@ export function BulkConfirmDialog({
         forTeam ? team?.id : undefined,
         isRequest ? justification : undefined,
         decides && reason.trim() !== "" ? reason : undefined,
+        updates ? [...values] : undefined,
       ),
     onSuccess: (res) => {
       started.current = true;
@@ -178,6 +204,7 @@ export function BulkConfirmDialog({
   const teamRef = useRef<HTMLDivElement>(null);
   const justificationRef = useRef<HTMLTextAreaElement>(null);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const valuesRef = useRef<HTMLFieldSetElement>(null);
   const prepared = b !== undefined;
   const startedWithTeam = useRef(team !== undefined);
   useEffect(() => {
@@ -185,8 +212,9 @@ export function BulkConfirmDialog({
     if (isRequest && startedWithTeam.current) justificationRef.current?.focus();
     else if (forTeam) teamRef.current?.querySelector("input")?.focus();
     else if (decides) reasonRef.current?.focus();
+    else if (updates) valuesRef.current?.querySelector("input")?.focus();
     else if (phrase !== undefined) phraseRef.current?.focus();
-  }, [prepared, phrase, forTeam, isRequest, decides]);
+  }, [prepared, phrase, forTeam, isRequest, decides, updates]);
 
   const toDo = b ? b.counts.waiting : 0;
   // A Delete of one Team asks for its name, as one Delete Team does: its
@@ -203,13 +231,16 @@ export function BulkConfirmDialog({
             : `Delete ${counted(toDo, "Team")}`
           : members && b && toDo > 0
             ? memberVerbCount(action, toDo)
-            : bulkActionTitles[action];
+            : updates && b && toDo > 0
+              ? `${updateVerbCount(toDo)} to current defaults`
+              : bulkActionTitles[action];
   const nothing = b !== undefined && toDo === 0;
   const matches =
     !asksPhrase ||
     (phrase !== undefined && (oneTeam ? typed === phrase : samePhrase(typed, phrase)));
   const justified = !isRequest || justification.trim() !== "";
-  const ready = matches && (!forTeam || team !== undefined) && justified;
+  const ready =
+    matches && (!forTeam || team !== undefined) && justified && (!updates || values.size > 0);
   // What a Request still needs before its verb can be pressed, said under
   // its fields, which describes the verb until it has them.
   const needs =
@@ -246,10 +277,15 @@ export function BulkConfirmDialog({
             ? b
               ? memberVerbCount(action, toDo)
               : bulkActionTitles[action]
-            : b
-              ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
-              : "Delete client secrets";
+            : updates
+              ? b
+                ? updateVerbCount(toDo)
+                : "Update Rotation bindings"
+              : b
+                ? `Delete ${counted(b.clientSecretsToDelete, "client secret")}`
+                : "Delete client secrets";
   const needsId = useId();
+  const effectsId = useId();
   return (
     <Dialog
       open
@@ -267,7 +303,7 @@ export function BulkConfirmDialog({
       }}
       title={
         nothing
-          ? `None of the ${b.counts.total.toLocaleString()} selected can be ${isClaim ? "claimed" : isRequest ? "requested" : ofRequests ? decisionPast(action) : isDelete ? "deleted" : members ? memberPast(action) : "cleaned up"}`
+          ? `None of the ${b.counts.total.toLocaleString()} selected can be ${isClaim ? "claimed" : isRequest ? "requested" : ofRequests ? decisionPast(action) : isDelete ? "deleted" : members ? memberPast(action) : updates ? "updated" : "cleaned up"}`
           : title
       }
       form={nothing ? undefined : { label: title, onSubmit: go }}
@@ -290,11 +326,14 @@ export function BulkConfirmDialog({
             </DialogClose>
             <Button
               type="submit"
-              // An Approve, and a Resend, which sends again what was sent,
-              // are primary; the rest deny, cancel, remove or revoke, and
-              // are red.
+              // An Approve, an update to the defaults, and a Resend, which
+              // sends again what was sent, are primary; the rest deny,
+              // cancel, remove or revoke, and are red.
               variant={
-                forTeam || action === "requests.approve" || action === "invitations.resend"
+                forTeam ||
+                updates ||
+                action === "requests.approve" ||
+                action === "invitations.resend"
                   ? "primary"
                   : "danger-solid"
               }
@@ -303,9 +342,11 @@ export function BulkConfirmDialog({
               aria-describedby={
                 needs !== undefined
                   ? needsId
-                  : asksPhrase || (isClaim && !team)
-                    ? phraseLabelId
-                    : undefined
+                  : updates && values.size === 0
+                    ? effectsId
+                    : asksPhrase || (isClaim && !team)
+                      ? phraseLabelId
+                      : undefined
               }
               loading={start.isPending}
               loadingLabel="Starting…"
@@ -329,7 +370,9 @@ export function BulkConfirmDialog({
                     ? "Counting what Lookout can delete…"
                     : members
                       ? `Counting what Lookout can ${memberVerb(action).toLowerCase()}…`
-                      : "Counting what Lookout can clean up…"}
+                      : updates
+                        ? "Counting what Lookout can update…"
+                        : "Counting what Lookout can clean up…"}
           </p>
           <Skeleton className="h-2.5 w-[92%]" />
           <Skeleton className="h-2.5 w-[78%]" />
@@ -353,7 +396,9 @@ export function BulkConfirmDialog({
                         ? deleteTeamsConsequence(b)
                         : members
                           ? memberConsequence(b)
-                          : consequence(b)}
+                          : updates
+                            ? updateConsequence(b)
+                            : consequence(b)}
               {aboutHowLong(b.estimatedSeconds) &&
                 ` ${aboutHowLong(b.estimatedSeconds)}. You can leave this page while it runs.`}
             </p>
@@ -407,6 +452,26 @@ export function BulkConfirmDialog({
             </Field>
           )}
           {isDelete && !nothing && <TeamsTake orgSlug={orgSlug} b={b} />}
+          {updates && !nothing && (
+            <>
+              <fieldset ref={valuesRef} className="flex flex-col gap-1.5">
+                <legend className="mb-1.5 text-xs font-medium text-fg">Values to update</legend>
+                {rotationValueNames.map(([field, name]) => (
+                  <Checkbox
+                    key={field}
+                    label={name}
+                    checked={values.has(field)}
+                    onChange={() => {
+                      const next = new Set(values);
+                      if (!next.delete(field)) next.add(field);
+                      setValues(next);
+                    }}
+                  />
+                ))}
+              </fieldset>
+              <UpdateEffects id={effectsId} b={b} values={values} />
+            </>
+          )}
           <Skipped orgSlug={orgSlug} b={b} />
           {isClaim && !nothing && team === undefined && (
             <p id={phraseLabelId} className="text-xs font-medium text-fg">
@@ -441,6 +506,57 @@ export function BulkConfirmDialog({
         </div>
       )}
     </Dialog>
+  );
+}
+
+/** What updating the values ticked does, said as they're ticked (defaults-grandfathering.md, frame 5). */
+function UpdateEffects({
+  id,
+  b,
+  values,
+}: {
+  id: string;
+  b: BulkAction;
+  values: ReadonlySet<RotationValueField>;
+}) {
+  const rotate = rotationsFor(b, values);
+  const one = rotate === 1;
+  return (
+    <div id={id} role="status" className="flex flex-col gap-1.5 text-[13px]">
+      {values.size === 0 ? (
+        <p>Tick at least one value.</p>
+      ) : (
+        <>
+          {values.has("lifetimeDays") && (
+            <p>
+              A new Lifetime starts with each binding’s next client secret. No client secret that
+              exists changes.
+            </p>
+          )}
+          {rotate > 0 && (
+            <p>
+              <b className="font-semibold text-fg">
+                {rotate.toLocaleString()} {one ? "rotates" : "rotate"} straight away
+              </b>
+              {values.has("rotationThresholdDays")
+                ? `: ${one ? "its" : "their"} current client secret is already inside the new date.`
+                : // Due already, and stopped by the values saved, such as a
+                  // Lifetime over what the Entra tenant allows.
+                  `: ${one ? "it’s" : "they’re"} due already, and ${one ? "its" : "their"} saved values had stopped ${one ? "it" : "them"}.`}{" "}
+              {one ? "The superseded one" : "Each superseded one"} keeps working until it expires.
+            </p>
+          )}
+          {values.has("gracePeriodDays") && (
+            <p>
+              Where the Grace period gets shorter, a superseded client secret is deleted sooner.
+            </p>
+          )}
+          <p>
+            A binding whose values wouldn’t fit together is left as it is, and its result says why.
+          </p>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -740,12 +856,17 @@ const lists = {
     reloads: ["members", "invitations", "teams", "requests"],
   },
   team_members: { actions: ["team_members."], reloads: ["teams", "members", "requests"] },
+  // Their own pages, and the app registrations' lists, read under app-registrations.
+  rotation_bindings: {
+    actions: ["rotation_bindings."],
+    reloads: ["rotation-bindings", "app-registrations"],
+  },
 } as const;
 
 /**
  * The lines above a list of the person's own bulk actions on its rows, of
  * (app registrations; requests; Teams; the Organization's members and
- * Invitations; or a Team's members, teamId's): one counting each as it
+ * Invitations; a Team's members, teamId's; or Rotation bindings): one counting each as it
  * runs, which becomes its result once it ends, until it's dismissed (§9.1,
  * §9.2). They're there on coming back, and after a reload.
  */

@@ -15,6 +15,9 @@ import {
   type BulkActionItemState,
   type BulkActionName,
   type BulkSelection,
+  type DifferingBindingFilters,
+  type DifferingBindingList,
+  type RotationValueField,
   type AuditExportFormat,
   type AuditQuery,
   type CreateKeyVaultConnectionRequest,
@@ -2149,6 +2152,59 @@ export const requestCountsQuery = (orgSlug: string, filters: RequestFilters = {}
       ),
   });
 
+/**
+ * The Rotation bindings that differ from the current defaults, limit at a
+ * time, of those the Account may edit: in order of their vault, or best
+ * match first with a search, and how many match; or, when nothing matches,
+ * the closest (closeMatches).
+ */
+export const differingBindingsQuery = (
+  orgSlug: string,
+  filters: DifferingBindingFilters,
+  limit = defaultRows,
+) =>
+  infiniteQueryOptions({
+    queryKey: ["orgs", orgSlug, "rotation-bindings", "list", filters, limit],
+    queryFn: async ({ pageParam }): Promise<DifferingBindingList> =>
+      unwrap(
+        "Loading the Rotation bindings that differ",
+        await api.GET("/api/v1/orgs/{orgSlug}/rotation-bindings", {
+          params: {
+            path: { orgSlug },
+            query: { ...filters, limit, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+
+/** How many of them match the filters, for the list's status line while it's searched. */
+export const differingBindingTotalQuery = (orgSlug: string, filters: DifferingBindingFilters) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "rotation-bindings", "total", filters],
+    queryFn: async () =>
+      unwrap(
+        "Counting the Rotation bindings that differ",
+        await api.GET("/api/v1/orgs/{orgSlug}/rotation-bindings", {
+          params: { path: { orgSlug }, query: { ...filters, limit: 1 } },
+        }),
+      ).total,
+  });
+
+/** How many of the Organization's Rotation bindings, or of one Team's, differ from the current defaults, of how many. */
+export const differingBindingCountsQuery = (orgSlug: string, teamId?: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "rotation-bindings", "counts", teamId ?? null],
+    queryFn: async () =>
+      unwrap(
+        "Counting the Rotation bindings that differ",
+        await api.GET("/api/v1/orgs/{orgSlug}/rotation-bindings/counts", {
+          params: { path: { orgSlug }, query: teamId === undefined ? {} : { teamId } },
+        }),
+      ),
+  });
+
 /** A request's key in a list: its kind and ID, as the two kinds' IDs are apart. */
 export function requestKey(item: RequestListItem): string {
   return `${item.kind}:${item.claimRequest?.id ?? item.membershipRequest?.id ?? item.transferRequest?.id ?? ""}`;
@@ -2929,7 +2985,8 @@ export async function prepareBulkAction(
 /**
  * Starts a prepared bulk action, with the phrase the person typed, if it
  * asked for one, and what its dialog asked for: a Claim's or a Request's
- * Team, a Request's justification, an Approve's or a Deny's reason.
+ * Team, a Request's justification, an Approve's or a Deny's reason, or the
+ * values an update to the defaults updates.
  */
 export async function startBulkAction(
   orgSlug: string,
@@ -2938,6 +2995,7 @@ export async function startBulkAction(
   teamId?: string,
   justification?: string,
   reason?: string,
+  values?: RotationValueField[],
 ) {
   return unwrap(
     "Starting the bulk action",
@@ -2948,6 +3006,7 @@ export async function startBulkAction(
         ...(teamId === undefined ? {} : { teamId }),
         ...(justification === undefined ? {} : { justification }),
         ...(reason === undefined ? {} : { reason }),
+        ...(values === undefined ? {} : { values }),
       },
     }),
   );
