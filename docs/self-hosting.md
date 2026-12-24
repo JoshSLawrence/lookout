@@ -493,7 +493,8 @@ Entra tenants, settings, notifications and audit log.
    other Organization.
 3. Optionally, adjust the **Organization defaults**: what a new Rotation
    binding starts with, such as its Lifetime. Changing them later changes no
-   Rotation binding that exists.
+   Rotation binding that exists. The page then counts those that differ, and
+   **Review them** lists them, to update many at once.
 
 To let other people in, invite them by their UPN (user principal name) with
 **Invite** on the **Members** page, as Organization members or Organization
@@ -1419,6 +1420,15 @@ replaced, or stop `api` and `worker` before step 3 of [Upgrading](#upgrading).
 The API changes in ways its clients have to follow: a Rotation binding has
 `schedule` and `defaults` in place of `overrides`, `effective` and `sources`,
 and creating or changing one takes all five values, in `schedule`.
+
+To move the bindings that exist to a new default, or to hold them to a Lock or
+a lower longest Lifetime, open **Defaults** and press **Review them** under the
+Organization defaults. Filter the list to the value, select all that match, and
+**Update to current defaults…** with that value alone. The ones that become due
+rotate as any due one does: they wait in the same queue, and each `worker`
+rotates 25 at a time. The dialog says how many that is before you start.
+Migration 00090 adds this action. Migrating back down past it deletes the
+records of those it has done, not what they changed.
 
 ### Upgrading to separate database roles
 

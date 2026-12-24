@@ -49,6 +49,7 @@ A table gets selection when both are true:
 | **Invitations** (`pages/org/MembersPage.tsx:481`) | Resend, Revoke | **Revoke**, **Resend** | It pages in `lists-at-scale.md`'s last slice |
 | An app registration's **Client secrets** (`pages/org/AppRegistrationPage.tsx:848`) | Subscribe, Exempt…, Clean up (a superseded one) | No boxes. **Clean up expired…** is the tab's action, and each expired row gets **Clean up** (§10.5) | Small by nature: at most 5 expired on one app registration *(measured)* |
 | An app registration's and a Registered vault's **Rotation bindings** | Write now, Repair, Force rotation, Edit | No | A rotation is heavy and waits 12 minutes. "Rotate everything on this vault" is a real need after an incident, and wants its own design |
+| **Rotation bindings that differ from the current defaults** (`pages/org/DifferingBindingsPage.tsx`) | None in the row. Update to current defaults… is on the binding's page | **Update to current defaults** | Added later, with the list: [`defaults-grandfathering.md`](defaults-grandfathering.md) §2 |
 | A binding's **client secrets** | Clean up, with the app registration's name typed | No | A superseded client secret may still be in use. Each needs its own look (§10.7) |
 | Entra tenants, Key Vault connections, Registered vaults | Test, Edit…, Remove… | No | Small, and each removal takes other things with it |
 | Subscriptions, extra addresses, Unregistered vaults, Platform pages | Edit, Delete, Remove | No | Small by nature, or capped at 20 or 50 |
@@ -299,6 +300,7 @@ For an Organization admin the paragraph is "They’re claimed for the Team direc
 | Delete Teams | "delete 3 Teams" |
 | Remove members | "remove 12 members" |
 | Revoke, Resend | "revoke 8 Invitations", "resend 8 Invitations" |
+| Update to current defaults | "update 1,204 rotation bindings" |
 
 - **The count is what will be acted on**, the number in the title and on the verb, not the number selected.
 - **It's forgiving about how it's typed.** Capitals, extra spaces and the comma in "9,112" don't matter. The words and the number do.
@@ -365,7 +367,7 @@ All under `/api/v1/orgs/{orgSlug}`. All new, so nothing existing changes.
 | `POST /bulk-actions/{id}/stop` | Stops it. Rows not yet started are marked so. Rows done stay done |
 | `GET /bulk-actions?mine=true&status=running` | What the person has running, so a page can show its progress line after a reload |
 
-- **Actions** are named for their table: `app_registrations.clean_up_expired`, `app_registrations.claim`, `app_registrations.request`, `requests.approve`, `requests.deny`, `requests.cancel`, `teams.delete`, `team_members.remove`, `members.remove`, `invitations.revoke`, `invitations.resend`.
+- **Actions** are named for their table: `app_registrations.clean_up_expired`, `app_registrations.claim`, `app_registrations.request`, `requests.approve`, `requests.deny`, `requests.cancel`, `teams.delete`, `team_members.remove`, `members.remove`, `invitations.revoke`, `invitations.resend`, `rotation_bindings.update_to_defaults`.
 - **`query` is the list endpoint's own query string**, as an object. The server parses it with the function the list endpoint uses and runs the same query, so "all that match" is the list's rows by construction, with the list's own rules about who may see what.
 - **Why prepare and start are two requests.** The list can change between the dialog opening and the verb being pressed. With the list stored when the dialog opens, **what was confirmed is exactly what runs**: not one row more. The other way, sending the selection again on confirm, could act on 887 after showing 886.
 - **A prepared one that isn't started is deleted after 15 minutes.** Starting it later answers 409 `bulk_action_expired`: "This was prepared more than 15 minutes ago, and the list may have changed. Close this and choose the action again."
