@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import type {
   AppRegistration,
@@ -1271,6 +1271,237 @@ describe("a Rotation binding", () => {
     expect(
       within(main).queryByRole("button", { name: /^(Force rotation of|Edit) contoso/ }),
     ).toBeNull();
+  });
+});
+
+describe("updating a Rotation binding to the current defaults", () => {
+  const action = "Update to current defaults…";
+  const by = (n: number) => ({ days: n, lockedBy: null });
+  // The spec's example: three values differ, and 41 days are left.
+  const defaults = { headsUpOffsetDays: by(60), rotationThresholdDays: by(45) };
+  const current = binding.currentClientSecret;
+  if (!current) throw new Error("incomplete fixtures");
+  const differs: RotationBinding = {
+    ...binding,
+    ...bindingValues({ lifetimeDays: 365 }, defaults),
+    registeredVault: { id: "aaaaaaaa-0000-4000-8000-000000000071", name: "contoso-prod" },
+    extraRecipients: ["vendor@fabrikam.example"],
+    blockedExtraRecipients: ["vendor@fabrikam.example"],
+    currentClientSecret: { ...current, endAt: days(41) },
+  };
+  const label = `contoso-prod / ${kvName}`;
+  const form = () => screen.findByRole("form", { name: `Update ${label} to current defaults` });
+  const boxes = (within_: HTMLElement) =>
+    within(within_)
+      .getAllByRole<HTMLInputElement>("checkbox")
+      .map((box) => [box.labels?.[0]?.textContent, box.checked]);
+  const says = (within_: HTMLElement) => within(within_).getByRole("status");
+  const box = (within_: HTMLElement, name: string) =>
+    within(within_).getByRole("checkbox", { name });
+  const dateOf = (at: string) =>
+    new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(at));
+
+  // A Team owner, no Organization admin, who may edit its bindings.
+  beforeEach(() => {
+    useOrg();
+    server.use(handlers.getOrganization({ ...contoso, role: "member" }));
+  });
+
+  /** Opens it on the binding's page, and records what it saves; saved is what the API then has. */
+  async function open(b: RotationBinding = differs, saved: RotationBinding = b) {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.saveRotationBinding(saved, (r) => {
+        server.use(handlers.rotationBinding(saved));
+        void r
+          .clone()
+          .json()
+          .then((body) => sent.push(body));
+      }),
+    );
+    const main = await showPage(b);
+    await userEvent.click(within(main).getByRole("button", { name: action }));
+    return { sent, dialog: await form() };
+  }
+
+  it("ticks what differs, says what happens, and saves the defaults ticked and its own for the rest", async () => {
+    const { sent, dialog } = await open(differs, {
+      ...differs,
+      ...bindingValues({ ...builtin, headsUpOffsetDays: 60, rotationThresholdDays: 45 }, defaults),
+    });
+    expect(screen.getByRole("dialog")).toHaveAccessibleName(`Update to current defaults ${label}`);
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      "Tick the values to copy from what a new Rotation binding of Payments would get. This binding then keeps them, whatever the defaults do next.",
+    );
+    expect(
+      within(dialog)
+        .getAllByRole("row")
+        .map((row) => [...row.children].map((cell) => cell.textContent)),
+    ).toEqual([
+      ["Value", "Saved", "New bindings use"],
+      ["Lifetime", "365 days", "180 days"],
+      ["Heads-up email", "40 days before expiry", "60 days"],
+      ["Rotation", "30 days before expiry", "45 days"],
+      ["Deletion warning email", "15 days before expiry", "15 days"],
+      ["Grace period", "0 days after expiry", "0 days"],
+    ]);
+    expect(boxes(dialog)).toEqual([
+      ["Lifetime", true],
+      ["Heads-up email", true],
+      ["Rotation", true],
+    ]);
+    const on = dateOf(days(41));
+    expect(says(dialog)).toHaveTextContent(
+      `It rotates straight away. Its current client secret expires in 41 days, on ${on}, which is inside the new 45. The superseded one keeps working until then.`,
+    );
+    expect(says(dialog)).toHaveTextContent(
+      `Its next client secret lasts 180 days. The current one still expires on ${on}.`,
+    );
+
+    // The Lifetime kept, and nothing said of it.
+    await userEvent.click(box(dialog, "Lifetime"));
+    expect(says(dialog)).not.toHaveTextContent("Its next client secret");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Update 2 values" }));
+    await screen.findByText(`Updated 2 values of ${label}.`);
+    // Its vault, its name there and its extra addresses are as they were.
+    expect(sent).toEqual([
+      {
+        registeredVaultId: differs.registeredVault?.id,
+        keyVaultSecretName: kvName,
+        extraRecipients: ["vendor@fabrikam.example"],
+        schedule: {
+          ...builtin,
+          lifetimeDays: 365,
+          headsUpOffsetDays: 60,
+          rotationThresholdDays: 45,
+        },
+      },
+    ]);
+    // Nothing differs any more, so its button has gone, and focus is beside it.
+    expect(screen.queryByRole("button", { name: action })).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: `Force rotation of ${label}` })).toHaveFocus();
+    });
+  });
+
+  it("can't save numbers that don't fit together, or none, and says why", async () => {
+    const { sent, dialog } = await open();
+    await userEvent.click(box(dialog, "Heads-up email"));
+    expect(says(dialog)).toHaveTextContent(
+      /^These values don’t fit together\. The Heads-up email, 40 days, must go out before the rotation, 45 days before expiry\. Tick Heads-up email too, or untick Rotation\. Nothing is changed until they do\.$/,
+    );
+    expect(within(dialog).getByRole("button", { name: "Update 2 values" })).toBeDisabled();
+
+    await userEvent.click(box(dialog, "Rotation"));
+    expect(says(dialog)).toHaveTextContent(/^Its next client secret lasts 180 days\./);
+    expect(within(dialog).getByRole("button", { name: "Update 1 value" })).toBeEnabled();
+
+    await userEvent.click(box(dialog, "Lifetime"));
+    expect(says(dialog)).toHaveTextContent(/^Nothing is ticked, so nothing would change\.$/);
+    expect(within(dialog).getByRole("button", { name: "Update" })).toBeDisabled();
+    expect(sent).toEqual([]);
+  });
+
+  it("says when a superseded client secret is deleted sooner, and when a failing binding is tried again", async () => {
+    const { dialog } = await open({
+      ...differs,
+      ...bindingValues({ gracePeriodDays: 3 }, defaults),
+      state: "failing",
+      failingSince: days(-1),
+      supersededClientSecrets: [{ ...superseded, endAt: days(10), cleanupAt: days(13) }],
+    });
+    expect(says(dialog)).toHaveTextContent(
+      /^Lookout tries to rotate it again within the hour\. Its current client secret expires in 41 days, on [^.]+, which is inside the new 45\.Its superseded/,
+    );
+    expect(says(dialog)).toHaveTextContent(
+      `Its superseded client secret is deleted on ${dateOf(days(10))}, not ${dateOf(days(13))}.`,
+    );
+  });
+
+  it("shows why the API refuses it until what's ticked changes", async () => {
+    const { sent, dialog } = await open();
+    server.use(
+      ...handlers.refuseRotationBindingOnce([
+        {
+          field: "lifetimeDays",
+          rule: "locked",
+          message: "The Organization defaults lock the Lifetime to 90 days.",
+        },
+      ]),
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Update 3 values" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "The Organization defaults lock the Lifetime to 90 days.",
+    );
+    await userEvent.click(box(dialog, "Lifetime"));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Update 2 values" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+  });
+
+  it("saves what it shows, though the binding and the defaults changed while it was open", async () => {
+    const sent: { schedule?: unknown }[] = [];
+    server.use(
+      handlers.appRegistration(detail({ bindings: [differs] })),
+      handlers.rotationBinding(differs),
+      handlers.saveRotationBinding(differs, (r) => {
+        void r
+          .clone()
+          .json()
+          .then((body: { schedule?: unknown }) => sent.push(body));
+      }),
+    );
+    const { queryClient } = renderApp(
+      `/o/contoso/app-registrations/${app.id}/bindings/${differs.id}`,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: action }));
+    const dialog = await form();
+    // Nothing differs now: its button goes from the page, and the dialog stays.
+    server.use(
+      handlers.rotationBinding({
+        ...differs,
+        ...bindingValues({ gracePeriodDays: 7 }, { gracePeriodDays: by(7) }),
+      }),
+    );
+    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "app-registrations"] });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: action, hidden: true })).toBeNull();
+    });
+    expect(boxes(dialog)).toHaveLength(3);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Update 3 values" }));
+    await waitFor(() => {
+      expect(sent.map((body) => body.schedule)).toEqual([
+        { ...builtin, headsUpOffsetDays: 60, rotationThresholdDays: 45 },
+      ]);
+    });
+  });
+
+  it("opens from its row's menu, and gives focus back to it", async () => {
+    const row = await showRow([differs]);
+    await choose(row, action);
+    expect(boxes(await form())).toHaveLength(3);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(within(row).getByRole("button", { name: `More actions for ${label}` })).toHaveFocus();
+    });
+  });
+
+  it.each<[string, RotationBinding, Partial<AppRegistrationDetail>]>([
+    ["nothing differs", binding, {}],
+    ["the person may not edit it", differs, { canManageBindings: false }],
+    ["Lookout can't rotate it", differs, { appRegistration: { ...app, writeAccess: false } }],
+  ])("isn't offered on its page while %s", async (_, b, over) => {
+    const main = await showPage(b, over);
+    expect(within(main).queryByRole("button", { name: action })).toBeNull();
+  });
+
+  it("isn't in its row's menu while nothing differs", async () => {
+    const row = await showRow([binding]);
+    await userEvent.click(within(row).getByRole("button", { name: /^More actions for / }));
+    expect(screen.getByRole("menuitem", { name: "Edit…" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: action })).toBeNull();
   });
 });
 

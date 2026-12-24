@@ -1,6 +1,6 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
-import { ArrowRight, Ellipsis, KeyRound, Pencil, RotateCw, Wrench } from "lucide-react";
+import { ArrowRight, Ellipsis, KeyRound, ListChecks, Pencil, RotateCw, Wrench } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -35,6 +35,7 @@ import {
 import { bindingLabel, bindingLinkLabel } from "../bindingNames";
 import { plural } from "../labels";
 import type { TenantPolicy } from "../rotationPolicy";
+import { differingValues } from "../updateToDefaults";
 import { useRotationNews } from "../useRotationNews";
 import { useReplaceSearch } from "../useUrlSearch";
 import { useWidth } from "../useWidth";
@@ -45,6 +46,7 @@ import {
   EditBindingDialog,
   ForceRotationDialog,
   RepairDialog,
+  UpdateToDefaultsDialog,
   WriteNowDialog,
 } from "./Bindings";
 import { BindingStateLine, BindingStatePills } from "./BindingState";
@@ -412,7 +414,7 @@ function FailingVaultLine({
 }
 
 /** The dialogs a row's menu opens. */
-type RowDialog = "repair" | "force" | "edit";
+type RowDialog = "repair" | "force" | "update" | "edit";
 
 /**
  * One binding: its vault, over its name, which links to its page; its state,
@@ -631,6 +633,9 @@ function BindingRow({
               onDone={rotationDone}
             />
           )}
+          {dialog === "update" && (
+            <UpdateToDefaultsDialog {...action} policy={policy} openedBy={openedBy} />
+          )}
           {dialog === "edit" && (
             <EditBindingDialog
               {...action}
@@ -661,6 +666,9 @@ function RowMenu({
   const broken = b.state === "broken";
   // It stays once a reload says the binding isn't, as it may have focus.
   const [wasBroken] = useState(broken);
+  const differs = differingValues(b).length > 0;
+  // As above.
+  const [differed] = useState(differs);
   const rotating = b.rotation !== null;
   return (
     <>
@@ -694,6 +702,17 @@ function RowMenu({
       >
         {rotating ? "Rotating…" : "Force rotation…"}
       </DropdownMenuItem>
+      {(differs || differed) && (
+        <DropdownMenuItem
+          icon={ListChecks}
+          disabled={!differs}
+          onSelect={() => {
+            onOpen("update");
+          }}
+        >
+          Update to current defaults…
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem
         icon={Pencil}
         onSelect={() => {
