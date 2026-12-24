@@ -346,7 +346,7 @@ export function policyCaps(d: RotationDefaults, policies: readonly TenantPolicy[
   const limitsInOrder = [...byLimit.entries()].sort(([a], [b]) => a - b);
   const lifetime = d.lifetime.days;
   for (const [limit, ps] of limitsInOrder) {
-    if (lifetime <= limit) continue;
+    if (!inLifetimeRange(lifetime) || lifetime <= limit) continue;
     const days = `a Lifetime of ${String(lifetime)} days`;
     caps.push(
       capOf(
@@ -701,7 +701,7 @@ function checkValues(
   const longest = Math.min(c.maxLifetime, strictest(policies) ?? c.maxLifetime);
   for (const p of policies) {
     const limit = p.maxPasswordLifetimeDays;
-    if (limit === undefined || lifetime <= limit) continue;
+    if (limit === undefined || !validLifetime || lifetime <= limit) continue;
     v.push({
       field: f.lifetime,
       rule: "lifetime_policy_cap",

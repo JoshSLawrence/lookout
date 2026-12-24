@@ -397,6 +397,13 @@
       "requiredHints": ["A Lifetime must be 7 to 730 days. Choose 180 days or less."]
     },
     {
+      "name": "a Lifetime over 730 days isn't checked against the passwordLifetime policy too",
+      "defaults": {},
+      "overrides": { "lifetimeDays": 731 },
+      "policy": { "maxPasswordLifetimeDays": 365 },
+      "violations": [["lifetimeDays", "lifetime_range"]]
+    },
+    {
       "name": "an overridden Lifetime under 7 days is refused",
       "defaults": {},
       "overrides": { "lifetimeDays": 6 },

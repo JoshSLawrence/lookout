@@ -111,7 +111,7 @@ export function RotationSchedule({
   headsUp,
   rotation,
   deletionWarning,
-  gracePeriod = { days: 0 },
+  gracePeriod,
   typing = false,
 }: {
   /** The Lifetime: the first point, always at the line's left end. */
@@ -121,7 +121,7 @@ export function RotationSchedule({
   rotation: SchedulePoint;
   deletionWarning: SchedulePoint;
   /** Days after expiry: the last point. */
-  gracePeriod?: SchedulePoint;
+  gracePeriod: SchedulePoint;
   /** Whether a number is still being typed: the line keeps its scale, and the Lifetime it's drawn for, until it's finished. */
   typing?: boolean;
 }) {
@@ -325,12 +325,17 @@ export function RotationSchedule({
           className="absolute h-[3px] rounded-full bg-border-strong"
           style={{ top: LINE - 1.5, left: END, width: end - END }}
         />
-        {/* The days it can still be moved over, then those it's kept for. */}
+        {/* The days it can still be moved over, after those it's kept for: the
+            two never overlap, as their dots wouldn't line up. */}
         {editable && (
           <div
             data-tail=""
-            className="absolute border-t-3 border-dotted border-border-strong"
-            style={{ top: LINE - 1.5, left: end, width: room }}
+            className={cx("absolute border-t-3 border-dotted border-border-strong", settle)}
+            style={{
+              top: LINE - 1.5,
+              left: end + after * dayAfter,
+              width: room - after * dayAfter,
+            }}
           />
         )}
         {after > 0 && (

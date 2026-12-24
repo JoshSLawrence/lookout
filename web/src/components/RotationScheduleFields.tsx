@@ -193,7 +193,7 @@ export function RotationScheduleFields({
   headsUp: ScheduleRow;
   threshold: ScheduleRow;
   deletionWarning: ScheduleRow;
-  gracePeriod?: ScheduleRow;
+  gracePeriod: ScheduleRow;
   /** Whether the form is saving: a save from the keyboard finishes a number too. */
   saving: boolean;
   /** Whether the rows keep a column for a Lock: not on a Rotation binding, which has none. */
@@ -237,6 +237,7 @@ export function RotationScheduleFields({
         {row.follow.text}
       </button>
     );
+  const commonLifetimes = COMMON_LIFETIMES.filter((d) => d <= lifetime.longest);
   /** What a row's box takes. */
   const box = (row: ScheduleRow) => ({
     value: row.value,
@@ -260,7 +261,7 @@ export function RotationScheduleFields({
         headsUp={movingPointOf("headsUp", headsUp)}
         rotation={movingPointOf("threshold", threshold)}
         deletionWarning={movingPointOf("deletionWarning", deletionWarning)}
-        gracePeriod={gracePeriod && movingPointOf("gracePeriod", gracePeriod)}
+        gracePeriod={movingPointOf("gracePeriod", gracePeriod)}
         typing={typing && !saving}
       />
       <DaysSetting
@@ -274,9 +275,9 @@ export function RotationScheduleFields({
         nested={lifetime.nested}
         beside={(id) => (
           <>
-            {lifetime.lockedAbove === undefined && (
+            {lifetime.lockedAbove === undefined && commonLifetimes.length > 0 && (
               <span role="group" aria-label="Common Lifetimes" className="inline-flex gap-1">
-                {COMMON_LIFETIMES.filter((d) => d <= lifetime.longest).map((d) => (
+                {commonLifetimes.map((d) => (
                   <Button
                     key={d}
                     size="xs"
@@ -298,7 +299,7 @@ export function RotationScheduleFields({
       {days("headsUp", headsUp)}
       {days("threshold", threshold)}
       {days("deletionWarning", deletionWarning)}
-      {gracePeriod && days("gracePeriod", gracePeriod)}
+      {days("gracePeriod", gracePeriod)}
     </div>
   );
 }

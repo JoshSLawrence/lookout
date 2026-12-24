@@ -1858,6 +1858,7 @@ function RotationSchedules() {
     headsUp: { days: 40 },
     rotation: { days: 30 },
     deletionWarning: { days: 15 },
+    gracePeriod: { days: 0 },
   };
   const above = { inherited: true };
   const lockedAbove = { locked: "above" } as const;
@@ -1880,6 +1881,7 @@ function RotationSchedules() {
               headsUp={{ ...schedule.headsUp, ...above }}
               rotation={{ ...schedule.rotation, ...above }}
               deletionWarning={{ ...schedule.deletionWarning, ...above }}
+              gracePeriod={{ ...schedule.gracePeriod, ...above }}
             />
           </Card>
           <Card title="Every value Locked by the level above">
@@ -1888,6 +1890,7 @@ function RotationSchedules() {
               headsUp={{ ...schedule.headsUp, ...lockedAbove }}
               rotation={{ ...schedule.rotation, ...lockedAbove }}
               deletionWarning={{ ...schedule.deletionWarning, ...lockedAbove }}
+              gracePeriod={{ days: 3, ...lockedAbove }}
             />
           </Card>
           <Card title="Locked here, and out of order">
@@ -1913,6 +1916,7 @@ function RotationSchedules() {
             headsUp={{ days: 10 }}
             rotation={{ days: 7 }}
             deletionWarning={{ days: 3 }}
+            gracePeriod={{ days: 7 }}
           />
         </Card>
         <Card title="On a phone" className="w-full max-w-[358px]">
@@ -1921,6 +1925,7 @@ function RotationSchedules() {
             headsUp={{ ...schedule.headsUp, ...above }}
             rotation={{ days: 21 }}
             deletionWarning={{ ...schedule.deletionWarning, ...lockedAbove }}
+            gracePeriod={{ days: 3, ...above }}
           />
         </Card>
       </div>
@@ -1937,6 +1942,8 @@ function TeamScheduleDemo() {
   const [headsUpLocked, setHeadsUpLocked] = useState(true);
   const [rotation, setRotation] = useState("21");
   const [rotationLocked, setRotationLocked] = useState(false);
+  const [grace, setGrace] = useState("3");
+  const [graceLocked, setGraceLocked] = useState(false);
   const row = (
     value: string,
     onChange: (value: string) => void,
@@ -1976,6 +1983,7 @@ function TeamScheduleDemo() {
         width: "max-w-48",
         onChange: () => undefined,
       }}
+      gracePeriod={row(grace, setGrace, 0, [graceLocked, setGraceLocked])}
     />
   );
 }
@@ -1985,6 +1993,7 @@ function BindingScheduleDemo() {
   const [lifetime, setLifetime] = useState("180");
   const [headsUp, setHeadsUp] = useState("45");
   const [rotation, setRotation] = useState("21");
+  const [grace, setGrace] = useState("0");
   const row = (
     value: string,
     onChange: (value: string) => void,
@@ -2026,6 +2035,7 @@ function BindingScheduleDemo() {
         lockedAbove: "Locked by the Organization defaults.",
         onChange: () => undefined,
       }}
+      gracePeriod={row(grace, setGrace, 0, "Organization default")}
     />
   );
 }

@@ -11,6 +11,7 @@ import {
   describeExpiry,
   describeManagement,
   expiryTone,
+  inGracePeriod,
   isConnection,
   managementLabel,
   plural,
@@ -19,7 +20,7 @@ import {
   selfRotationTone,
 } from "../labels";
 import { SelfRotationBadge, SelfRotationSummary } from "./SelfRotation";
-import { Cell, Pill, Table, cx, dataLinkStyles, moreStyles, type PillTone } from "./ui";
+import { Cell, Pill, Table, Time, cx, dataLinkStyles, moreStyles, type PillTone } from "./ui";
 import { controlMotion } from "./ui/styles";
 
 /** When something expires, as a pill whose tone says how soon. */
@@ -377,8 +378,8 @@ export function PopoverButton({
 
 /**
  * When a client secret expires, as an ExpiryPill. A superseded one is
- * expected to expire, and is cleaned up when it does, so it says when that
- * is instead, as a value rather than a warning.
+ * expected to expire, and is cleaned up then or once its grace period has
+ * passed, so it says when that is instead, as a value rather than a warning.
  */
 export function ClientSecretExpiry({
   secret,
@@ -390,7 +391,7 @@ export function ClientSecretExpiry({
   return (
     <span className={className}>
       {secret.superseded ? (
-        <Pill tone="outline">{describeCleanup(secret.endAt)}</Pill>
+        <Pill tone="outline">{describeCleanup(secret.cleanupAt)}</Pill>
       ) : secret.exemption && !secret.exemption.expiryWarnings ? (
         // A value, not a warning: Lookout says nothing of it.
         <Pill tone="outline">{describeExpiry(secret.endAt)}</Pill>
@@ -398,6 +399,24 @@ export function ClientSecretExpiry({
         <ExpiryPill endAt={secret.endAt} />
       )}
     </span>
+  );
+}
+
+/**
+ * The moment a client secret expires, under its pill. Of one waiting for its
+ * grace period to pass, whose pill counts to its cleanup, it says it expired.
+ */
+export function ExpiryMoment({
+  secret: s,
+}: {
+  secret: { endAt: string | null; cleanupAt: string | null };
+}) {
+  if (!s.endAt) return null;
+  return (
+    <div className="mt-0.5 text-xs whitespace-nowrap text-fg-3">
+      {inGracePeriod(s) && "Expired "}
+      <Time at={s.endAt} />
+    </div>
   );
 }
 

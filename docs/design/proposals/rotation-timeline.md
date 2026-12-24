@@ -1,6 +1,6 @@
 # The rotation schedule as one line
 
-**Status: approved by the owner on 2026-12-23, with every recommendation, the last three among them (§11). Built: slice 1, the Organization defaults (§13), slice 2, Teams and Rotation bindings (§14), slice 3, dragging and keys (§15), and slice 4, the Lifetime as a number (§16).** Slices 5 and 6 (§10) aren't built yet. [`direction.md` §3](../direction.md#3-component-patterns) (Rotation schedule) is the guide to it as it is.
+**Status: approved by the owner on 2026-12-23, with every recommendation, the last three among them (§11). Built: slice 1, the Organization defaults (§13), slice 2, Teams and Rotation bindings (§14), slice 3, dragging and keys (§15), slice 4, the Lifetime as a number (§16), and slice 5, the grace period (§17).** Slice 6 (§10) isn't built yet. [`direction.md` §3](../direction.md#3-component-patterns) (Rotation schedule) is the guide to it as it is.
 
 **Mockup:** [`rotation-timeline/mock.html`](rotation-timeline/mock.html). Open it in a browser: no server, no network. It starts dark and has a Light control. Everything in it works: drag a point, focus one and use the arrow keys, or type a number. It shows the Organization defaults, a Team's defaults, a Rotation binding's dialog and page, three values a day apart, deletion on the day of expiry and 7 days after, Lifetimes of 27 and 86 days and one over the longest allowed, 390px, and the Unmanaged client secrets card.
 
@@ -140,7 +140,7 @@ Each is one pull request. The line comes first, with its last point fixed, and t
 2. **A Team's Defaults tab, the Team member's view and the binding dialogs (M).** *Built (§14).* Hollow, filled and Locked points, and the two links.
 3. **Dragging and keys (M).** *Built (§15).*
 4. **The Lifetime as a number (M).** *Built (§16).* §8, a slice of its own: the rules in Go, TypeScript and the vectors, the API, the migration of the list to its largest value, and the box on all three forms. It needs only slice 2, so it can come before the dragging.
-5. **The grace period (L).** §6, with the last point and its box on all three layers. If it's too big to review, it splits into the server with the Organization's setting, then Teams and bindings.
+5. **The grace period (L).** *Built (§17).* §6, with the last point and its box on all three layers. If it's too big to review, it splits into the server with the Organization's setting, then Teams and bindings.
 6. **The binding's page, with dates (S).**
 
 Tests that matter: a unit test each for the scale and a point's limits; a component test that an arrow key stops a day short of a neighbour and that a point Locked from above isn't a slider; one end-to-end step that drags a point, sees "1 unsaved change" and saves. For the grace period: the vectors, and a cleanup test that one expired 2 days ago waits under a grace period of 3 and goes under 1, and that a Forced cleanup ignores it. For the Lifetime: the vectors, and a migration test that a list of 90 and 365 becomes 365.
@@ -220,3 +220,16 @@ Where the build differs from the sections above, or settles something they left 
 - **A Lifetime that wasn't on a narrowed list may be allowed now.** With a list of 90 and 365, a binding of 180 days was refused and didn't rotate. Upgraded, the longest is 365, so it rotates again.
 - **Migrating down** can't bring back a list, so it's each of the five up to the longest. A Lifetime that isn't one of the five stays as it is, and the earlier version won't rotate with it until someone changes it.
 - **For the grace period (slice 5):** its column and rules need nothing from the Lifetime's. A setting that belongs to another goes in its row as `nested`.
+
+## 17. As built (slice 5)
+
+- **Four emails changed, not two.** The Heads-up and Rotated emails said that the superseded client secret is deleted when it expires, so with a grace period they give the date it's deleted too. With none, every email is word for word as it was.
+- **The Deletion warning is about expiry when the dates differ**, as that's when something can stop working: its subject, title and pill say "expires on 2 Dec 2026", and its text and table add when Lookout deletes it.
+- **`cleanupAt` is on both kinds of client secret in the API**, a binding's and an app registration's, as both pages show the pill. It's null on one that isn't superseded.
+- **`gracePeriod` is required in a save of the Organization defaults**, and `gracePeriodDays` in a Team's Locks, as every other value there is. An API client that leaves one out is refused, rather than setting it to 0 unawares. A Team's or a binding's own may be left out, which follows the default.
+- **"Expired 13 Feb"** shows only under a pill that's counting down a grace period. With none, the date under "Cleanup due" is bare, as before.
+- **Two of a binding's dialogs** assumed deletion at expiry. Clean up, on one that has expired and is waiting, says that nothing can sign in with it, rather than that something may stop working. Delete says when Lookout would have deleted it.
+- **A grace period with no number** has no point, as the others: the small dot at expiry stays, and so does the room after it.
+- **A lower value takes effect at the next cleanup run**, within 10 minutes, and that includes one lowered by a Lock or by a transfer to another Team, whose preview lists the change.
+- **Migrating down** loses every grace period, and a client secret that was waiting is deleted at the earlier version's next cleanup run.
+- **For the binding's page with dates (slice 6):** `RotationSchedule` takes `gracePeriod`, and with no `move` keeps only the room it uses. Real dates come from the current client secret's `endAt` and the binding's effective `gracePeriodDays`: its `cleanupAt` is null until it's superseded. The names under the last two points ("Expires, stops working" and "Deleted, 3 days later") are written in the component, so dates need a way in.

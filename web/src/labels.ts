@@ -1616,14 +1616,24 @@ export function describeExpiry(endAt: string | null | undefined, now = Date.now(
 }
 
 /**
- * When a superseded client secret is cleaned up, which is when it expires:
- * "Cleanup in 12 days", or "Cleanup due" once it has expired. It's
- * expected, so it isn't a warning.
+ * When a superseded client secret is cleaned up, once it has expired and its
+ * grace period has passed: "Cleanup in 12 days", or "Cleanup due" from then.
+ * It's expected, so it isn't a warning.
  */
-export function describeCleanup(endAt: string | null | undefined, now = Date.now()): string {
-  if (!endAt) return "No expiry, so no cleanup";
-  const ms = new Date(endAt).getTime() - now;
+export function describeCleanup(cleanupAt: string | null | undefined, now = Date.now()): string {
+  if (!cleanupAt) return "No expiry, so no cleanup";
+  const ms = new Date(cleanupAt).getTime() - now;
   return ms <= 0 ? "Cleanup due" : `Cleanup in ${describeSpan(ms)}`;
+}
+
+/** Whether a superseded client secret has expired and has a grace period, so it's still in Entra. */
+export function inGracePeriod(
+  s: { endAt: string | null; cleanupAt: string | null },
+  now = Date.now(),
+): boolean {
+  if (!s.endAt || !s.cleanupAt) return false;
+  const endAt = new Date(s.endAt).getTime();
+  return endAt <= now && new Date(s.cleanupAt).getTime() > endAt;
 }
 
 /**

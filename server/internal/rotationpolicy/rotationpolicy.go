@@ -504,7 +504,7 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 		longest = min(longest, *limit)
 	}
 	for _, p := range policies {
-		if l := p.MaxPasswordLifetimeDays; l == nil || lifetime <= *l {
+		if l := p.MaxPasswordLifetimeDays; l == nil || !validLifetime || lifetime <= *l {
 			continue
 		}
 		v = append(v, Violation{f.lifetime, RuleLifetimePolicyCap, fmt.Sprintf(

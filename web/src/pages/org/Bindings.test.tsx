@@ -411,12 +411,15 @@ describe("creating a Rotation binding", () => {
     await userEvent.type(field("Rotation"), "25");
     await userEvent.clear(field("Deletion warning email"));
     await userEvent.type(field("Deletion warning email"), "10");
+    expect(field("Grace period")).toHaveValue("0");
+    await userEvent.clear(field("Grace period"));
+    await userEvent.type(field("Grace period"), "3");
     await userEvent.type(field("Vault URI"), "https://contoso-payments.vault.azure.net/");
     await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
     await screen.findByRole("status");
     // The Lifetime follows the Team's; the others are the binding's own.
     expect(sent.map((b) => b.overrides)).toEqual([
-      { rotationThresholdDays: 25, deletionWarningOffsetDays: 10 },
+      { rotationThresholdDays: 25, deletionWarningOffsetDays: 10, gracePeriodDays: 3 },
     ]);
   });
 
@@ -849,6 +852,21 @@ describe("a Rotation binding", () => {
     expect(said(main, "Last rotated")?.querySelector("time")).toBeInTheDocument();
     expect(main).not.toHaveTextContent(/Works until/);
     expect(main).not.toHaveTextContent(restart);
+  });
+
+  it("says one that has expired waits for its grace period, and that Clean up doesn't", async () => {
+    useOrg();
+    const main = await bindingPage({
+      currentClientSecret: current(29),
+      supersededClientSecrets: [{ ...superseded, endAt: days(-1), cleanupAt: days(3) }],
+    });
+    expect(supersededRow(main)).toHaveTextContent(/Cleanup in 3 days/);
+    expect(supersededRow(main)).toHaveTextContent(/daysExpired /);
+    expect(supersededRow(main)).not.toHaveTextContent(/Works until/);
+    await userEvent.click(within(main).getByRole("button", { name: /^Clean up / }));
+    expect(await screen.findByRole("dialog")).toHaveAccessibleDescription(
+      /now, without waiting for its grace period\. It has expired/,
+    );
   });
 
   it("says it's queued, and asks for no restart until it has rotated", async () => {

@@ -29,6 +29,7 @@ const defaults = {
   headsUp: { days: 40 },
   rotation: { days: 30 },
   deletionWarning: { days: 15 },
+  gracePeriod: { days: 0 },
 };
 
 function left(point: string) {
@@ -68,6 +69,7 @@ describe("RotationSchedule", () => {
         headsUp={{ days: 40 }}
         rotation={{ days: 30, locked: "here" }}
         deletionWarning={{ days: 15, locked: "above" }}
+        gracePeriod={{ days: 0 }}
       />,
     );
     expect(scheduleShapes()).toEqual({
@@ -101,8 +103,8 @@ describe("RotationSchedule", () => {
   });
 });
 
-/** A form whose Heads-up email and Grace period follow the Organization, which Locks its Deletion warning. */
-function Form() {
+/** A form whose longest Lifetime is as given, and whose Heads-up email and Grace period follow the Organization, which Locks its Deletion warning. */
+function Form({ longest = 365 }: { longest?: number }) {
   const [grace, setGrace] = useState("");
   const [headsUp, setHeadsUp] = useState("");
   const [rotation, setRotation] = useState("30");
@@ -110,7 +112,7 @@ function Form() {
   return (
     <RotationScheduleFields
       saving={false}
-      lifetime={{ value: "180", days: 180, longest: 365, onChange: setsNothing }}
+      lifetime={{ value: "180", days: 180, longest, onChange: setsNothing }}
       headsUp={{
         value: headsUp,
         days: headsUp === "" ? 40 : Number(headsUp),
@@ -176,6 +178,11 @@ describe("RotationScheduleFields", () => {
     await userEvent.keyboard("{End}");
     expect(last).toHaveAttribute("aria-valuenow", "7");
     expect(last).toHaveFocus();
+  });
+
+  it("offers no common Lifetimes where the longest is under all of them", () => {
+    render(<Form longest={60} />);
+    expect(screen.queryByRole("group", { name: "Common Lifetimes" })).not.toBeInTheDocument();
   });
 
   it("has no slider for a point Locked from above, nor for Created", () => {

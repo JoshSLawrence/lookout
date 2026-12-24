@@ -220,7 +220,12 @@ describe("A Team's Defaults tab", () => {
     await userEvent.type(threshold, "21");
     expect(form).toHaveTextContent("Not saved yet.");
     expect(threshold).toHaveAccessibleName("Rotation not saved");
-    await saveAll("1 change");
+    const grace = within(form).getByRole("textbox", { name: "Grace period" });
+    await userEvent.type(grace, "8");
+    expect(grace).toHaveAccessibleDescription(/must be 0 to 7 days after expiry\./);
+    await userEvent.clear(grace);
+    await userEvent.type(grace, "3");
+    await saveAll("2 changes");
     expect(sent).toEqual([
       {
         own: {
@@ -228,7 +233,7 @@ describe("A Team's Defaults tab", () => {
           rotationThresholdDays: 21,
           headsUpOffsetDays: null,
           deletionWarningOffsetDays: null,
-          gracePeriodDays: null,
+          gracePeriodDays: 3,
         },
         locked: noLocks(),
         vault: null,
@@ -271,7 +276,7 @@ describe("A Team's Defaults tab", () => {
       headsUp: "lock",
       rotation: "filled",
       deletionWarning: "lock",
-      gracePeriod: "filled",
+      gracePeriod: "hollow",
     });
 
     // Only the Team's own, unlocked, has a link: a Lock needs a value to hold.
@@ -1215,7 +1220,7 @@ describe("A Team's Defaults tab", () => {
       headsUp: "lock",
       rotation: "hollow",
       deletionWarning: "hollow",
-      gracePeriod: "filled",
+      gracePeriod: "hollow",
     });
     expect(panel).toHaveTextContent("Team owners and Organization admins change these.");
   });
