@@ -107,7 +107,7 @@ if [[ "${usage_update_snapshots:-false}" == "true" ]]; then
 elif [[ -n "$shard" ]]; then
   log_ok "Shard $shard of the end-to-end tests passed."
 elif [[ "$selected" == true ]]; then
-  log_ok "The selected end-to-end tests passed. Before opening a pull request, run them all with 'mise run test:e2e'."
+  log_ok "The selected end-to-end tests passed. CI runs them all on a pull request."
 else
   log_ok "End-to-end tests passed."
 fi

@@ -41,6 +41,9 @@ const visual = {
 // No platform in the name: every baseline comes from the container.
 const visualSnapshots = "{testDir}/__screenshots__/{testFilePath}/{arg}{ext}";
 
+// The component gallery's specs, which only the components projects run.
+const gallerySpecs = ["components.spec.ts", "components-a11y.spec.ts"];
+
 /**
  * Whether this run includes a components project: with no --project, or
  * with one naming one.
@@ -86,7 +89,7 @@ export default defineConfig({
     // run beside them.
     {
       name: "visual",
-      testIgnore: "components.spec.ts",
+      testIgnore: gallerySpecs,
       grep: /@visual/,
       // The key pages' tests share an Organization, whose Entra tenant, with
       // its fixed ID, can only be registered once.
@@ -105,13 +108,13 @@ export default defineConfig({
     },
     {
       name: "chromium",
-      testIgnore: ["components.spec.ts", "emails.spec.ts", "scale.spec.ts"],
+      testIgnore: [...gallerySpecs, "emails.spec.ts", "scale.spec.ts"],
       grepInvert: /@visual/,
       use: { ...devices["Desktop Chrome"] },
     },
     {
       name: "components",
-      testMatch: "components.spec.ts",
+      testMatch: gallerySpecs,
       grepInvert: /@visual/,
       use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${String(galleryPort)}` },
     },
@@ -134,7 +137,7 @@ export default defineConfig({
       : []),
     {
       name: "components-visual",
-      testMatch: "components.spec.ts",
+      testMatch: gallerySpecs,
       grep: /@visual/,
       snapshotPathTemplate: visualSnapshots,
       use: { ...visual, baseURL: `http://localhost:${String(galleryPort)}` },
