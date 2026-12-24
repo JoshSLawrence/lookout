@@ -82,8 +82,9 @@ type cleanupTarget struct {
 // Cleanup deletes from Entra, through Graph's removePassword, each of a
 // binding's superseded client secrets that's due: expired by r.Now, with
 // the binding's Grace period passed since, or forced by someone. The Grace
-// period is the one in force now, by binding_policy_view. It then stops tracking each one deleted, drops it from
-// the mirror, writes an audit entry as the system and emits Deleted.
+// period is the one in force now, by binding_policy_view. It then stops
+// tracking each one deleted, drops it from the mirror, writes an audit entry
+// as the system and emits Deleted.
 //
 // It touches nothing else: never a current client secret, nor one a
 // rotation has created and not yet recorded (pending), nor an unmanaged
@@ -477,10 +478,11 @@ type ScheduleCleanupsArgs struct{}
 func (ScheduleCleanupsArgs) Kind() string { return "schedule_cleanups" }
 
 // ScheduleCleanupsWorker queues a CleanupArgs job for each binding with a
-// superseded client secret that has expired, or that someone forced. With
-// Reread, it also queues a RereadArgs job for each Entra tenant with a
-// Rotation binding or an addPassword attempt that never resolved, so every
-// cleanup run re-reads their client secrets and sweeps for orphaned ones.
+// superseded client secret that has expired, with the binding's Grace period
+// passed since, or that someone forced. With Reread, it also queues a
+// RereadArgs job for each Entra tenant with a Rotation binding or an
+// addPassword attempt that never resolved, so every cleanup run re-reads
+// their client secrets and sweeps for orphaned ones.
 type ScheduleCleanupsWorker struct {
 	river.WorkerDefaults[ScheduleCleanupsArgs]
 	Queries *dbq.Queries
