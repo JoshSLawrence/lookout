@@ -70,14 +70,13 @@ import {
   stickyActionsHead,
   type Column,
 } from "../../components/ui";
-import { describeCleanup, nextRotation } from "../../labels";
+import { describeCleanup, nextRotation, rotationValueNames } from "../../labels";
 import { rotationPhase, rotationRefetchMs } from "../../rotation";
 import { datesOf } from "../../rotationSchedule";
 import { useRotationNews } from "../../useRotationNews";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
 import { ValueSource } from "../../components/RotationValues";
-import { rotationValueNames } from "../../rotationValues";
 
 /**
  * One Rotation binding: what's wrong with it, its rotation and its client
@@ -431,17 +430,7 @@ function RotationCard({
           },
           {
             term: "Next rotation",
-            detail: (
-              <>
-                {at ? <Time at={at} /> : b.rotation && b.state !== "paused" ? "—" : label}
-                {e && (
-                  <Detail>
-                    {e.rotationThresholdDays} days before expiry, to a client secret valid for{" "}
-                    {e.lifetimeDays} days.
-                  </Detail>
-                )}
-              </>
-            ),
+            detail: at ? <Time at={at} /> : b.rotation && b.state !== "paused" ? "—" : label,
           },
           {
             term: "Last rotated",
@@ -455,9 +444,8 @@ function RotationCard({
             term: "Notifications",
             detail: (
               <>
-                Heads-up {e.headsUpOffsetDays} days, Deletion warning {e.deletionWarningOffsetDays}{" "}
-                days before expiry, to {teamName === null ? "its Team" : `the ${teamName} Team`}
-                {extra > 0 && ` and ${String(extra)} extra address${extra === 1 ? "" : "es"}`}.
+                {teamName === null ? "Its Team" : `The ${teamName} Team`}
+                {extra > 0 && ` and ${String(extra)} extra address${extra === 1 ? "" : "es"}`}
               </>
             ),
           },

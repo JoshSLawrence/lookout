@@ -3,9 +3,9 @@ import { Lock } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
 import type { RotationOverride, RotationValues, TeamDefaultOverride } from "../api/client";
-import { describeOverride, describeTeamDefault, overrideFieldName, plural } from "../labels";
+import { describeOverride, describeTeamDefault, plural, rotationValueName } from "../labels";
 import type { PolicyCap } from "../rotationPolicy";
-import { rotationValueName, valueText } from "../rotationValues";
+import { valueText } from "../rotationValues";
 import { bindingLinkLabel, bindingVaultName } from "../bindingNames";
 import { PopoverButton } from "./AppRegistrationParts";
 import { BindingName } from "./BindingName";
@@ -33,12 +33,6 @@ function andList(items: ReactNode[]): ReactNode {
       {item}
     </Fragment>
   ));
-}
-
-/** A setting's name to start a heading with: "Rotation threshold". */
-function headingOf(field: string): string {
-  const name = overrideFieldName(field);
-  return `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
 }
 
 /** "Locked", after a 12px lock. */
@@ -118,8 +112,7 @@ export function TeamsSetTheirOwn({
     );
   }
   const locked = teams.filter((t) => t.locked).length;
-  const heading = rotationValueName(field);
-  const name = field === "rotationThresholdDays" ? "rotation" : heading;
+  const name = rotationValueName(field);
   return (
     <p className="text-xs text-fg-3">
       <ListDialog
@@ -137,7 +130,7 @@ export function TeamsSetTheirOwn({
         qualifiers={locked > 0 ? [`${String(locked)} Locked`] : []}
         head={[
           "Team",
-          { label: heading, kind: "num" },
+          { label: name, kind: "num" },
           // On a phone, the Lock goes under the Team's name.
           { label: "Lock", className: "max-sm:hidden" },
         ]}
@@ -273,11 +266,11 @@ function LockClearsDialog({
         ? "Team"
         : "Team or Rotation binding",
     ...(severalFields ? ["Setting"] : []),
-    { label: severalFields ? "Value" : headingOf(onlyField), kind: "num" as const },
+    { label: severalFields ? "Value" : rotationValueName(onlyField), kind: "num" as const },
     ...(locked > 0 ? [{ label: "Lock", className: "max-sm:hidden" }] : []),
   ];
   const setting = (field: string) =>
-    severalFields && <Cell className="whitespace-nowrap">{headingOf(field)}</Cell>;
+    severalFields && <Cell className="whitespace-nowrap">{rotationValueName(field)}</Cell>;
   const rows: ListDialogRow[] = [
     ...teamDefaults.map((t): ListDialogRow => ({
       key: `team ${t.teamId} ${t.field}`,

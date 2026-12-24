@@ -339,17 +339,14 @@ describe("a healthy binding's page", () => {
       "datetime",
       new Date(new Date(currentSecret.endAt).getTime() - 30 * 24 * 60 * 60_000).toISOString(),
     );
-    expect(said("Next rotation")).toHaveTextContent(
-      "30 days before expiry, to a client secret valid for 180 days.",
-    );
+    // Its Details have the days, so its Rotation card doesn't repeat them.
+    expect(said("Next rotation")).not.toHaveTextContent(/before expiry|valid for/);
     expect(said("Last rotated")?.querySelector("time")).toHaveAttribute(
       "datetime",
       healthy.lastRotatedAt,
     );
     // The Blocked address gets nothing.
-    expect(said("Notifications")).toHaveTextContent(
-      /^Heads-up 40 days, Deletion warning 15 days before expiry, to the Payments Team and 1 extra address\.$/,
-    );
+    expect(said("Notifications")).toHaveTextContent(/^The Payments Team and 1 extra address$/);
 
     const [current, superseded] = rows();
     expect(current).toHaveTextContent(`Lookout: ${name} 2026-10-01b7T…`);
@@ -428,7 +425,7 @@ describe("a healthy binding's page", () => {
 
   it("has no line while nothing says when its client secret was created", async () => {
     await show(healthy);
-    expect(said("Next rotation")).toHaveTextContent(/30 days before expiry/);
+    expect(said("Next rotation")?.querySelector("time")).toBeInTheDocument();
     expect(document.querySelector("[data-point]")).toBeNull();
     expect(screen.queryByText(/^The current client secret of/)).toBeNull();
   });

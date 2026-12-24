@@ -1704,7 +1704,7 @@ test("a Team's defaults reach the Rotation bindings that follow them, which say 
     await page.getByRole("tab", { name: "Activity" }).click();
     await expect(
       page.getByText(
-        `Changed the ${team} Team’s defaults: rotation threshold Organization default → 21 days`,
+        `Changed the ${team} Team’s defaults: Rotation Organization default → 21 days`,
       ),
     ).toBeVisible();
   });
@@ -1774,7 +1774,7 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
     await form.getByRole("textbox", { name: "Rotation" }).fill("21");
     const clears = form.getByRole("list", { name: "Overrides the Lock clears" });
     await expect(clears).toHaveText(
-      `rotation threshold 25 days on the Rotation binding ${named} of Contoso HR Portal`,
+      `Rotation 25 days on the Rotation binding ${named} of Contoso HR Portal`,
     );
     for (const theme of themes) {
       await page.emulateMedia({ colorScheme: theme });
@@ -1807,7 +1807,7 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
     await page.getByRole("tab", { name: "Activity" }).click();
     await expect(
       page.getByText(
-        `Changed the ${team} Team’s defaults: rotation threshold Organization default → 21 days, Locked. Locking cleared 1 override`,
+        `Changed the ${team} Team’s defaults: Rotation Organization default → 21 days, Locked. Locking cleared 1 override`,
       ),
     ).toBeVisible();
     await expect(
@@ -1926,9 +1926,7 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   await expect(defaults.getByText("Locking clears 1 override:")).toBeVisible();
   await expect(
     defaults.getByRole("list", { name: "Overrides the Lock clears" }).getByRole("listitem"),
-  ).toHaveText([
-    `rotation threshold 21 days on the Rotation binding ${named} of Contoso HR Portal`,
-  ]);
+  ).toHaveText([`Rotation 21 days on the Rotation binding ${named} of Contoso HR Portal`]);
   await defaults.getByRole("button", { name: "Save" }).click();
   await expect(defaults.getByRole("status")).toHaveText("Saved 1 change.");
   await expect(defaults.getByText(/Locking clears/)).toHaveCount(0);
@@ -1942,7 +1940,7 @@ test("an Organization Lock clears a binding's own value after listing it, and th
   await expect(
     page.getByRole("row", {
       name: new RegExp(
-        `Locking cleared 1 override: rotation threshold 21 days on the Rotation binding ${named} of Contoso HR Portal`,
+        `Locking cleared 1 override: Rotation 21 days on the Rotation binding ${named} of Contoso HR Portal`,
       ),
     }),
   ).toBeVisible();

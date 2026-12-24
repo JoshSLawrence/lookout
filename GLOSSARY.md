@@ -176,7 +176,7 @@ An unmanaged client secret whose expiry has passed, however long ago, and that i
 _Avoid_: Stale secret, dead secret
 
 **Rotation**:
-Replacing a Rotation binding's current client secret with a newly generated one and writing that value to the binding's Key Vault secret. It happens on schedule when the rotation threshold trips, or on demand as a **Forced rotation**.
+Replacing a Rotation binding's current client secret with a newly generated one and writing that value to the binding's Key Vault secret. It happens as many days before that client secret expires as its **Rotation schedule** says, or on demand as a **Forced rotation**.
 
 **Interrupted rotation**:
 A rotation that ended without recording what became of the client secret it created: the worker stopped or crashed, or the rotation failed and Lookout couldn't remove that client secret. The client secret stays in Entra. The next rotation records it as current if the Key Vault secret has it and it still works, and otherwise tracks it as superseded, marked as left by an interrupted rotation unless Lookout sent it to Key Vault or a rotation found it there. A later sighting clears the mark.
@@ -203,8 +203,9 @@ _Avoid_: Failed binding, broken (for this)
 Lookout rotating the client secret of its own Entra connection, Mail connection or Key Vault connection: the Entra connection's through itself, the others' through the Entra connection of the same Entra tenant, if it's registered to the same Organization. The new value goes into Lookout's own encrypted store, not a Key Vault, so a connection's app registration never has a Rotation binding. It's on unless an Organization admin turns it off.
 _Avoid_: Auto-rotation, connection rotation binding
 
-**Rotation threshold**:
-How many days before a managed client secret expires its replacement is created.
+**Rotation schedule**:
+The five values that say when things happen in the life of a managed client secret, in time order, each a whole number of days: **Lifetime**; **Heads-up email**, **Rotation** and **Deletion warning email**, counted back from its expiry; and **Grace period**, counted on from it. The API and the code call the middle three `headsUpOffset`, `rotationThreshold` and `deletionWarningOffset`.
+_Avoid_: Timeline
 
 **Lifetime**:
 How long a newly generated client secret stays valid: a whole number of days, from 7 to 730 (24 months).
@@ -214,7 +215,7 @@ _Avoid_: Duration, TTL
 A value that applies when neither a Team nor a Rotation binding sets its own. It can be **Locked**, so that no Team and no binding can.
 
 **Team default**:
-A value a Team's owners set for the Team's Rotation bindings: a Lifetime, a rotation threshold, a heads-up offset, a deletion-warning offset or a grace period. A binding that doesn't set its own uses it, live: change it, and the bindings that follow it change too. Where the Team sets none, its bindings use the Organization default. The Team can **Lock** it, unless the Organization has, and then every binding of the Team uses it. A Team also has a default Key Vault, where a new binding starts; Locked, every new or moved binding of the Team writes there, and bindings already elsewhere stay. A default Key Vault that's no longer shared with the Team, or removed, is cleared, with its Lock.
+A value of the **Rotation schedule** that a Team's owners set for the Team's Rotation bindings: the Lifetime, Heads-up email, Rotation, Deletion warning email or Grace period. A binding that doesn't set its own uses it, live: change it, and the bindings that follow it change too. Where the Team sets none, its bindings use the Organization default. The Team can **Lock** it, unless the Organization has, and then every binding of the Team uses it. A Team also has a default Key Vault, where a new binding starts; Locked, every new or moved binding of the Team writes there, and bindings already elsewhere stay. A default Key Vault that's no longer shared with the Team, or removed, is cleared, with its Lock.
 _Avoid_: Team policy, Team template, app registration default
 
 ## Notifications

@@ -284,9 +284,18 @@ describe("A Team's Defaults tab", () => {
     expect(links().map((b) => [b.textContent, b.getAttribute("aria-label")])).toEqual([
       ["Follow the Organization default", "Follow the Organization default for the rotation"],
     ]);
-    await userEvent.click(links()[0] as HTMLElement);
+    // The Organization's is seen once: under a box that has the Team's own,
+    // and in one that's blank. A screen reader gets it either way.
     const rotation = within(form).getByRole("textbox", { name: /^Rotation/ });
+    const inherited = within(form).getByText("Organization default: 30.");
+    expect(inherited).not.toHaveClass("sr-only");
+    expect(rotation).toHaveAccessibleDescription(/Organization default: 30\./);
+    expect(within(form).getByText("Organization default: 180.")).toHaveClass("sr-only");
+    await userEvent.click(links()[0] as HTMLElement);
     expect(rotation).toHaveValue("");
+    expect(rotation).toHaveAttribute("placeholder", "Organization default: 30");
+    expect(inherited).toHaveClass("sr-only");
+    expect(rotation).toHaveAccessibleDescription(/Organization default: 30\./);
     expect(rotation).toHaveFocus();
     expect(links()).toEqual([]);
     expect(scheduleShapes(form)).toMatchObject({ rotation: "hollow" });
@@ -399,7 +408,7 @@ describe("A Team's Defaults tab", () => {
         .getAllByRole("listitem")
         .map((li) => li.textContent),
     ).toEqual([
-      "rotation threshold 20 days on the Rotation binding kv-payments.vault.azure.net / billing-api-client-secret of billing-api",
+      "Rotation 20 days on the Rotation binding kv-payments.vault.azure.net / billing-api-client-secret of billing-api",
     ]);
     expect(form).toHaveTextContent("Locking clears 1 override:");
     expect(form).toHaveTextContent(

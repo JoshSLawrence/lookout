@@ -538,7 +538,13 @@ function TeamDefaultsForm({
       lock: lock(value),
       changed: changed(key),
       errors: errors[field],
-      source: `Organization default: ${String(inOrg.days)}.`,
+      // Seen in the box while it's blank, and under it once it isn't. A
+      // screen reader may not read a placeholder, so it always gets this.
+      source: (
+        <span className={own ? undefined : "sr-only"}>
+          {`Organization default: ${String(inOrg.days)}.`}
+        </span>
+      ),
       // Not while it's Locked: a Lock needs a value of the Team's to hold.
       follow: own &&
         !values[lockKey] && {

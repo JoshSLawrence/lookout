@@ -412,12 +412,12 @@ describe("creating a Rotation binding", () => {
     await userEvent.clear(field("Deletion warning email"));
     await userEvent.type(field("Deletion warning email"), "10");
     expect(field("Grace period")).toHaveValue("0");
-    expect(form).toHaveTextContent("until it expires, and Lookout then deletes it.");
+    // It's true with a grace period and without.
+    const deletes = "until it expires, and Lookout deletes it after that.";
+    expect(form).toHaveTextContent(deletes);
     await userEvent.clear(field("Grace period"));
     await userEvent.type(field("Grace period"), "3");
-    expect(form).toHaveTextContent(
-      "until it expires, and Lookout deletes it after its grace period.",
-    );
+    expect(form).toHaveTextContent(deletes);
     await userEvent.type(field("Vault URI"), "https://contoso-payments.vault.azure.net/");
     await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
     await screen.findByRole("status");
@@ -830,9 +830,9 @@ describe("a Rotation binding", () => {
         { ...superseded, keyId: "older", endAt: days(20), cleanupAt: days(20) },
       ],
     });
-    // 30 days before it expires.
+    // 30 days before it expires, which its Details say, not this.
     const rotation = said(main, "Next rotation");
-    expect(rotation).toHaveTextContent(/30 days before expiry/);
+    expect(rotation).not.toHaveTextContent(/before expiry/);
     expect(rotation?.querySelector("time")?.getAttribute("datetime")).toBe(
       new Date(Date.parse(expiring.endAt ?? "") - 30 * 24 * 60 * 60 * 1000).toISOString(),
     );

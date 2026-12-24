@@ -2,7 +2,8 @@ import { Lock } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { RotationValues } from "../api/client";
-import { lockedByText, rotationValueNames, sourceText, valueText } from "../rotationValues";
+import { rotationValueNames } from "../labels";
+import { lockedByText, sourceText, valueText } from "../rotationValues";
 import { DefinitionList } from "./ui";
 
 /**

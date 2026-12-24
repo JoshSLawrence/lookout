@@ -45,7 +45,8 @@ export function Setting({
   nested,
 }: {
   label: string;
-  help: ReactNode;
+  /** What its label and input don't say, if anything. */
+  help?: ReactNode;
   /**
    * Whether its value differs from what's saved, in a settings form: a dot
    * before its label, and "not saved" after it. Its Lock has its own.
@@ -96,13 +97,15 @@ export function Setting({
         )}
         {input({
           id,
-          "aria-describedby": `${id}-help ${id}-errors`,
+          "aria-describedby": cx(help !== undefined && `${id}-help`, `${id}-errors`),
           "aria-invalid": errors.length > 0,
           ...(group ? { "aria-labelledby": `${id}-label` } : {}),
         })}
-        <p id={`${id}-help`} className="text-xs text-fg-3">
-          {help}
-        </p>
+        {help !== undefined && (
+          <p id={`${id}-help`} className="text-xs text-fg-3">
+            {help}
+          </p>
+        )}
         {children}
         <div id={`${id}-errors`}>
           {errors.map((message, i) => (
@@ -167,7 +170,7 @@ export function DaysSetting({
   ...setting
 }: {
   label: string;
-  help: ReactNode;
+  help?: ReactNode;
   changed?: boolean;
   value: string;
   inputMode?: "numeric" | "text";

@@ -25,8 +25,8 @@ import {
   transferRequestPreviewQuery,
 } from "../api/queries";
 import { bindingLabel, type NamedBinding } from "../bindingNames";
-import { bindingStateLabel, bindingStateTone, canBeClaimed } from "../labels";
-import { rotationValueName, valueText } from "../rotationValues";
+import { bindingStateLabel, bindingStateTone, canBeClaimed, rotationValueName } from "../labels";
+import { valueText } from "../rotationValues";
 import { transferSource, transferredThings } from "../transfers";
 import { useManageableTeams } from "../useManageableTeams";
 import { BindingName } from "./BindingName";

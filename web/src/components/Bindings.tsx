@@ -1833,7 +1833,6 @@ function BindingForm({
           onClientSecretId={setClientSecretId}
           adopt={adopt}
           onAdopt={setAdopt}
-          gracePeriod={(row("gracePeriod", "gracePeriodDays").days ?? 0) > 0}
           error={errorOf(errors.clientSecretId)}
         />
       )}
@@ -1990,7 +1989,6 @@ function ClientSecretChoice({
   onClientSecretId,
   adopt,
   onAdopt,
-  gracePeriod,
   error,
 }: {
   unmanaged: AppRegistration["clientSecrets"];
@@ -2000,8 +1998,6 @@ function ClientSecretChoice({
   onClientSecretId: (id: string) => void;
   adopt: boolean;
   onAdopt: (adopt: boolean) => void;
-  /** Whether the form has a grace period, other than 0 days. */
-  gracePeriod: boolean;
   error?: ReactNode;
 }) {
   const id = useId();
@@ -2042,7 +2038,7 @@ function ClientSecretChoice({
                   ? `One of its ${String(unmanaged.length)} unmanaged client secret${unmanaged.length === 1 ? "" : "s"}.`
                   : adopt
                     ? "The selected one becomes current as it is, and Lookout writes nothing until it next rotates."
-                    : `Lookout rotates at once: it creates a new client secret and writes it to the vault. The selected one is superseded: it stays valid until it expires, and Lookout ${gracePeriod ? "deletes it after its grace period" : "then deletes it"}.`
+                    : "Lookout rotates at once: it creates a new client secret and writes it to the vault. The selected one is superseded: it stays valid until it expires, and Lookout deletes it after that."
             }
             checked={existing && !none}
             disabled={none}

@@ -1,6 +1,6 @@
 // Where the points and names of the rotation schedule's line go
-// (components/RotationSchedule.tsx, docs/design/proposals/rotation-timeline.md
-// §3): plain arithmetic, apart from the drawing.
+// (components/RotationSchedule.tsx; docs/design/direction.md §3, Rotation
+// schedule): plain arithmetic, apart from the drawing.
 
 /** How many of a client secret's last days the line can show. */
 const SCALES = [60, 90, 180, 365, 730];
