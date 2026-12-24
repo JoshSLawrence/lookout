@@ -303,6 +303,19 @@ afterEach(() => {
   focusManager.setFocused(undefined);
 });
 
+/** Its app registration, which says when its current client secret was created. */
+function createdAt(startAt: string): Partial<AppRegistrationDetail> {
+  const [unmanaged] = app.clientSecrets;
+  if (!unmanaged) throw new Error("incomplete fixtures");
+  const current = {
+    ...unmanaged,
+    id: currentSecret.clientSecretId,
+    startAt,
+    endAt: currentSecret.endAt,
+  };
+  return { appRegistration: { ...app, clientSecrets: [unmanaged, current] } };
+}
+
 describe("a healthy binding's page", () => {
   it("shows its rotation, client secrets, details and Note, and what can be done", async () => {
     const main = await show({
@@ -377,19 +390,10 @@ describe("a healthy binding's page", () => {
     const end = new Date(currentSecret.endAt).getTime();
     // Made by hand for longer than the Lifetime in force.
     const startAt = new Date(end - 365 * day).toISOString();
-    const [unmanaged] = app.clientSecrets;
-    if (!unmanaged || !healthy.effective) throw new Error("incomplete fixtures");
+    if (!healthy.effective) throw new Error("incomplete fixtures");
     await show(
       { ...healthy, effective: { ...healthy.effective, gracePeriodDays: 3 } },
-      {
-        appRegistration: {
-          ...app,
-          clientSecrets: [
-            unmanaged,
-            { ...unmanaged, id: currentSecret.clientSecretId, startAt, endAt: currentSecret.endAt },
-          ],
-        },
-      },
+      createdAt(startAt),
     );
     const names = [...document.querySelectorAll("[data-point-name]")];
     expect(names.map((n) => n.querySelector("time")?.dateTime)).toEqual([
@@ -409,6 +413,17 @@ describe("a healthy binding's page", () => {
     expect(names.every((n) => n.closest("[aria-hidden]") === null)).toBe(true);
     expect(screen.queryByRole("slider")).toBeNull();
     expect(screen.getByText("The current client secret of Contoso Payroll API.")).toBeVisible();
+  });
+
+  it("has no line while it's paused, as it neither rotates nor deletes", async () => {
+    await show(
+      { ...healthy, state: "paused", pausedAt: "2026-11-20T09:00:00Z" },
+      createdAt(inDays(-90)),
+    );
+    expect(said("Next rotation")).toHaveTextContent(/^Not scheduled while paused/);
+    expect(document.querySelector("[data-point]")).toBeNull();
+    expect(screen.queryByText(/^The current client secret of/)).toBeNull();
+    expect(screen.queryByText(/Applications have/)).toBeNull();
   });
 
   it("has no line while nothing says when its client secret was created", async () => {

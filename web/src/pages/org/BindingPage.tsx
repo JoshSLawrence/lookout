@@ -396,7 +396,8 @@ function RotationCard({
   // Only the app registration's own list says when it was created, and has
   // no client secret that's gone from Entra.
   const startAt = app.clientSecrets.find((s) => s.id === current?.clientSecretId)?.startAt;
-  const dates = values && datesOf(startAt, current?.endAt, values);
+  // Paused, it neither rotates nor deletes, so the line's dates would be wrong.
+  const dates = b.state !== "paused" && values && datesOf(startAt, current?.endAt, values);
   const { at, label } = nextRotation(b);
   // A Blocked extra address gets nothing.
   const extra = b.extraRecipients.length - b.blockedExtraRecipients.length;

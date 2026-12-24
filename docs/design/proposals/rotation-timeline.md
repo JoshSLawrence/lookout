@@ -237,8 +237,8 @@ Where the build differs from the sections above, or settles something they left 
 ## 18. As built (slice 6)
 
 - **The server didn't change.** A client secret's creation date is the `startAt` Entra gives, which the page already loads with its app registration. Its expiry is the binding's, and the other dates count back from that with the values in force, as Next rotation does.
-- **There's no line** when either date isn't known, once the client secret has expired, when the binding has no current one or it's gone from Entra, when its values can't be used, or when its whole life is no longer than the Heads-up's days. The card is then as it was. An expired one is still current, so Lookout doesn't delete it, and "Deleted" would be wrong.
-- **A late rotation** has Today right of Rotates, whether the binding is failing, Broken or paused. The sentence on how long applications have goes, as they no longer have that long.
+- **There's no line** when either date isn't known, once the client secret has expired, while the binding is paused, when it has no current client secret, when its values can't be used, or when its whole life is no longer than the Heads-up's days. The card is then as it was. An expired one is still current, so Lookout doesn't delete it, and "Deleted" would be wrong. A paused binding neither rotates nor deletes, so "Rotates" and "Deleted" would be wrong too. A Broken binding has no line in practice, as its current client secret is gone from Entra.
+- **A late rotation**, such as a failing binding's, has Today right of Rotates. The sentence on how long applications have goes, as they no longer have that long.
 - **Today in the days left out** is above the break, with no stroke. The mockup shows no Today then, which would be most of a 180-day life.
 - **Dates have their year**, as the page's others do ("13 Feb 2027", in the browser's time zone and format), so names take two rows more often than in the mockup, and three at 390px.
 - **Screen readers read the names and dates**, in time order: the card's text gives no creation or deletion date. Today is hidden from them.
