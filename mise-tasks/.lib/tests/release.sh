@@ -44,6 +44,10 @@ release_tag "main's newest commit passes" 0 "is on main" v1.2.3 origin/main
 release_tag "an older one passes, as a pre-release" 0 "is on main" v1.2.3-rc.1 older
 release_tag "a commit that isn't on main fails" 1 "isn't on main, so nothing was published. Delete the tag" v1.2.3 unmerged
 release_tag "a tag that isn't a version fails" 1 "isn't a version" v1.2 origin/main
+for tag in v01.2.3 v1.02.3 v1.2.03; do
+  release_tag "a leading zero, $tag, fails" 1 "isn't a version" "$tag" origin/main
+done
+release_tag "a zero alone passes" 0 "is on main" v0.10.0 origin/main
 throwaway_git -C "$repo" update-ref -d refs/remotes/origin/main
 release_tag "without main's history, it fails" 1 "couldn't tell" v1.2.3 older
 
@@ -62,6 +66,13 @@ expect "a job that sets no permissions may only read" "contents: read" "$(yq '.p
 expect "no job has a condition or carries on past a failure, which would let it run after one failed" "" \
   "$(yq '.jobs[] | (.if, .continue-on-error, .steps[].continue-on-error) | select(. != null)' "$workflow")"
 expect "ci is all of ci.yml" "./.github/workflows/ci.yml" "$(yq '.jobs.ci.uses' "$workflow")"
+expect "tag's last step is the check of the tag" "bash mise-tasks/ci/release-tag" "$(yq '.jobs.tag.steps[-1].run' "$workflow")"
+expect "scan's last step scans both images" "mise run audit:images \"\$SERVER\" \"\$WEB\"" "$(yq '.jobs.scan.steps[-1].run' "$workflow")"
+for job in scan publish; do
+  expect "$job gets each image by the digest build pushed" \
+    "ghcr.io/joshslawrence/lookout-server@\${{ needs.build.outputs.server }} ghcr.io/joshslawrence/lookout-web@\${{ needs.build.outputs.web }}" \
+    "$(job="$job" yq '.jobs[strenv(job)].steps[-1].env | .SERVER + " " + .WEB' "$workflow")"
+done
 expect "build pushes without a tag" "none type=image,name=ghcr.io/joshslawrence/lookout-\${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true" \
   "$(yq '.jobs.build.steps[] | select(.id == "build") | (.with.tags // "none") + " " + .with.outputs' "$workflow")"
 
