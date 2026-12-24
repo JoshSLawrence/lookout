@@ -24,7 +24,7 @@ So the proposed approach holds: store a role on the Invitation and have acceptin
 
 A **Role** radio group under Email address, with two options (mock §1, A):
 
-- **Organization member**, the default: "Sees its app registrations and Teams, and can be added to Teams."
+- **Organization member**, the default: "Sees its app registrations and Teams, and can create Teams or ask to join them."
 - **Organization admin**: "Also manages its members, Entra tenants, Key Vaults, defaults and mail configuration, and can act as a Team owner of any Team." This is what the role-change dialog already says.
 
 It opens on Organization member every time, so an Organization admin is always a choice made for this Invitation. Send Invitation is unchanged, and there is no second confirmation: the choice is two lines above the button, it shows in the table, and it can be changed or revoked until it's accepted.
