@@ -1908,7 +1908,7 @@ describe("a Rotation binding, named vault first (#398)", () => {
       },
     });
     expect(describeAuditEntry(e)).toContain(
-      "rotation threshold 20 days on the Rotation binding contoso-prod / test-secret of Payroll API; Lifetime 90 days on the Rotation binding kv-dev.vault.azure.net / test-secret of Payroll API; heads-up offset 45 days on the Rotation binding old-secret of Payroll API",
+      "Rotation 20 days on the Rotation binding contoso-prod / test-secret of Payroll API; Lifetime 90 days on the Rotation binding kv-dev.vault.azure.net / test-secret of Payroll API; Heads-up email 45 days on the Rotation binding old-secret of Payroll API",
     );
   });
 });

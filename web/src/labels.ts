@@ -16,6 +16,7 @@ import type {
   Role,
   RotationBinding,
   RotationOverride,
+  RotationValues,
   SelfRotation,
   TeamDefaultOverride,
   TeamEmailGroup,
@@ -1772,12 +1773,30 @@ export function describeAgo(at: string, now = Date.now()): string {
   return seconds < 60 ? "just now" : `${formatLag(seconds)} ago`;
 }
 
+/**
+ * What people see each value of the rotation schedule called, in its time
+ * order: on its rows, in lists of values, in what a Lock clears and in the
+ * audit log.
+ */
+export const rotationValueNames: [keyof RotationValues, string][] = [
+  ["lifetimeDays", "Lifetime"],
+  ["headsUpOffsetDays", "Heads-up email"],
+  ["rotationThresholdDays", "Rotation"],
+  ["deletionWarningOffsetDays", "Deletion warning email"],
+  ["gracePeriodDays", "Grace period"],
+];
+
+/** A value's name: "Rotation", "Heads-up email". An audit entry's field may be one there's no name for. */
+export function rotationValueName(field: string): string {
+  return rotationValueNames.find(([f]) => f === field)?.[1] ?? field;
+}
+
 const defaultNames: Record<string, string> = {
-  lifetime: "Lifetime",
-  rotationThreshold: "rotation threshold",
-  headsUpOffset: "heads-up offset",
-  deletionWarningOffset: "deletion-warning offset",
-  gracePeriod: "grace period",
+  lifetime: rotationValueName("lifetimeDays"),
+  headsUpOffset: rotationValueName("headsUpOffsetDays"),
+  rotationThreshold: rotationValueName("rotationThresholdDays"),
+  deletionWarningOffset: rotationValueName("deletionWarningOffsetDays"),
+  gracePeriod: rotationValueName("gracePeriodDays"),
   unmanagedExpiryWarningOffsets: "Expiry warning offsets",
   syncIntervalSeconds: "sync interval",
   listSyncIntervalSeconds: "list sync interval",
@@ -1849,7 +1868,7 @@ function describeDefaultsChange(d: Record<string, unknown>): AuditSentence {
 /**
  * A change to a Team's defaults, naming each value that changed, from
  * what to what, and each Lock: "Changed the Payments Team’s defaults:
- * rotation threshold Organization default → 21 days, Locked". Then the
+ * Rotation Organization default → 21 days, Locked". Then the
  * overrides a Lock cleared.
  */
 function describeTeamDefaultsChange(e: AuditEntry): AuditSentence {
@@ -1860,8 +1879,7 @@ function describeTeamDefaultsChange(e: AuditEntry): AuditSentence {
   const fromLocked = record(from.locked);
   const toLocked = record(to.locked);
   const days = (v: unknown) => (typeof v === "number" ? plural(v, "day") : "Organization default");
-  const changed: AuditSentence[] = Object.keys(overrideFieldNames).flatMap((k) => {
-    const name = overrideFieldNames[k] ?? k;
+  const changed: AuditSentence[] = rotationValueNames.flatMap(([k, name]) => {
     const valueChanged = JSON.stringify(from[k] ?? null) !== JSON.stringify(to[k] ?? null);
     const wasLocked = fromLocked[k] === true;
     const isLocked = toLocked[k] === true;
@@ -1914,8 +1932,8 @@ function describeTeamDefaultsChange(e: AuditEntry): AuditSentence {
  */
 function describeAppDefaultRemoved(e: AuditEntry): AuditSentence {
   const d = e.details;
-  const held = Object.keys(overrideFieldNames).flatMap((k) =>
-    typeof d[k] === "number" ? [`${overrideFieldNames[k] ?? k} ${String(d[k])} days`] : [],
+  const held = rotationValueNames.flatMap(([k, name]) =>
+    typeof d[k] === "number" ? [`${name} ${String(d[k])} days`] : [],
   );
   const vault = typeof d.vaultUri === "string" ? vaultHost(d.vaultUri) : "";
   if (vault) held.unshift(`vault ${vault}`);
@@ -1981,10 +1999,7 @@ function describeTeamDefaultsCleared(e: AuditEntry): AuditSentence {
   }
 }
 
-/**
- * The Team defaults a Lock cleared, each with its old value: "rotation
- * threshold, 21 days".
- */
+/** The Team defaults a Lock cleared, each with its old value: "Rotation, 21 days". */
 function describeClearedTeamDefaults(v: unknown): string {
   if (!Array.isArray(v)) return "";
   return v
@@ -1993,24 +2008,9 @@ function describeClearedTeamDefaults(v: unknown): string {
       const t = x as Record<string, unknown>;
       const field = text(t, "field");
       const old = typeof t.old === "number" ? plural(t.old, "day") : "";
-      return [
-        `${overrideFieldNames[field] ?? field}, ${old}${t.locked === true ? ", Locked" : ""}`,
-      ];
+      return [`${rotationValueName(field)}, ${old}${t.locked === true ? ", Locked" : ""}`];
     })
     .join("; ");
-}
-
-const overrideFieldNames: Record<string, string> = {
-  lifetimeDays: "Lifetime",
-  rotationThresholdDays: "rotation threshold",
-  headsUpOffsetDays: "heads-up offset",
-  deletionWarningOffsetDays: "deletion-warning offset",
-  gracePeriodDays: "grace period",
-};
-
-/** The name of the default an override's field sets, in a sentence: "rotation threshold". */
-export function overrideFieldName(field: string): string {
-  return overrideFieldNames[field] ?? field;
 }
 
 /** What keeps an override, and which value it is. */
@@ -2031,8 +2031,8 @@ type OverrideOf = Pick<RotationOverride, "appRegistration" | "field"> & {
 
 /**
  * One override of an Organization default, set to days, as a phrase:
- * "rotation threshold 21 days on the Rotation binding contoso-prod / payroll
- * of Payroll API".
+ * "Rotation 21 days on the Rotation binding contoso-prod / payroll of
+ * Payroll API".
  */
 export function describeOverride(o: OverrideOf, days: number): string {
   const named = bindingLabel({
@@ -2044,17 +2044,17 @@ export function describeOverride(o: OverrideOf, days: number): string {
     o.kind === "rotation_binding"
       ? `the Rotation binding ${named} of ${o.appRegistration}`
       : `the app registration default of ${o.appRegistration}`;
-  return `${overrideFieldNames[o.field] ?? o.field} ${plural(days, "day")} on ${where}`;
+  return `${rotationValueName(o.field)} ${plural(days, "day")} on ${where}`;
 }
 
 /**
- * One Team's own value of an Organization default, as a phrase: "rotation
- * threshold 45 days, the Team default of Payments, Locked".
+ * One Team's own value of an Organization default, as a phrase: "Rotation
+ * 45 days, the Team default of Payments, Locked".
  */
 export function describeTeamDefault(
   t: Pick<TeamDefaultOverride, "team" | "field" | "days" | "locked">,
 ): string {
-  return `${overrideFieldNames[t.field] ?? t.field} ${plural(t.days, "day")}, the Team default of ${t.team}${t.locked ? ", Locked" : ""}`;
+  return `${rotationValueName(t.field)} ${plural(t.days, "day")}, the Team default of ${t.team}${t.locked ? ", Locked" : ""}`;
 }
 
 /**

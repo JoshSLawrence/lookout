@@ -1,22 +1,9 @@
 import type { RotationValue, RotationValues } from "./api/client";
 import { plural } from "./labels";
 
-// How pages name a Rotation binding's values, and a Team's, and where each
-// comes from. components/RotationValues.tsx shows them.
-
-/** The five values, in time order as in the rotation schedule, with its names. */
-export const rotationValueNames: [keyof RotationValues, string][] = [
-  ["lifetimeDays", "Lifetime"],
-  ["headsUpOffsetDays", "Heads-up email"],
-  ["rotationThresholdDays", "Rotation"],
-  ["deletionWarningOffsetDays", "Deletion warning email"],
-  ["gracePeriodDays", "Grace period"],
-];
-
-/** A value's name to start a heading with: "Rotation", "Heads-up email". */
-export function rotationValueName(field: keyof RotationValues): string {
-  return rotationValueNames.find(([f]) => f === field)?.[1] ?? field;
-}
+// How pages say a Rotation binding's values, and a Team's, and where each
+// comes from. components/RotationValues.tsx shows them, by their names in
+// labels.ts (rotationValueNames).
 
 /** A value's days, and what they count: "180 days" of Lifetime, "30 days before expiry", "3 days after expiry". */
 export function valueText(field: keyof RotationValues, days: number): string {

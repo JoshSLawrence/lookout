@@ -330,7 +330,7 @@ test("an Organization admin changes and locks the Organization defaults", async 
   await orgTab(page, "Audit log").click();
   await expect(
     page.getByRole("row", {
-      name: /Changed the Organization defaults: rotation threshold, heads-up offset, sync interval, list sync interval/,
+      name: /Changed the Organization defaults: Heads-up email, Rotation, sync interval, list sync interval/,
     }),
   ).toContainText("Avery Operator");
 });

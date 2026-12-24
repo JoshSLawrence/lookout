@@ -511,7 +511,7 @@ function DefaultsForm({
         <div id="notification-timing" className="scroll-mt-16">
           <Card
             title="Rotation schedule"
-            description="The life of one managed client secret, from the day it’s created to the day it’s deleted."
+            description="The life of one managed client secret."
             bodyClassName="@container/settings"
           >
             <RotationScheduleFields
@@ -543,9 +543,7 @@ function DefaultsForm({
                               uses the default.
                             </span>
                           </span>
-                        ) : (
-                          "A Team or a Rotation binding can set its own Lifetime in place of the default, but never longer than this."
-                        )
+                        ) : undefined
                       }
                       unit="days"
                       lockColumn={false}

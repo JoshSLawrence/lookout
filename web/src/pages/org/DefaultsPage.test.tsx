@@ -247,9 +247,9 @@ describe("Organization defaults", () => {
     const longest = await longestLifetime();
     const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
     expect(longest).toHaveValue("730");
-    expect(longest).toHaveAccessibleDescription(
-      /A Team or a Rotation binding can set its own Lifetime in place of the default, but never longer than this\./,
-    );
+    // Its label says what it does, so it has no help.
+    expect(longest).toHaveAccessibleName("Longest Lifetime a Team or Rotation binding may choose");
+    expect(longest).toHaveAccessibleDescription(/^days\s*$/);
     await retype(longest, "179");
     expect(longest).toHaveAccessibleDescription(
       /The longest Lifetime \(179 days\) is shorter than the default \(180 days\)/,
@@ -780,9 +780,9 @@ describe("Organization defaults", () => {
         .getAllByRole("listitem")
         .map((li) => li.textContent),
     ).toEqual([
-      "rotation threshold 20 days, the Team default of Identity",
-      "rotation threshold 45 days, the Team default of Payments, Locked",
-      "rotation threshold 14 days on the Rotation binding contoso-prod / hr-sync-secret of Contoso HR Sync",
+      "Rotation 20 days, the Team default of Identity",
+      "Rotation 45 days, the Team default of Payments, Locked",
+      "Rotation 14 days on the Rotation binding contoso-prod / hr-sync-secret of Contoso HR Sync",
     ]);
     expect(
       screen.getByText(/Every Team and every Rotation binding then uses the Locked value/),
@@ -846,8 +846,8 @@ describe("Organization defaults", () => {
         .getAllByRole("listitem")
         .map((li) => li.textContent),
     ).toEqual([
-      "rotation threshold 21 days on the Rotation binding contoso-prod / payroll-client-secret of Contoso Payroll API",
-      "rotation threshold 14 days on the Rotation binding contoso-prod / hr-sync-secret of Contoso HR Sync",
+      "Rotation 21 days on the Rotation binding contoso-prod / payroll-client-secret of Contoso Payroll API",
+      "Rotation 14 days on the Rotation binding contoso-prod / hr-sync-secret of Contoso HR Sync",
     ]);
 
     await userEvent.click(lock);
@@ -1046,7 +1046,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     expect(four).toHaveTextContent(/^4 Teams set their own, 1 of them Locked\.$/);
     expect(within(four).queryByRole("link")).not.toBeInTheDocument();
     expect(
-      within(four).getByRole("button", { name: "4 Teams that set their own rotation" }),
+      within(four).getByRole("button", { name: "4 Teams that set their own Rotation" }),
     ).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.queryByText(/Search \(20 days\)/)).not.toBeInTheDocument();
   });
@@ -1295,7 +1295,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       expect(longest).toHaveAccessibleDescription(/Northwind/);
     });
     const errorsOf = (box: HTMLElement) =>
-      document.getElementById(box.getAttribute("aria-describedby")?.split(" ")[2] ?? "");
+      document.getElementById(box.getAttribute("aria-describedby")?.split(" ").at(-1) ?? "");
     expect([...(errorsOf(longest)?.children ?? [])].map((p) => p.textContent)).toEqual([
       "Warning: The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the longest Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policies. Until then, Rotation bindings in those Entra tenants can’t use the longer Lifetimes.",
       'Warning: The app management policy of Entra tenant "Fabrikam" limits client secrets to 545 days (passwordLifetime), so it would refuse the longest Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policy. Until then, Rotation bindings in that Entra tenant can’t use the longer Lifetimes.',

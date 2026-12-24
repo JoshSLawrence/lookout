@@ -1,7 +1,7 @@
 import { Lock } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 
-import { plural } from "../labels";
+import { plural, rotationValueName } from "../labels";
 import { MIN_LIFETIME_DAYS } from "../rotationPolicy";
 import { RotationSchedule, type SchedulePoint } from "./RotationSchedule";
 import { Button, DaysSetting, cx, linkStyles, type SettingLock } from "./ui";
@@ -52,31 +52,30 @@ const COMMON_LIFETIMES = [90, 180, 365, 730];
 /** What every form calls each value, and says it does. */
 const names = {
   lifetime: {
-    label: "Lifetime",
-    inSentence: "the Lifetime",
+    label: rotationValueName("lifetimeDays"),
     help: "How long a new client secret stays valid, from the day it’s created",
   },
   headsUp: {
-    label: "Heads-up email",
-    inSentence: "the Heads-up email",
+    label: rotationValueName("headsUpOffsetDays"),
     help: "Tells the Team that a rotation is coming.",
   },
   threshold: {
-    label: "Rotation",
-    inSentence: "the rotation",
-    help: "Lookout creates a new client secret and writes it to Key Vault. The one it replaces is now superseded, and keeps working until it expires.",
+    label: rotationValueName("rotationThresholdDays"),
+    help: "Lookout creates a new client secret and writes it to Key Vault.",
   },
   deletionWarning: {
-    label: "Deletion warning email",
-    inSentence: "the Deletion warning email",
+    label: rotationValueName("deletionWarningOffsetDays"),
     help: "Says the superseded client secret is about to expire and be deleted.",
   },
   gracePeriod: {
-    label: "Grace period",
-    inSentence: "the Grace period",
+    label: rotationValueName("gracePeriodDays"),
     help: "How long Lookout leaves the superseded client secret in Entra after it expires: 0 to 7 days. It no longer works, but anyone looking for it can see that it expired.",
   },
 } as const;
+
+/** A value in a sentence: "the Heads-up email", "the rotation". */
+const inSentence = (key: keyof typeof names) =>
+  key === "threshold" ? "the rotation" : `the ${names[key].label}`;
 
 /** A row's point on the line. */
 function pointOf(row: ScheduleRow): SchedulePoint {
@@ -217,7 +216,7 @@ export function RotationScheduleFields({
     changed: row.changed,
     errors: row.errors,
     warnings: row.warnings,
-    lock: row.lock && { ...row.lock, label: `Lock ${names[key].inSentence}` },
+    lock: row.lock && { ...row.lock, label: `Lock ${inSentence(key)}` },
     lockColumn,
     children: row.children,
   });
@@ -228,7 +227,7 @@ export function RotationScheduleFields({
         type="button"
         className={cx("cursor-pointer text-left text-[13px]", linkStyles)}
         // Named for its row, as each row can have one.
-        aria-label={`${row.follow.text} for ${names[key].inSentence}`}
+        aria-label={`${row.follow.text} for ${inSentence(key)}`}
         onClick={() => {
           if (row.follow) row.follow.onPress();
           document.getElementById(id)?.focus();

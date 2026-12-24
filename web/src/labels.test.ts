@@ -406,7 +406,7 @@ describe("overrides a Lock cleared", () => {
     },
   ];
   const list =
-    "rotation threshold 21 days on the Rotation binding payroll-client-secret of Contoso Payroll API; Lifetime 90 days on the app registration default of Contoso Payroll API";
+    "Rotation 21 days on the Rotation binding payroll-client-secret of Contoso Payroll API; Lifetime 90 days on the app registration default of Contoso Payroll API";
 
   it("says the Lifetime changed in an entry from when it had a list of allowed ones", () => {
     const lifetime = { days: 180, locked: false, allowedDays: [90, 180, 365] };
@@ -417,19 +417,34 @@ describe("overrides a Lock cleared", () => {
     );
   });
 
+  it("names each value as the rotation schedule does, in its order", () => {
+    const values = (days: number) => ({
+      gracePeriod: { days, locked: false },
+      deletionWarningOffset: { days, locked: false },
+      rotationThreshold: { days, locked: false },
+      headsUpOffset: { days, locked: false },
+      lifetime: { days, locked: false },
+    });
+    expect(
+      describeAuditEntry(
+        entry("organization_defaults.changed", { from: values(1), to: values(2) }),
+      ),
+    ).toBe(
+      "Changed the Organization defaults: Lifetime, Heads-up email, Rotation, Deletion warning email, Grace period",
+    );
+  });
+
   it("lists each with its old value, so it can be set again", () => {
     const from = { rotationThreshold: { days: 30, locked: false } };
     const to = { rotationThreshold: { days: 30, locked: true } };
     expect(describeAuditEntry(entry("organization_defaults.changed", { from, to }))).toBe(
-      "Changed the Organization defaults: rotation threshold",
+      "Changed the Organization defaults: Rotation",
     );
     expect(
       describeAuditEntry(
         entry("organization_defaults.changed", { from, to, clearedOverrides: cleared }),
       ),
-    ).toBe(
-      `Changed the Organization defaults: rotation threshold. Locking cleared 2 overrides: ${list}`,
-    );
+    ).toBe(`Changed the Organization defaults: Rotation. Locking cleared 2 overrides: ${list}`);
     expect(
       describeAuditEntry(
         entry("app_registration.overrides_cleared", {
@@ -477,7 +492,7 @@ describe("Team defaults", () => {
         }),
       ),
     ).toBe(
-      "Changed the Payments Team’s defaults: Lifetime Organization default → 365 days, rotation threshold Organization default → 21 days",
+      "Changed the Payments Team’s defaults: Lifetime Organization default → 365 days, Rotation Organization default → 21 days",
     );
     expect(
       describeAuditEntry(
@@ -487,9 +502,7 @@ describe("Team defaults", () => {
           to: none,
         }),
       ),
-    ).toBe(
-      "Changed the Payments Team’s defaults: rotation threshold 21 days → Organization default",
-    );
+    ).toBe("Changed the Payments Team’s defaults: Rotation 21 days → Organization default");
   });
 
   it("says what a Team Lock changed, and the overrides it cleared", () => {
@@ -518,7 +531,7 @@ describe("Team defaults", () => {
         }),
       ),
     ).toBe(
-      "Changed the Payments Team’s defaults: rotation threshold 30 days → 45 days, Locked, heads-up offset Locked at 60 days. Locking cleared 1 override: rotation threshold 20 days on the Rotation binding billing-api-client-secret of billing-api",
+      "Changed the Payments Team’s defaults: Heads-up email Locked at 60 days, Rotation 30 days → 45 days, Locked. Locking cleared 1 override: Rotation 20 days on the Rotation binding billing-api-client-secret of billing-api",
     );
     expect(
       describeAuditEntry(
@@ -528,7 +541,7 @@ describe("Team defaults", () => {
           to: { ...none, rotationThresholdDays: 45 },
         }),
       ),
-    ).toBe("Changed the Payments Team’s defaults: rotation threshold unlocked");
+    ).toBe("Changed the Payments Team’s defaults: Rotation unlocked");
     expect(
       describeAuditEntry(
         entry("app_registration.overrides_cleared", {
@@ -549,7 +562,7 @@ describe("Team defaults", () => {
         }),
       ),
     ).toBe(
-      "Locking the Payments Team’s defaults cleared overrides on billing-api: rotation threshold 20 days on the Rotation binding billing-api-client-secret of billing-api",
+      "Locking the Payments Team’s defaults cleared overrides on billing-api: Rotation 20 days on the Rotation binding billing-api-client-secret of billing-api",
     );
   });
 
@@ -635,7 +648,7 @@ describe("Team defaults", () => {
         }),
       ),
     ).toBe(
-      "Locking the Organization defaults cleared the Payments Team’s defaults: rotation threshold, 45 days, Locked",
+      "Locking the Organization defaults cleared the Payments Team’s defaults: Rotation, 45 days, Locked",
     );
     expect(
       describeAuditEntry(
@@ -646,7 +659,7 @@ describe("Team defaults", () => {
         }),
       ),
     ).toBe(
-      "Changed the Organization defaults: rotation threshold. Locking cleared 1 Team default: the Payments Team’s rotation threshold, 45 days, Locked",
+      "Changed the Organization defaults: Rotation. Locking cleared 1 Team default: the Payments Team’s Rotation, 45 days, Locked",
     );
   });
 });
