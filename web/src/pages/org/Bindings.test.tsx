@@ -931,6 +931,89 @@ describe("a Rotation binding", () => {
     expect(main).toHaveTextContent(/Gets nothing: its domain isn’t one of the allowed domains/);
   });
 
+  /** Its page's Edit dialog, open, and what the dialog sends. */
+  async function openEdit(b: RotationBinding) {
+    const sent: { overrides?: unknown }[] = [];
+    server.use(
+      handlers.appRegistration(detail({ bindings: [b] })),
+      handlers.rotationBinding(b),
+      handlers.saveRotationBinding(b, (r) => {
+        void r
+          .clone()
+          .json()
+          .then((body: { overrides?: unknown }) => sent.push(body));
+      }),
+    );
+    const { queryClient } = renderApp(`/o/contoso/app-registrations/${app.id}/bindings/${b.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: `Edit ${kvLabel}` }));
+    const form = await screen.findByRole("form", { name: `Edit ${kvLabel}` });
+    return { form, sent, queryClient };
+  }
+
+  it("shows a value Locked while its dialog is open as the Lock's, and what was typed once it's unlocked", async () => {
+    useOrg();
+    const { form, sent, queryClient } = await openEdit(binding);
+    const field = (name: string) => within(form).getByLabelText(name);
+    const links = () => within(form).queryAllByRole("button", { name: /^Use the/ });
+    const point = (key: string) => form.querySelector(`[data-point-name="${key}"]`)?.textContent;
+    await userEvent.clear(field("Rotation"));
+    await userEvent.type(field("Rotation"), "28");
+    expect(links()).toHaveLength(1);
+
+    // An Organization admin Locks both, and the defaults reload behind it.
+    const locked = builtinDefaults();
+    locked.rotationThreshold = { days: 25, locked: true };
+    locked.lifetime = { ...locked.lifetime, days: 365, locked: true };
+    const reload = async (defaults: OrganizationDefaults) => {
+      server.use(handlers.orgDefaults(defaults));
+      await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "defaults"] });
+    };
+    await reload(locked);
+    await waitFor(() => {
+      expect(field("Rotation")).toBeDisabled();
+    });
+    expect(field("Rotation")).toHaveValue("25");
+    expect(point("rotation")).toBe("Rotates25 days");
+    expect(field("Lifetime")).toHaveValue("365");
+    expect(point("created")).toMatch(/365 days$/);
+    expect(scheduleShapes(form)).toMatchObject({ created: "lock", rotation: "lock" });
+    expect(links()).toEqual([]);
+
+    // Unlocked again, what was typed is back.
+    await reload(builtinDefaults());
+    await waitFor(() => {
+      expect(field("Rotation")).toBeEnabled();
+    });
+    expect(field("Rotation")).toHaveValue("28");
+    expect(field("Lifetime")).toHaveValue("180");
+
+    // A Locked value is never sent, whatever was typed.
+    await reload(locked);
+    await waitFor(() => {
+      expect(field("Rotation")).toBeDisabled();
+    });
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent.map((body) => body.overrides)).toEqual([{}]);
+    });
+  });
+
+  it("still offers its own Lifetime when that's no longer allowed, and says why it can't stay", async () => {
+    const defaults = builtinDefaults();
+    defaults.lifetime = { ...defaults.lifetime, allowedDays: [90, 180] };
+    useOrg(defaults);
+    const { form } = await openEdit({ ...binding, overrides: { lifetimeDays: 365 } });
+    const lifetime = within(form).getByRole("combobox", { name: "Lifetime" });
+    expect(lifetime).toHaveValue("365");
+    expect(
+      within(lifetime)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["90 days", "180 days", "365 days"]);
+    expect(lifetime).toHaveAccessibleDescription(/don't allow a Lifetime of 365 days/);
+    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
   it("shows the server's refusal of an extra address under its field", async () => {
     useOrg();
     server.use(

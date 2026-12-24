@@ -1,5 +1,5 @@
 import { Lock } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 
 import { RotationSchedule, type SchedulePoint } from "./RotationSchedule";
 import { DaysSetting, Select, Setting, cx, linkStyles, numberRow, type SettingLock } from "./ui";
@@ -68,9 +68,73 @@ const names = {
 function pointOf(row: ScheduleRow): SchedulePoint {
   return {
     days: row.days,
-    inherited: row.inherited === true || row.lockedAbove !== undefined,
-    locked: row.lock?.locked === true || row.lockedAbove !== undefined,
+    inherited: row.inherited,
+    locked:
+      row.lockedAbove !== undefined ? "above" : row.lock?.locked === true ? "here" : undefined,
     invalid: row.invalid ?? (row.errors ?? []).length > 0,
+  };
+}
+
+/**
+ * Whether a number is being typed: from the first key until focus leaves its
+ * box. If a press takes the focus, until the press has clicked: finishing the
+ * number refits the line, which can move everything under it, and what was
+ * pressed has to stay under the pointer to get its click.
+ */
+function useTyping() {
+  const [typing, setTyping] = useState(false);
+  const pressed = useRef(false);
+  const left = useRef(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const press = () => {
+      clearTimeout(timer);
+      pressed.current = true;
+    };
+    const released = () => {
+      clearTimeout(timer);
+      pressed.current = false;
+      if (!left.current) return;
+      left.current = false;
+      setTyping(false);
+    };
+    const release = (e: MouseEvent) => {
+      if (!pressed.current || e.buttons > 0) return;
+      clearTimeout(timer);
+      // The click comes right after the release, before any timer.
+      timer = setTimeout(released);
+    };
+    // A tap's focus moves on the mousedown that follows its pointerup, just
+    // before its click, so pointer events alone would miss it. A move with
+    // no button down, or a key, ends a press whose release never came, such
+    // as one that a select's popup took.
+    const events: [string, (e: MouseEvent) => void][] = [
+      ["pointerdown", press],
+      ["mousedown", press],
+      ["pointerup", release],
+      ["mouseup", release],
+      ["pointercancel", release],
+      ["pointermove", release],
+    ];
+    for (const [type, on] of events) window.addEventListener(type, on as EventListener, true);
+    window.addEventListener("keydown", released, true);
+    return () => {
+      clearTimeout(timer);
+      for (const [type, on] of events) window.removeEventListener(type, on as EventListener, true);
+      window.removeEventListener("keydown", released, true);
+    };
+  }, []);
+  return {
+    typing,
+    onInput: (e: SyntheticEvent) => {
+      if (!(e.target instanceof HTMLInputElement) || e.target.type !== "text") return;
+      left.current = false;
+      setTyping(true);
+    },
+    onBlur: () => {
+      if (pressed.current) left.current = true;
+      else setTyping(false);
+    },
   };
 }
 
@@ -78,7 +142,7 @@ function pointOf(row: ScheduleRow): SchedulePoint {
  * The rotation schedule as a form sets it, for the Organization, a Team or a
  * Rotation binding: the line, then a row for each value in time order. The
  * line follows the rows. It keeps its scale while a number is typed, and
- * fits it once focus leaves the box, or the form saves.
+ * fits it once focus leaves the box, or the form saves (useTyping).
  */
 export function RotationScheduleFields({
   lifetime,
@@ -99,7 +163,7 @@ export function RotationScheduleFields({
   lockColumn?: boolean;
   className?: string;
 }) {
-  const [typing, setTyping] = useState(false);
+  const { typing, onInput, onBlur } = useTyping();
   /** What a row's Setting takes, whatever its input is. */
   const setting = (key: keyof typeof names, row: ScheduleRow) => ({
     label: names[key].label,
@@ -149,15 +213,7 @@ export function RotationScheduleFields({
     />
   );
   return (
-    <div
-      className={className}
-      onInput={(e) => {
-        if (e.target instanceof HTMLInputElement && e.target.type === "text") setTyping(true);
-      }}
-      onBlur={() => {
-        setTyping(false);
-      }}
-    >
+    <div className={className} onInput={onInput} onBlur={onBlur}>
       <RotationSchedule
         lifetime={{ ...pointOf(lifetime), days: lifetime.days }}
         headsUp={pointOf(headsUp)}

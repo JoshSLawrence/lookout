@@ -538,6 +538,25 @@
       "violations": [["deletionWarningOffsetDays", "deletion_warning_below_threshold"]],
       "requiredHints": ["ask an Organization admin to change the Organization defaults"],
       "forbiddenHints": ["rotate earlier", "send the"]
+    },
+    {
+      "name": "one day is a day, not 1 days, in the order rules",
+      "defaults": {},
+      "overrides": { "rotationThresholdDays": 1, "headsUpOffsetDays": 1, "deletionWarningOffsetDays": 1 },
+      "violations": [
+        ["headsUpOffsetDays", "heads_up_above_threshold"],
+        ["deletionWarningOffsetDays", "deletion_warning_below_threshold"]
+      ],
+      "requiredHints": ["more than 1 day before expiry.", "fewer than 1 day before expiry."],
+      "forbiddenHints": ["1 days"]
+    },
+    {
+      "name": "one day is a day, not 1 days, in a Lock",
+      "defaults": { "deletionWarningOffset": { "days": 1, "locked": true } },
+      "overrides": { "deletionWarningOffsetDays": 2 },
+      "violations": [["deletionWarningOffsetDays", "locked"]],
+      "requiredHints": ["lock the Deletion warning email to 1 day before expiry. Leave it at 1 day, or"],
+      "forbiddenHints": ["1 days"]
     }
   ],
   "resolveTeam": [

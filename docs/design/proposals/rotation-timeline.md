@@ -179,7 +179,7 @@ Where the build differs from the sections above, or settles something they left 
 - **The Lifetime's help** doesn't give a range while it's a select: "How long a new client secret stays valid, from the day it's created."
 - **The link from Notifications** still goes to `#notification-timing`, now the Rotation schedule card, and reads "Defaults' Rotation schedule", as no card is called Notification timing any more.
 - **The audit log and the lists of what a Lock clears** name the values as the glossary does ("Rotation threshold"). So did a Team's and a binding's forms, and the lists of their values, until slice 2.
-- **A number being typed keeps the line's scale**; it's refitted on leaving the box or on saving.
+- **A number being typed keeps the line's scale**; it's refitted on leaving the box or on saving. If a press takes the focus, it's refitted once that press has clicked (since slice 2): a refit can move what's under the line by a row of names, and the press would miss.
 
 ## 14. As built (slice 2)
 
@@ -195,3 +195,5 @@ Where the build differs from the sections above, or settles something they left 
 - **The messages for a value Locked above** use the page's names too: "The Payments Team's defaults lock the rotation to 21 days before expiry. Leave it at 21 days, or ask a Team owner to unlock it.", and "The Organization defaults lock the rotation, so no Team can set its own."
 - **The message for a Lock with no value** does as well: "A Lock holds the value every Rotation binding of the Team uses, so set the Heads-up email to Lock it, or leave it unlocked to follow the Organization default."
 - **Values a day apart:** their names never overlap, but their points partly cover each other, as at 14px they're wider than a day on the 60-day scale.
+- **A value Locked while a binding's dialog is open** shows the Lock's number, on the line too, and no link. What was typed comes back if the Lock goes.
+- **A lock is grey only for a value Locked above.** One Locked at this level keeps its point's colour, even with its box empty.

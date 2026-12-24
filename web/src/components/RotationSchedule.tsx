@@ -11,8 +11,8 @@ export interface SchedulePoint {
   days: number | null;
   /** Whether it's the value of the level above, not one set at this level: its circle is hollow. */
   inherited?: boolean;
-  /** Whether it's Locked: a lock in place of its circle, grey if the level above Locks it. */
-  locked?: boolean;
+  /** Where it's Locked, if it is: a lock in place of its circle, grey if a level above Locks it. */
+  locked?: "here" | "above";
   /** Whether it can't be saved as it is, which its row says: its point and name are red. */
   invalid?: boolean;
 }
@@ -203,7 +203,7 @@ export function RotationSchedule({
             data-shape={locked ? "lock" : inherited ? "hollow" : "filled"}
             className={cx(
               "absolute -translate-1/2 rounded-full",
-              invalid ? "text-danger" : locked && inherited ? "text-fg-2" : colour,
+              invalid ? "text-danger" : locked === "above" ? "text-fg-2" : colour,
               // In pixels, as its place on the line is, whatever the text size.
               locked
                 ? "grid size-[18px] place-items-center bg-surface"

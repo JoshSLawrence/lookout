@@ -1848,7 +1848,7 @@ function RotationSchedules() {
     deletionWarning: { days: 15 },
   };
   const above = { inherited: true };
-  const lockedAbove = { inherited: true, locked: true };
+  const lockedAbove = { locked: "above" } as const;
   return (
     <Section
       title="Rotation schedule"
@@ -1882,7 +1882,7 @@ function RotationSchedules() {
             <RotationSchedule
               {...schedule}
               headsUp={{ days: 20, invalid: true }}
-              rotation={{ days: 30, locked: true }}
+              rotation={{ days: 30, locked: "here" }}
               deletionWarning={{ days: 35, inherited: true, invalid: true }}
             />
           </Card>

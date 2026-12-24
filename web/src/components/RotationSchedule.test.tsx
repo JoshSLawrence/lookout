@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { scheduleShapes } from "../test/schedule";
+import { scheduleColour, scheduleShapes } from "../test/schedule";
 import { RotationSchedule } from "./RotationSchedule";
 
 // jsdom lays nothing out: the line is 720px wide here, which leaves 658px
@@ -63,8 +63,8 @@ describe("RotationSchedule", () => {
       <RotationSchedule
         lifetime={{ days: 180, inherited: true }}
         headsUp={{ days: 40 }}
-        rotation={{ days: 30, locked: true }}
-        deletionWarning={{ days: 15, inherited: true, locked: true }}
+        rotation={{ days: 30, locked: "here" }}
+        deletionWarning={{ days: 15, locked: "above" }}
       />,
     );
     expect(scheduleShapes()).toEqual({
@@ -75,9 +75,10 @@ describe("RotationSchedule", () => {
       expires: "filled",
     });
     // Locked here keeps its colour; Locked above is grey.
-    const colour = (point: string) =>
-      /text-\S+/.exec(document.querySelector(`[data-point="${point}"]`)?.className ?? "")?.[0];
-    expect([colour("rotation"), colour("deletionWarning")]).toEqual(["text-accent", "text-fg-2"]);
+    expect(["rotation", "deletionWarning"].map((point) => scheduleColour(point))).toEqual([
+      "text-accent",
+      "text-fg-2",
+    ]);
   });
 
   it("takes no focus, and is hidden from screen readers, which get the rows", () => {

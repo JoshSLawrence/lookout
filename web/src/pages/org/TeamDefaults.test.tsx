@@ -16,7 +16,7 @@ import {
 } from "../../test/handlers";
 import { orgQuery, teamQuery, teamRotationDefaultsQuery } from "../../api/queries";
 import { renderApp } from "../../test/render";
-import { scheduleShapes } from "../../test/schedule";
+import { scheduleColour, scheduleShapes } from "../../test/schedule";
 import { server } from "../../test/server";
 
 const avery = { id: testMeWithOrgs.account.id, displayName: "Avery Operator" };
@@ -281,6 +281,14 @@ describe("A Team's Defaults tab", () => {
     // Not a number: its point goes, and the link clears it.
     await userEvent.type(rotation, "x");
     expect(scheduleShapes(form)).not.toHaveProperty("rotation");
+    // The Team's own Lock isn't grey, as one above is, though its box is
+    // empty and nothing says so until the rotation is a number.
+    const headsUp = within(form).getByRole("textbox", { name: /^Heads-up email/ });
+    await userEvent.clear(headsUp);
+    expect(scheduleShapes(form)).toMatchObject({ headsUp: "lock" });
+    expect(scheduleColour("headsUp", form)).toBe("text-fg-3");
+    expect(scheduleColour("deletionWarning", form)).toBe("text-fg-2");
+    await userEvent.type(headsUp, "45");
     await userEvent.click(links()[0] as HTMLElement);
     expect(bar()).toBeNull();
   });

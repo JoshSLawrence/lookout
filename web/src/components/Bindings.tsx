@@ -1557,17 +1557,19 @@ function BindingForm({
   /**
    * A value's row: whose default it follows, or that it's the binding's
    * own, and what it would otherwise be. A value typed equal to the
-   * default follows it.
+   * default follows it. One Locked above, even since the form opened, is
+   * the Lock's, and what was typed is kept in case the Lock goes.
    */
   const row = (key: keyof Days, field: (typeof dayFields)[number][1]) => {
     const base = inherited[field];
     const whose = base.source === "team" ? `${teamPrefix}Team default` : "Organization default";
-    const text = days[key].trim();
+    const value = org[key].locked ? String(base.days) : days[key];
+    const text = value.trim();
     const typed = wholeDays.test(text) ? Number(text) : null;
     const follows = typed === base.days;
     const theDefault = `The ${whose} is ${plural(base.days, "day")}.`;
     return {
-      value: days[key],
+      value,
       days: typed,
       inherited: follows,
       lockedAbove: lockedBy(base),
@@ -1587,8 +1589,8 @@ function BindingForm({
           setDays({ ...days, [key]: String(base.days) });
         },
       },
-      onChange: (value) => {
-        setDays({ ...days, [key]: value });
+      onChange: (text) => {
+        setDays({ ...days, [key]: text });
       },
     } satisfies ScheduleRow;
   };

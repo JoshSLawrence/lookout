@@ -25,7 +25,7 @@ import { describeOverride, plural } from "../labels";
 import { lifetimeChoices, validateTeamDefaults, type RotationValue } from "../rotationPolicy";
 import { useOrg } from "../useOrg";
 import { VaultPicker } from "./KeyVaults";
-import { RotationSchedule } from "./RotationSchedule";
+import { RotationSchedule, type SchedulePoint } from "./RotationSchedule";
 import { RotationScheduleFields, type ScheduleRow } from "./RotationScheduleFields";
 import { RotationValueList } from "./RotationValues";
 import {
@@ -117,10 +117,10 @@ function PanelSkeleton() {
 function TeamDefaultsSummary({ defaults }: { defaults: TeamRotationDefaults }) {
   const { lifetimeDays, headsUpOffsetDays, rotationThresholdDays, deletionWarningOffsetDays } =
     defaults.effective;
-  const point = (v: RotationValue) => ({
+  const point = (v: RotationValue): SchedulePoint & { days: number } => ({
     days: v.days,
     inherited: v.source !== "team",
-    locked: v.lockedBy !== null,
+    locked: v.lockedBy === null ? undefined : v.lockedBy === "team" ? "here" : "above",
   });
   return (
     <Card

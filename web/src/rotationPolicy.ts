@@ -1,4 +1,5 @@
 import type { components } from "./api/schema.gen";
+import { plural } from "./labels";
 
 // The rules for Organization defaults, Team defaults, and the values a
 // Rotation binding takes from them, mirrored from
@@ -500,7 +501,7 @@ export function resolveTeam(
   ];
   for (const [field, name, value, override] of settings) {
     if (override === undefined || value.lockedBy === null || override === value.days) continue;
-    const days = String(value.days);
+    const days = plural(value.days, "day");
     const before = field === f.lifetime ? "" : " before expiry";
     const [who, ask] =
       value.lockedBy === "team"
@@ -509,7 +510,7 @@ export function resolveTeam(
     v.push({
       field,
       rule: "locked",
-      message: `${who} lock the ${name} to ${days} days${before}. Leave it at ${days} days, or ${ask}.`,
+      message: `${who} lock the ${name} to ${days}${before}. Leave it at ${days}, or ${ask}.`,
     });
   }
 
@@ -752,7 +753,7 @@ function checkValues(
     v.push({
       field: f.headsUp,
       rule: "heads_up_above_threshold",
-      message: `The Heads-up email must go out before the rotation: more than ${n(threshold)} days before expiry. ${fixes(
+      message: `The Heads-up email must go out before the rotation: more than ${plural(threshold, "day")} before expiry. ${fixes(
         { locked: c.headsUp, text: "send the Heads-up email earlier" },
         { locked: c.threshold, text: "rotate later" },
       )}`,
@@ -772,7 +773,7 @@ function checkValues(
     v.push({
       field: f.deletionWarning,
       rule: "deletion_warning_below_threshold",
-      message: `The Deletion warning email must go out after the rotation: fewer than ${n(threshold)} days before expiry. ${fixes(
+      message: `The Deletion warning email must go out after the rotation: fewer than ${plural(threshold, "day")} before expiry. ${fixes(
         { locked: c.deletionWarning, text: "send the Deletion warning email later" },
         { locked: c.threshold, text: "rotate earlier" },
       )}`,
