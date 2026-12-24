@@ -21,7 +21,8 @@ SELECT b.organization_id, o.name AS organization_name, o.slug AS organization_sl
     c.key_id, s.display_name, s.hint, c.end_at::timestamptz AS end_at,
     e.heads_up_days::integer AS offset_days,
     (c.end_at - make_interval(hours => e.heads_up_days * 24))::timestamptz AS due_at,
-    (c.end_at - make_interval(hours => e.threshold_days * 24))::timestamptz AS rotates_at
+    (c.end_at - make_interval(hours => e.threshold_days * 24))::timestamptz AS rotates_at,
+    (c.end_at + make_interval(hours => e.grace_period_days * 24))::timestamptz AS deletes_at
 FROM rotation_bindings b
 JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 JOIN app_registration_view a ON a.id = b.app_registration_id
@@ -29,7 +30,8 @@ JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
 JOIN LATERAL (SELECT
     coalesce(p.heads_up_offset_days, sqlc.arg(builtin_heads_up_days)::integer) AS heads_up_days,
-    coalesce(p.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer) AS threshold_days
+    coalesce(p.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer) AS threshold_days,
+    coalesce(p.grace_period_days, sqlc.arg(builtin_grace_period_days)::integer) AS grace_period_days
     FROM binding_policy_view p WHERE p.binding_id = b.id
 ) e ON true
 WHERE c.end_at IS NOT NULL
@@ -47,8 +49,9 @@ LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ListDueDeletionWarnings :many
 -- Deletion warning: a binding's superseded client secret, from its
--- deletion-warning offset before it expires until it expires, when cleanup
--- deletes it. Not once someone has forced its cleanup, nor while the
+-- deletion-warning offset before it expires until it expires. Cleanup
+-- deletes it once its Grace period has passed since (deletes_at), at once
+-- if that's 0. Not once someone has forced its cleanup, nor while the
 -- binding is paused or broken, since cleanup waits then. Lookout first saw
 -- it as superseded when it was superseded.
 SELECT b.organization_id, o.name AS organization_name, o.slug AS organization_slug,
@@ -57,14 +60,16 @@ SELECT b.organization_id, o.name AS organization_name, o.slug AS organization_sl
     b.extra_recipients,
     c.key_id, s.display_name, s.hint, c.end_at::timestamptz AS end_at,
     e.deletion_warning_days::integer AS offset_days,
-    (c.end_at - make_interval(hours => e.deletion_warning_days * 24))::timestamptz AS due_at
+    (c.end_at - make_interval(hours => e.deletion_warning_days * 24))::timestamptz AS due_at,
+    (c.end_at + make_interval(hours => e.grace_period_days * 24))::timestamptz AS deletes_at
 FROM binding_client_secrets c
 JOIN rotation_bindings b ON b.id = c.binding_id
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
 JOIN LATERAL (SELECT
-    coalesce(p.deletion_warning_offset_days, sqlc.arg(builtin_deletion_warning_days)::integer) AS deletion_warning_days
+    coalesce(p.deletion_warning_offset_days, sqlc.arg(builtin_deletion_warning_days)::integer) AS deletion_warning_days,
+    coalesce(p.grace_period_days, sqlc.arg(builtin_grace_period_days)::integer) AS grace_period_days
     FROM binding_policy_view p WHERE p.binding_id = b.id
 ) e ON true
 WHERE c.role = 'superseded' AND c.end_at IS NOT NULL AND c.cleanup_requested_at IS NULL

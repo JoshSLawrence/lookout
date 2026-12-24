@@ -141,6 +141,9 @@ func defaultsFrom(t *testing.T, patch json.RawMessage) rotationpolicy.Defaults {
 		case "deletionWarningOffset":
 			d.DeletionWarningOffset = rotationpolicy.DaysDefault{}
 			dst = &d.DeletionWarningOffset
+		case "gracePeriod":
+			d.GracePeriod = rotationpolicy.DaysDefault{}
+			dst = &d.GracePeriod
 		case "unmanagedExpiryWarningOffsets":
 			d.UnmanagedExpiryWarningOffsets = rotationpolicy.OffsetsDefault{}
 			dst = &d.UnmanagedExpiryWarningOffsets
@@ -224,7 +227,7 @@ func TestValidateTeamDefaultsVectors(t *testing.T) {
 
 // TestLayerEveryCombination checks the precedence in every combination of
 // an Organization Lock, a Team value and Lock, and a binding's own value,
-// for each of the four values, against the rule written out: the first of
+// for each of the five values, against the rule written out: the first of
 // an Organization Lock, a Team Lock, the binding's own, the Team's, the
 // Organization's. ResolveTeam agrees, wherever the values resolve, and
 // refuses an override of a Locked value that differs from it.

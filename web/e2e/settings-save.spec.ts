@@ -138,6 +138,23 @@ test("dragging a point of the Rotation schedule changes its number, and Save sav
     await expect(threshold).toHaveValue("16");
   });
 
+  await test.step("the last point is dragged right, to delete it days after it expires", async () => {
+    const grace = form.getByRole("textbox", { name: "Grace period" });
+    const last = await form.getByRole("slider", { name: "Grace period" }).boundingBox();
+    if (!last) throw new Error("The last point isn't shown.");
+    const [x, y] = [last.x + last.width / 2, last.y + last.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    // A day is 14px here.
+    await page.mouse.move(x + 3 * 14, y, { steps: 4 });
+    await page.mouse.up();
+    await expect(grace).toHaveValue("3");
+    await bar.getByRole("button", { name: "Save" }).click();
+    await expect(status).toContainText("Saved");
+    await page.reload();
+    await expect(grace).toHaveValue("3");
+  });
+
   await test.step("a finger drags it on a phone, and the page doesn't scroll", async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await point.scrollIntoViewIfNeeded();

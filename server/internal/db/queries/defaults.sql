@@ -9,8 +9,9 @@ INSERT INTO organization_defaults (
     rotation_threshold_days, rotation_threshold_locked,
     heads_up_offset_days, heads_up_offset_locked,
     deletion_warning_offset_days, deletion_warning_offset_locked,
+    grace_period_days, grace_period_locked,
     unmanaged_expiry_warning_offset_days
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (organization_id) DO UPDATE SET
     lifetime_days = EXCLUDED.lifetime_days,
     lifetime_locked = EXCLUDED.lifetime_locked,
@@ -21,6 +22,8 @@ ON CONFLICT (organization_id) DO UPDATE SET
     heads_up_offset_locked = EXCLUDED.heads_up_offset_locked,
     deletion_warning_offset_days = EXCLUDED.deletion_warning_offset_days,
     deletion_warning_offset_locked = EXCLUDED.deletion_warning_offset_locked,
+    grace_period_days = EXCLUDED.grace_period_days,
+    grace_period_locked = EXCLUDED.grace_period_locked,
     unmanaged_expiry_warning_offset_days = EXCLUDED.unmanaged_expiry_warning_offset_days,
     updated_at = now();
 
@@ -57,12 +60,14 @@ UPDATE rotation_bindings SET
     lifetime_days = CASE WHEN @lifetime_locked::boolean THEN NULL ELSE lifetime_days END,
     rotation_threshold_days = CASE WHEN @rotation_threshold_locked::boolean THEN NULL ELSE rotation_threshold_days END,
     heads_up_offset_days = CASE WHEN @heads_up_offset_locked::boolean THEN NULL ELSE heads_up_offset_days END,
-    deletion_warning_offset_days = CASE WHEN @deletion_warning_offset_locked::boolean THEN NULL ELSE deletion_warning_offset_days END
+    deletion_warning_offset_days = CASE WHEN @deletion_warning_offset_locked::boolean THEN NULL ELSE deletion_warning_offset_days END,
+    grace_period_days = CASE WHEN @grace_period_locked::boolean THEN NULL ELSE grace_period_days END
 WHERE organization_id = @organization_id
   AND ((@lifetime_locked::boolean AND lifetime_days IS NOT NULL)
     OR (@rotation_threshold_locked::boolean AND rotation_threshold_days IS NOT NULL)
     OR (@heads_up_offset_locked::boolean AND heads_up_offset_days IS NOT NULL)
-    OR (@deletion_warning_offset_locked::boolean AND deletion_warning_offset_days IS NOT NULL));
+    OR (@deletion_warning_offset_locked::boolean AND deletion_warning_offset_days IS NOT NULL)
+    OR (@grace_period_locked::boolean AND grace_period_days IS NOT NULL));
 
 -- name: ListRotationOverrides :many
 -- Every override the Organization's Rotation bindings keep, one row per
@@ -79,7 +84,8 @@ CROSS JOIN LATERAL (VALUES
     ('lifetimeDays', b.lifetime_days),
     ('rotationThresholdDays', b.rotation_threshold_days),
     ('headsUpOffsetDays', b.heads_up_offset_days),
-    ('deletionWarningOffsetDays', b.deletion_warning_offset_days)
+    ('deletionWarningOffsetDays', b.deletion_warning_offset_days),
+    ('gracePeriodDays', b.grace_period_days)
 ) f (field, days)
 WHERE b.organization_id = @organization_id AND f.days IS NOT NULL
-ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field);
+ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays', 'gracePeriodDays'], field);

@@ -66,6 +66,7 @@ const payrollProd: ClientSecret = {
   hint: "abc",
   startAt: null,
   endAt: "2027-01-01T00:00:00Z",
+  cleanupAt: null,
   managed: false,
   superseded: false,
   orphaned: false,
@@ -112,6 +113,7 @@ const superseded: ManagedClientSecret = {
   displayName: "payroll-prod",
   hint: "abc",
   endAt: "2027-01-01T00:00:00Z",
+  cleanupAt: "2027-01-01T00:00:00Z",
   addedAt: "2026-11-16T09:59:00Z",
   supersededAt: "2026-11-16T10:00:00Z",
   cleanupQueued: false,
@@ -131,6 +133,7 @@ const binding: RotationBinding = {
     rotationThresholdDays: 30,
     headsUpOffsetDays: 40,
     deletionWarningOffsetDays: 15,
+    gracePeriodDays: 0,
   },
   invalidReason: null,
   sources: organizationSources(),
@@ -152,6 +155,7 @@ const binding: RotationBinding = {
     displayName: "Lookout: contoso-payroll-api-client-secret 2026-11-16",
     hint: "xyz",
     endAt: "2027-05-15T10:00:00Z",
+    cleanupAt: null,
     addedAt: "2026-11-16T10:00:00Z",
     supersededAt: null,
     cleanupQueued: false,
@@ -747,6 +751,7 @@ describe("a Rotation binding", () => {
         rotationThresholdDays: { days: 45, source: "team", lockedBy: "team" },
         headsUpOffsetDays: { days: 60, source: "organization", lockedBy: "organization" },
         deletionWarningOffsetDays: { days: 10, source: "binding", lockedBy: null },
+        gracePeriodDays: { days: 0, source: "organization", lockedBy: null },
       },
     });
     const details = within(main).getByRole("heading", { name: "Details" }).closest("section");
@@ -801,7 +806,7 @@ describe("a Rotation binding", () => {
   }
   /** The current client secret, expiring in n days. */
   function current(n: number): ManagedClientSecret {
-    return { ...superseded, supersededAt: null, endAt: days(n) };
+    return { ...superseded, supersededAt: null, endAt: days(n), cleanupAt: null };
   }
   const restart = "restart apps reading the vault at startup.";
   const supersededRow = (main: HTMLElement) =>
@@ -814,7 +819,9 @@ describe("a Rotation binding", () => {
     const expiring = current(40);
     const main = await bindingPage({
       currentClientSecret: expiring,
-      supersededClientSecrets: [{ ...superseded, keyId: "older", endAt: days(20) }],
+      supersededClientSecrets: [
+        { ...superseded, keyId: "older", endAt: days(20), cleanupAt: days(20) },
+      ],
     });
     // 30 days before it expires.
     const rotation = said(main, "Next rotation");
@@ -833,7 +840,7 @@ describe("a Rotation binding", () => {
     const main = await bindingPage({
       currentClientSecret: current(29),
       supersededClientSecrets: [
-        { ...superseded, endAt: days(-1) },
+        { ...superseded, endAt: days(-1), cleanupAt: days(-1) },
         // Gone from Entra already, so it doesn't work either.
         { ...superseded, keyId: "8d8d8d8d-0000-4000-8000-000000000001", clientSecretId: null },
       ],
@@ -848,7 +855,7 @@ describe("a Rotation binding", () => {
     useOrg();
     const main = await bindingPage({
       rotationQueued: true,
-      supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
+      supersededClientSecrets: [{ ...superseded, endAt: days(20), cleanupAt: days(20) }],
     });
     expect(said(main, "Next rotation")).toHaveTextContent(/^Queued/);
     expect(said(main, "Last rotated")?.querySelector("time")).toBeInTheDocument();
@@ -859,7 +866,9 @@ describe("a Rotation binding", () => {
   it("doesn't say until when a client secret works that's about to be cleaned up", async () => {
     useOrg();
     const main = await bindingPage({
-      supersededClientSecrets: [{ ...superseded, endAt: days(20), cleanupQueued: true }],
+      supersededClientSecrets: [
+        { ...superseded, endAt: days(20), cleanupAt: days(20), cleanupQueued: true },
+      ],
     });
     expect(main).not.toHaveTextContent(/Works until/);
     expect(main).not.toHaveTextContent(restart);
@@ -869,7 +878,7 @@ describe("a Rotation binding", () => {
     useOrg();
     const main = await bindingPage({
       state: "failing",
-      supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
+      supersededClientSecrets: [{ ...superseded, endAt: days(20), cleanupAt: days(20) }],
     });
     expect(main).toHaveTextContent(/Works until/);
     expect(main).not.toHaveTextContent(restart);
@@ -884,7 +893,7 @@ describe("a Rotation binding", () => {
     useOrg();
     const main = await bindingPage({
       state: c.state,
-      supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
+      supersededClientSecrets: [{ ...superseded, endAt: days(20), cleanupAt: days(20) }],
     });
     expect(said(main, "Next rotation")).toHaveTextContent(c.next);
     if (c.works) expect(main).toHaveTextContent(/Works until/);
@@ -901,7 +910,9 @@ describe("a Rotation binding", () => {
     },
     {
       name: "its current client secret never expires",
-      over: { currentClientSecret: { ...superseded, supersededAt: null, endAt: null } },
+      over: {
+        currentClientSecret: { ...superseded, supersededAt: null, endAt: null, cleanupAt: null },
+      },
       next: "Not scheduled: its current client secret never expires",
     },
   ];
@@ -1288,6 +1299,7 @@ describe("the Client secrets table", () => {
         hint: current.hint,
         startAt: null,
         endAt: current.endAt,
+        cleanupAt: null,
         managed: true,
         superseded: false,
         orphaned: false,
@@ -1594,6 +1606,7 @@ describe("a Broken binding", () => {
     hint: "def",
     startAt: null,
     endAt: "2027-02-01T00:00:00Z",
+    cleanupAt: null,
     managed: false,
     superseded: false,
     orphaned: false,

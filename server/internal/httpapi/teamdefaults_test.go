@@ -70,6 +70,7 @@ func wantValues(t *testing.T, what string, got, want api.RotationValues) {
 		{"rotationThresholdDays", got.RotationThresholdDays, want.RotationThresholdDays},
 		{"headsUpOffsetDays", got.HeadsUpOffsetDays, want.HeadsUpOffsetDays},
 		{"deletionWarningOffsetDays", got.DeletionWarningOffsetDays, want.DeletionWarningOffsetDays},
+		{"gracePeriodDays", got.GracePeriodDays, want.GracePeriodDays},
 	} {
 		if !sameValue(x.got, x.want) {
 			t.Errorf("%s %s = %s, want %s", what, x.name, valueString(x.got), valueString(x.want))
@@ -93,6 +94,7 @@ func organizationValues() api.RotationValues {
 		RotationThresholdDays:     value(30, api.SourceOrganization),
 		HeadsUpOffsetDays:         value(40, api.SourceOrganization),
 		DeletionWarningOffsetDays: value(15, api.SourceOrganization),
+		GracePeriodDays:           value(0, api.SourceOrganization),
 	}
 }
 
@@ -156,7 +158,7 @@ func TestTeamRotationDefaults(t *testing.T) {
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'team.rotation_defaults_changed'
 		AND acting_role = 'team_owner' AND actor_account_id = $1
-		AND details->'from' = '{"lifetimeDays": null, "rotationThresholdDays": null, "headsUpOffsetDays": null, "deletionWarningOffsetDays": null, "locked": {}}'
+		AND details->'from' = '{"lifetimeDays": null, "rotationThresholdDays": null, "headsUpOffsetDays": null, "deletionWarningOffsetDays": null, "gracePeriodDays": null, "locked": {}}'
 		AND details->'to' @> '{"lifetimeDays": 365, "rotationThresholdDays": 21, "headsUpOffsetDays": null}'
 		AND details->>'team' = 'Payments'`, o.blake.accountID); n != 1 {
 		t.Errorf("%d entries record the Team owner's change, from nothing", n)

@@ -9,19 +9,19 @@ import (
 )
 
 // A Rotation binding's Lifetime and offsets have one definition in SQL,
-// binding_policy_view (migration 00061). TestQueriesResolveBindingValuesThroughTheView
+// binding_policy_view (migrations 00061 and 00088). TestQueriesResolveBindingValuesThroughTheView
 // holds every query to it, so that one restating the rule, or the
 // Organization-only rule from before Team defaults, fails here.
 
 // orgDefaults matches the table of the Organization defaults.
 var orgDefaults = regexp.MustCompile(`(?i)\borganization_defaults\b`)
 
-// valueColumn matches a column of one of the four values, or its Lock.
-var valueColumn = regexp.MustCompile(`(?i)\b(?:lifetime|rotation_threshold|heads_up_offset|deletion_warning_offset)_(?:days|locked)\b`)
+// valueColumn matches a column of one of the five values, or its Lock.
+var valueColumn = regexp.MustCompile(`(?i)\b(?:lifetime|rotation_threshold|heads_up_offset|deletion_warning_offset|grace_period)_(?:days|locked)\b`)
 
 // builtinValue matches the arguments that pass Lookout's built-in defaults,
 // which only a query resolving a binding's values needs.
-var builtinValue = regexp.MustCompile(`\bbuiltin_(?:lifetime|threshold|heads_up|deletion_warning)_days\b`)
+var builtinValue = regexp.MustCompile(`\bbuiltin_(?:lifetime|threshold|heads_up|deletion_warning|grace_period)_days\b`)
 
 // sqlComment is a line comment.
 var sqlComment = regexp.MustCompile(`--[^\n]*`)
@@ -131,6 +131,10 @@ func TestQueriesResolveBindingValuesThroughTheView(t *testing.T) {
 		"lifecycle.sql ListDueHeadsUps",
 		"lifecycle.sql ListDueDeletionWarnings",
 		"bindings.sql ListBindingsDueForRotation",
+		"bindings.sql ListBindingsDueForCleanup",
+		"bindings.sql ListSupersededClientSecrets",
+		"app_registrations.sql ListGracePeriodsOf",
+		"digests.sql ListUpcomingCleanups",
 		"app_registrations.sql GetAppRegistrationSummary",
 		"entra_tenants.sql CountRotationsUsingEntraConnection",
 		"digests.sql ListUpcomingRotations",

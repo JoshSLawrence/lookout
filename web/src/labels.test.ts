@@ -121,6 +121,7 @@ describe("clientSecretBadge", () => {
     hint: "abc",
     startAt: null,
     endAt: null,
+    cleanupAt: null,
     managed: false,
     superseded: false,
     orphaned: false,

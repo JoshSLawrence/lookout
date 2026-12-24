@@ -728,6 +728,48 @@ func (q *Queries) ListEntraTenantsToReread(ctx context.Context) ([]uuid.UUID, er
 	return items, nil
 }
 
+const listGracePeriodsOf = `-- name: ListGracePeriodsOf :many
+SELECT m.app_registration_id, m.key_id,
+    coalesce(p.grace_period_days, $1::integer)::integer AS grace_period_days
+FROM binding_client_secrets m
+JOIN binding_policy_view p ON p.binding_id = m.binding_id
+WHERE m.app_registration_id = ANY ($2::uuid[]) AND m.role = 'superseded'
+`
+
+type ListGracePeriodsOfParams struct {
+	BuiltinGracePeriodDays int32
+	AppRegistrationIds     []uuid.UUID
+}
+
+type ListGracePeriodsOfRow struct {
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	GracePeriodDays   int32
+}
+
+// The Grace period in force on each superseded client secret of the Rotation
+// bindings of some app registrations: how many days after it expires
+// cleanup deletes it. A connection's own superseded ones have none.
+func (q *Queries) ListGracePeriodsOf(ctx context.Context, arg ListGracePeriodsOfParams) ([]ListGracePeriodsOfRow, error) {
+	rows, err := q.db.Query(ctx, listGracePeriodsOf, arg.BuiltinGracePeriodDays, arg.AppRegistrationIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGracePeriodsOfRow
+	for rows.Next() {
+		var i ListGracePeriodsOfRow
+		if err := rows.Scan(&i.AppRegistrationID, &i.KeyID, &i.GracePeriodDays); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMirroredAppRegistrationIDs = `-- name: ListMirroredAppRegistrationIDs :many
 SELECT object_id FROM app_registrations
 WHERE entra_tenant_id = $1 AND deleted_in_entra_at IS NULL

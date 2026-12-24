@@ -143,6 +143,8 @@ type Draft = {
   headsUpLocked: boolean;
   deletionWarning: string;
   deletionWarningLocked: boolean;
+  gracePeriod: string;
+  gracePeriodLocked: boolean;
   /** A box for each Expiry warning: an empty one is none. */
   offsets: string[];
   syncInterval: string;
@@ -165,6 +167,8 @@ function draftOf(d: OrganizationDefaults): Draft {
     headsUpLocked: d.headsUpOffset.locked,
     deletionWarning: String(d.deletionWarningOffset.days),
     deletionWarningLocked: d.deletionWarningOffset.locked,
+    gracePeriod: String(d.gracePeriod.days),
+    gracePeriodLocked: d.gracePeriod.locked,
     offsets,
     syncInterval: String(d.syncIntervalSeconds),
     listSyncInterval: String(d.listSyncIntervalSeconds),
@@ -223,6 +227,7 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
   const threshold = days("rotationThreshold.days", d.threshold);
   const headsUp = days("headsUpOffset.days", d.headsUp);
   const deletionWarning = days("deletionWarningOffset.days", d.deletionWarning);
+  const gracePeriod = days("gracePeriod.days", d.gracePeriod);
   const offsets = filled(d.offsets);
   const syncInterval = d.syncInterval.trim();
   if (!wholeNumber.test(syncInterval)) errors[SYNC_INTERVAL_FIELD] = [syncIntervalRange];
@@ -243,6 +248,7 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
       rotationThreshold: { days: threshold, locked: d.thresholdLocked },
       headsUpOffset: { days: headsUp, locked: d.headsUpLocked },
       deletionWarningOffset: { days: deletionWarning, locked: d.deletionWarningLocked },
+      gracePeriod: { days: gracePeriod, locked: d.gracePeriodLocked },
       unmanagedExpiryWarningOffsets: { days: offsets.map(Number) },
       syncIntervalSeconds: Number(syncInterval),
       listSyncIntervalSeconds: Number(listSyncInterval),
@@ -268,6 +274,8 @@ const DEFAULTS_KEYS = [
   "headsUpLocked",
   "deletionWarning",
   "deletionWarningLocked",
+  "gracePeriod",
+  "gracePeriodLocked",
   "offsets",
   "syncInterval",
   "listSyncInterval",
@@ -391,6 +399,7 @@ function DefaultsForm({
       threshold: sameNumber,
       headsUp: sameNumber,
       deletionWarning: sameNumber,
+      gracePeriod: sameNumber,
       syncInterval: sameNumber,
       listSyncInterval: sameNumber,
       offsets: sameNumbers,
@@ -436,6 +445,7 @@ function DefaultsForm({
   if (draft.deletionWarningLocked && !saved.deletionWarningOffset.locked) {
     locking.add("deletionWarningOffsetDays");
   }
+  if (draft.gracePeriodLocked && !saved.gracePeriod.locked) locking.add("gracePeriodDays");
   const clearing = (overrides.data?.overrides ?? []).filter((o) => locking.has(o.field));
   const clearingTeams = (overrides.data?.teamDefaults ?? []).filter((t) => locking.has(t.field));
   // Each unlocked default names the Teams that set their own value of it,
@@ -445,6 +455,7 @@ function DefaultsForm({
     rotationThresholdDays: saved.rotationThreshold.days,
     headsUpOffsetDays: saved.headsUpOffset.days,
     deletionWarningOffsetDays: saved.deletionWarningOffset.days,
+    gracePeriodDays: saved.gracePeriod.days,
   };
   const teamsOwn = (field: keyof RotationValues, locked: boolean) =>
     !locked && (
@@ -458,8 +469,8 @@ function DefaultsForm({
 
   /** One of the Rotation schedule's numbers: the default's field, and its overrides'. */
   const daysRow = (
-    key: "lifetime" | "headsUp" | "threshold" | "deletionWarning",
-    lockKey: "lifetimeLocked" | "headsUpLocked" | "thresholdLocked" | "deletionWarningLocked",
+    key: "lifetime" | "headsUp" | "threshold" | "deletionWarning" | "gracePeriod",
+    lockKey: `${typeof key}Locked`,
     field: string,
     overridden: keyof RotationValues,
   ): ScheduleRow => ({
@@ -567,6 +578,12 @@ function DefaultsForm({
                 "deletionWarningLocked",
                 "deletionWarningOffset.days",
                 "deletionWarningOffsetDays",
+              )}
+              gracePeriod={daysRow(
+                "gracePeriod",
+                "gracePeriodLocked",
+                "gracePeriod.days",
+                "gracePeriodDays",
               )}
             />
           </Card>

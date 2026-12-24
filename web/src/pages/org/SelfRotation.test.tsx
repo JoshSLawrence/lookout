@@ -353,6 +353,7 @@ describe("self-rotation", () => {
       hint: "abc",
       startAt: null,
       endAt: "2027-05-01T00:00:00Z",
+      cleanupAt: null,
       managed: false,
       superseded: false,
       orphaned: false,

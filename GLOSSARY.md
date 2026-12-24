@@ -158,8 +158,11 @@ _Avoid_: Raw vault, ad-hoc vault, FQDN
 The client secret that a Rotation binding most recently wrote to its Key Vault secret.
 
 **Superseded client secret**:
-A client secret that a Rotation binding has replaced. It stays valid until it expires and is then deleted, unless the binding goes first: then it stays, unmanaged. For a connection, whose self-rotation replaces it, Lookout also keeps the superseded client secret's value sealed for an hour, as its **previous client secret**, and uses it if Entra refuses the new one. One that an **interrupted rotation** left is superseded too, though it was never current.
+A client secret that a Rotation binding has replaced. It stays valid until it expires, and is deleted once its grace period has passed, unless the binding goes first: then it stays, unmanaged. For a connection, whose self-rotation replaces it, Lookout also keeps the superseded client secret's value sealed for an hour, as its **previous client secret**, and uses it if Entra refuses the new one. One that an **interrupted rotation** left is superseded too, though it was never current.
 _Avoid_: Old secret, previous secret
+
+**Grace period**:
+How many days after a superseded client secret expires Lookout deletes it: 0 to 7, 0 unless set. Until then it's still listed in Entra and no longer works.
 
 **Orphaned client secret**:
 A client secret that Lookout created on an app registration but no longer has the value of, so no Key Vault secret or Lookout store holds it.
@@ -180,10 +183,10 @@ A rotation that ended without recording what became of the client secret it crea
 
 **Propagation wait**:
 How long a rotation holds a new client secret's value in memory before writing it to the binding's Key Vault secret, so that Entra accepts it everywhere by the time an application reads it. A Team owner or Organization admin can skip it for one rotation: **Write now**.
-_Avoid_: Delay, grace period
+_Avoid_: Delay
 
 **Cleanup**:
-Deleting from its app registration a client secret that's finished with: a superseded one, on schedule when it expires or on demand as a **Forced cleanup**, or an Expired client secret, when a Team owner or Organization admin asks.
+Deleting from its app registration a client secret that's finished with: a superseded one, on schedule when it has expired and its grace period has passed or on demand as a **Forced cleanup**, or an Expired client secret, when a Team owner or Organization admin asks.
 
 **Bulk action**:
 One action a person applies to several rows of a table at once, such as cleaning up the Expired client secrets of 40 app registrations. Lookout does each row on its own, as that person: its own check, its own outcome and its own audit entry. A row the person can't act on is skipped, with the reason.
@@ -211,7 +214,7 @@ _Avoid_: Duration, TTL
 A value that applies when neither a Team nor a Rotation binding sets its own. It can be **Locked**, so that no Team and no binding can.
 
 **Team default**:
-A value a Team's owners set for the Team's Rotation bindings: a Lifetime, a rotation threshold, a heads-up offset or a deletion-warning offset. A binding that doesn't set its own uses it, live: change it, and the bindings that follow it change too. Where the Team sets none, its bindings use the Organization default. The Team can **Lock** it, unless the Organization has, and then every binding of the Team uses it. A Team also has a default Key Vault, where a new binding starts; Locked, every new or moved binding of the Team writes there, and bindings already elsewhere stay. A default Key Vault that's no longer shared with the Team, or removed, is cleared, with its Lock.
+A value a Team's owners set for the Team's Rotation bindings: a Lifetime, a rotation threshold, a heads-up offset, a deletion-warning offset or a grace period. A binding that doesn't set its own uses it, live: change it, and the bindings that follow it change too. Where the Team sets none, its bindings use the Organization default. The Team can **Lock** it, unless the Organization has, and then every binding of the Team uses it. A Team also has a default Key Vault, where a new binding starts; Locked, every new or moved binding of the Team writes there, and bindings already elsewhere stay. A default Key Vault that's no longer shared with the Team, or removed, is cleared, with its Lock.
 _Avoid_: Team policy, Team template, app registration default
 
 ## Notifications

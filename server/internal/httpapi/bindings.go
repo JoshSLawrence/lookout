@@ -336,6 +336,7 @@ func overridesFromJSON(o *api.BindingOverrides) rotationpolicy.Overrides {
 	return rotationpolicy.Overrides{
 		LifetimeDays: o.LifetimeDays, RotationThresholdDays: o.RotationThresholdDays,
 		HeadsUpOffsetDays: o.HeadsUpOffsetDays, DeletionWarningOffsetDays: o.DeletionWarningOffsetDays,
+		GracePeriodDays: o.GracePeriodDays,
 	}
 }
 
@@ -343,6 +344,7 @@ func overridesJSON(o rotationpolicy.Overrides) api.BindingOverrides {
 	return api.BindingOverrides{
 		LifetimeDays: o.LifetimeDays, RotationThresholdDays: o.RotationThresholdDays,
 		HeadsUpOffsetDays: o.HeadsUpOffsetDays, DeletionWarningOffsetDays: o.DeletionWarningOffsetDays,
+		GracePeriodDays: o.GracePeriodDays,
 	}
 }
 
@@ -426,6 +428,7 @@ func effectiveJSON(e *rotationpolicy.Effective) *api.EffectiveValues {
 	return &api.EffectiveValues{
 		LifetimeDays: e.LifetimeDays, RotationThresholdDays: e.RotationThresholdDays,
 		HeadsUpOffsetDays: e.HeadsUpOffsetDays, DeletionWarningOffsetDays: e.DeletionWarningOffsetDays,
+		GracePeriodDays: e.GracePeriodDays,
 	}
 }
 
@@ -456,7 +459,7 @@ func rotationJSON(r *bindings.RotationInProgress) *api.RotationInProgress {
 func managedJSON(cs bindings.ManagedClientSecret) api.ManagedClientSecret {
 	return api.ManagedClientSecret{
 		KeyId: cs.KeyID, ClientSecretId: cs.ClientSecretID, DisplayName: cs.DisplayName, Hint: cs.Hint,
-		EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt,
+		EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt, CleanupAt: cs.CleanupAt,
 		CleanupQueued: cs.CleanupRequestedAt != nil, CleanupError: cs.CleanupError,
 		InterruptedRotation: cs.Interrupted,
 	}

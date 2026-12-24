@@ -53,7 +53,8 @@ func TestBindingPolicyViewMatchesRotationpolicy(t *testing.T) {
 		lifetime_days, lifetime_source, lifetime_locked_by,
 		rotation_threshold_days, rotation_threshold_source, rotation_threshold_locked_by,
 		heads_up_offset_days, heads_up_offset_source, heads_up_offset_locked_by,
-		deletion_warning_offset_days, deletion_warning_offset_source, deletion_warning_offset_locked_by
+		deletion_warning_offset_days, deletion_warning_offset_source, deletion_warning_offset_locked_by,
+		grace_period_days, grace_period_source, grace_period_locked_by
 		FROM binding_policy_view`)
 	if err != nil {
 		t.Fatal(err)
@@ -66,16 +67,17 @@ func TestBindingPolicyViewMatchesRotationpolicy(t *testing.T) {
 	builtin := rotationpolicy.Builtin()
 	for rows.Next() {
 		var id, org uuid.UUID
-		var days [4]*int32
-		var source [4]string
-		var lockedBy [4]*string
+		var days [5]*int32
+		var source [5]string
+		var lockedBy [5]*string
 		if err := rows.Scan(&id, &org, &days[0], &source[0], &lockedBy[0], &days[1], &source[1], &lockedBy[1],
-			&days[2], &source[2], &lockedBy[2], &days[3], &source[3], &lockedBy[3]); err != nil {
+			&days[2], &source[2], &lockedBy[2], &days[3], &source[3], &lockedBy[3],
+			&days[4], &source[4], &lockedBy[4]); err != nil {
 			t.Fatal(err)
 		}
 		// NULL days are Lookout's built-in default, which the callers pass.
-		fallback := [4]int{builtin.Lifetime.Days, builtin.RotationThreshold.Days, builtin.HeadsUpOffset.Days, builtin.DeletionWarningOffset.Days}
-		var v [4]rotationpolicy.Value
+		fallback := [5]int{builtin.Lifetime.Days, builtin.RotationThreshold.Days, builtin.HeadsUpOffset.Days, builtin.DeletionWarningOffset.Days, builtin.GracePeriod.Days}
+		var v [5]rotationpolicy.Value
 		for i := range v {
 			v[i] = rotationpolicy.Value{Days: fallback[i], Source: rotationpolicy.Source(source[i])}
 			if days[i] != nil {
@@ -85,7 +87,7 @@ func TestBindingPolicyViewMatchesRotationpolicy(t *testing.T) {
 				v[i].LockedBy = rotationpolicy.LockedBy(*lockedBy[i])
 			}
 		}
-		byBinding[id] = viewRow{org: org, values: rotationpolicy.Values{Lifetime: v[0], RotationThreshold: v[1], HeadsUpOffset: v[2], DeletionWarningOffset: v[3]}}
+		byBinding[id] = viewRow{org: org, values: rotationpolicy.Values{Lifetime: v[0], RotationThreshold: v[1], HeadsUpOffset: v[2], DeletionWarningOffset: v[3], GracePeriod: v[4]}}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
@@ -108,7 +110,7 @@ func TestBindingPolicyViewMatchesRotationpolicy(t *testing.T) {
 			}
 			// The other Team's binding follows only the Organization.
 			other := s.c
-			other.TeamRow, other.TeamSet, other.TeamLocked, other.OwnSet = false, false, [4]bool{}, false
+			other.TeamRow, other.TeamSet, other.TeamLocked, other.OwnSet = false, false, [5]bool{}, false
 			other.Team, other.Overrides = rotationpolicy.TeamDefaults{}, rotationpolicy.Overrides{}
 			if got, want := byBinding[s.otherBinding].values, other.Want(); got != want {
 				t.Errorf("another Team's binding = %+v, want %+v", got, want)
@@ -146,6 +148,32 @@ func TestBindingPolicyViewMatchesRotationpolicy(t *testing.T) {
 			}
 		}
 	}
+
+	// And each binding's superseded client secret expired an hour less than
+	// its Grace period ago, then an hour more: cleanup finds it due only the
+	// second time.
+	for _, passed := range []bool{false, true} {
+		for _, s := range all {
+			hours := 24*byBinding[s.binding].values.GracePeriod.Days - 1
+			if passed {
+				hours += 2
+			}
+			exec(ctx, t, d.App, `DELETE FROM binding_client_secrets WHERE binding_id = $1`, s.binding)
+			exec(ctx, t, d.App, `INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
+				SELECT id, app_registration_id, gen_random_uuid(), 'superseded', now() - make_interval(hours => $2), now() - interval '30 days'
+				FROM rotation_bindings WHERE id = $1`, s.binding, hours)
+		}
+		due, err := bindings.DueCleanups(ctx, q, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range all {
+			if slices.Contains(due, s.binding) != passed {
+				t.Errorf("%s: due a cleanup %t, an hour %s its Grace period of %d days",
+					s.c, !passed, map[bool]string{true: "after", false: "before"}[passed], byBinding[s.binding].values.GracePeriod.Days)
+			}
+		}
+	}
 }
 
 // newPolicyScene writes Organization i, laid out as c.
@@ -167,10 +195,11 @@ func newPolicyScene(t *testing.T, pool *pgxpool.Pool, account uuid.UUID, i int, 
 		x := c.Defaults
 		exec(ctx, t, pool, `INSERT INTO organization_defaults (organization_id, lifetime_days, lifetime_locked, max_lifetime_days,
 			rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked,
-			deletion_warning_offset_days, deletion_warning_offset_locked, unmanaged_expiry_warning_offset_days)
-			VALUES ($1, $2, $3, 730, $4, $5, $6, $7, $8, $9, '{30,14,7}')`,
+			deletion_warning_offset_days, deletion_warning_offset_locked, grace_period_days, grace_period_locked, unmanaged_expiry_warning_offset_days)
+			VALUES ($1, $2, $3, 730, $4, $5, $6, $7, $8, $9, $10, $11, '{30,14,7}')`,
 			s.org, x.Lifetime.Days, x.Lifetime.Locked, x.RotationThreshold.Days, x.RotationThreshold.Locked,
-			x.HeadsUpOffset.Days, x.HeadsUpOffset.Locked, x.DeletionWarningOffset.Days, x.DeletionWarningOffset.Locked)
+			x.HeadsUpOffset.Days, x.HeadsUpOffset.Locked, x.DeletionWarningOffset.Days, x.DeletionWarningOffset.Locked,
+			x.GracePeriod.Days, x.GracePeriod.Locked)
 	}
 	bind := func(team string, own rotationpolicy.Overrides, teamDefaults *rotationpolicy.TeamDefaults) uuid.UUID {
 		t.Helper()
@@ -193,15 +222,16 @@ func newPolicyScene(t *testing.T, pool *pgxpool.Pool, account uuid.UUID, i int, 
 			x := *teamDefaults
 			exec(ctx, t, pool, `INSERT INTO team_rotation_defaults (team_id, organization_id, lifetime_days, lifetime_locked,
 				rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked,
-				deletion_warning_offset_days, deletion_warning_offset_locked)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, teamID, s.org,
+				deletion_warning_offset_days, deletion_warning_offset_locked, grace_period_days, grace_period_locked)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`, teamID, s.org,
 				x.LifetimeDays, x.Locked.LifetimeDays, x.RotationThresholdDays, x.Locked.RotationThresholdDays,
-				x.HeadsUpOffsetDays, x.Locked.HeadsUpOffsetDays, x.DeletionWarningOffsetDays, x.Locked.DeletionWarningOffsetDays)
+				x.HeadsUpOffsetDays, x.Locked.HeadsUpOffsetDays, x.DeletionWarningOffsetDays, x.Locked.DeletionWarningOffsetDays,
+				x.GracePeriodDays, x.Locked.GracePeriodDays)
 		}
 		if err := pool.QueryRow(ctx, `INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name,
-			lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days)
-			VALUES ($1, $2, 'https://contoso.vault.azure.net/', $3, $4, $5, $6, $7) RETURNING id`,
-			s.org, app, team, own.LifetimeDays, own.RotationThresholdDays, own.HeadsUpOffsetDays, own.DeletionWarningOffsetDays).Scan(&binding); err != nil {
+			lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, grace_period_days)
+			VALUES ($1, $2, 'https://contoso.vault.azure.net/', $3, $4, $5, $6, $7, $8) RETURNING id`,
+			s.org, app, team, own.LifetimeDays, own.RotationThresholdDays, own.HeadsUpOffsetDays, own.DeletionWarningOffsetDays, own.GracePeriodDays).Scan(&binding); err != nil {
 			t.Fatal(err)
 		}
 		return binding

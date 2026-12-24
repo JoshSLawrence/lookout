@@ -11,7 +11,7 @@ Lookout will {{if .RotatesAt}}replace the current client secret on {{date .Rotat
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)}}
 
 {{h2 "What happens next"}}
-After the rotation this client secret is superseded: it stays valid until it expires, on {{day .ExpiresAt}}, and Lookout then deletes it. Lookout emails again when it has rotated, with the new key ID.
+After the rotation this client secret is superseded: it stays valid until it expires, on {{day .ExpiresAt}}, and Lookout {{if .DeletesAt}}deletes it on {{day .DeletesAt}}{{else}}then deletes it{{end}}. Lookout emails again when it has rotated, with the new key ID.
 {{- if .RotationBindingURL}}
 
 Open the Rotation binding:

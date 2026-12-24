@@ -305,7 +305,7 @@ describe("Organization defaults", () => {
     useDefaults();
     renderApp("/o/contoso/defaults");
     await field("Rotation");
-    expect(screen.getAllByRole("checkbox", { name: /^Lock the / })).toHaveLength(4);
+    expect(screen.getAllByRole("checkbox", { name: /^Lock the / })).toHaveLength(5);
     expect(
       screen.queryByRole("checkbox", { name: /Lock the Expiry warning/ }),
     ).not.toBeInTheDocument();
@@ -905,6 +905,7 @@ describe("Organization defaults' Rotation schedule", () => {
       "Heads-up email",
       "Rotation",
       "Deletion warning email",
+      "Grace period",
     ]);
     expect(rotation).toHaveAccessibleDescription(/^days before expiry Lookout creates a new/);
 

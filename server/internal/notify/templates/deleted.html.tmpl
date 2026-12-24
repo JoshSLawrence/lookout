@@ -8,13 +8,19 @@
 {{template "lede" (rich "Lookout came to clean it up and found it already gone from Entra, so it no longer tracks it." $read)}}
 {{- else}}
 {{template "title" (printf "A superseded client secret of %s was deleted" .AppRegistrationName)}}
+{{- if and .AfterExpiry .Forced}}
+{{template "lede" (rich "It expired on " (strong (date .ExpiresAt)) ", and someone forced a cleanup: Lookout deleted it without waiting for its grace period." $read)}}
+{{- else if .AfterExpiry}}
+{{template "lede" (rich "It expired on " (strong (date .ExpiresAt)) ", and Lookout deleted it now that its grace period has passed." $read)}}
+{{- else}}
 {{template "lede" (rich (or (and .Forced "Someone forced a cleanup: Lookout deleted it before it expired.") "Lookout deleted it now that it has expired.") $read)}}
+{{- end}}
 {{- end}}
 {{template "deftable" (deftable "Superseded client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
   (and .Hint (row "Hint" "mono" .Hint))
-  (and .ExpiresAt (row (or (and .Forced "Would have expired") "Expired") "text" (date .ExpiresAt)))
+  (and .ExpiresAt (row (or (and .Forced (not .AfterExpiry) "Would have expired") "Expired") "text" (date .ExpiresAt)))
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
 {{template "h2" "What happens next"}}
 {{template "lede" "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were."}}

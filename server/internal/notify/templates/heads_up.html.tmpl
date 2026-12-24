@@ -11,7 +11,7 @@
   (row "Expires" "text" (date .ExpiresAt))
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
 {{template "h2" "What happens next"}}
-{{template "lede" (printf "After the rotation this client secret is superseded: it stays valid until it expires, on %s, and Lookout then deletes it. Lookout emails again when it has rotated, with the new key ID." (day .ExpiresAt))}}
+{{template "lede" (printf "After the rotation this client secret is superseded: it stays valid until it expires, on %s, and Lookout %s. Lookout emails again when it has rotated, with the new key ID." (day .ExpiresAt) (or (and .DeletesAt (printf "deletes it on %s" (day .DeletesAt))) "then deletes it"))}}
 {{- if .RotationBindingURL}}
 {{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
 {{- else if .AppRegistrationURL}}

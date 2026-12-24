@@ -23,7 +23,7 @@ Lookout deletes the client secret it replaced. Anything given its value directly
 {{- else if and .SupersededKeyID .SupersededExpiresAt}}
 
 {{h2 "What happens next"}}
-Lookout deletes the superseded client secret once it expires. Anything given its value directly, rather than reading the Key Vault secret, must switch before then.
+{{if .SupersededDeletesAt}}Lookout deletes the superseded client secret on {{day .SupersededDeletesAt}}, after it expires. Anything given its value directly, rather than reading the Key Vault secret, must switch before it expires.{{else}}Lookout deletes the superseded client secret once it expires. Anything given its value directly, rather than reading the Key Vault secret, must switch before then.{{end}}
 {{- else if .SupersededKeyID}}
 
 {{h2 "What happens next"}}

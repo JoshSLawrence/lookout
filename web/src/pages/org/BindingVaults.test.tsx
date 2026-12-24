@@ -67,6 +67,7 @@ const app: AppRegistration = {
       hint: "abc",
       startAt: null,
       endAt: "2027-01-01T00:00:00Z",
+      cleanupAt: null,
       managed: false,
       superseded: false,
       orphaned: false,

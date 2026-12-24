@@ -40,7 +40,7 @@ describe("RotationSchedule", () => {
   it("draws the last 60 days to scale, after a break", () => {
     render(<RotationSchedule {...defaults} />);
     expect(document.querySelector("[data-break]")).not.toBeNull();
-    expect(["created", "headsUp", "rotation", "deletionWarning", "expires"].map(left)).toEqual([
+    expect(["created", "headsUp", "rotation", "deletionWarning", "gracePeriod"].map(left)).toEqual([
       9, 272, 382, 547, 711,
     ]);
   });
@@ -75,13 +75,23 @@ describe("RotationSchedule", () => {
       headsUp: "filled",
       rotation: "lock",
       deletionWarning: "lock",
-      expires: "filled",
+      gracePeriod: "filled",
     });
     // Locked here keeps its colour; Locked above is grey.
     expect(["rotation", "deletionWarning"].map((point) => scheduleColour(point))).toEqual([
       "text-accent",
       "text-fg-2",
     ]);
+  });
+
+  it("draws the days after expiry at their own scale, with only the room they use", () => {
+    render(<RotationSchedule {...defaults} gracePeriod={{ days: 3, inherited: true }} />);
+    // 14px a day, from where it expires.
+    expect(["expires", "gracePeriod"].map(left)).toEqual([669, 711]);
+    expect(scheduleShapes()).toMatchObject({ expires: "filled", gracePeriod: "hollow" });
+    expect(screen.getByText("Deleted")).toBeVisible();
+    expect(screen.getByText("3 days later")).toBeVisible();
+    expect(document.querySelector("[data-tail]")).toBeNull();
   });
 
   it("takes no focus, and is hidden from screen readers, which get the rows", () => {
@@ -91,8 +101,9 @@ describe("RotationSchedule", () => {
   });
 });
 
-/** A form whose Heads-up email follows the Organization, which Locks its Deletion warning. */
+/** A form whose Heads-up email and Grace period follow the Organization, which Locks its Deletion warning. */
 function Form() {
+  const [grace, setGrace] = useState("");
   const [headsUp, setHeadsUp] = useState("");
   const [rotation, setRotation] = useState("30");
   const setsNothing = () => undefined;
@@ -108,6 +119,12 @@ function Form() {
       }}
       threshold={{ value: rotation, days: Number(rotation), onChange: setRotation }}
       deletionWarning={{ value: "15", days: 15, lockedAbove: "Locked.", onChange: setsNothing }}
+      gracePeriod={{
+        value: grace,
+        days: grace === "" ? 0 : Number(grace),
+        inherited: grace === "" && "Organization default",
+        onChange: setGrace,
+      }}
     />
   );
 }
@@ -133,11 +150,40 @@ describe("RotationScheduleFields", () => {
     expect(headsUp).toHaveFocus();
   });
 
-  it("has no slider for a point Locked from above, nor for Created and Expires", () => {
+  it("moves the last point right for more days after expiry, from 0 to 7", async () => {
+    render(<Form />);
+    const last = screen.getByRole("slider", { name: "Grace period" });
+    expect(last).toHaveAttribute("aria-valuetext", "0 days after expiry, Organization default");
+    expect(last).toHaveAttribute("aria-valuemin", "0");
+    expect(last).toHaveAttribute("aria-valuemax", "7");
+    // Room for the 7 days it can have, at 14px each.
+    expect(left("gracePeriod")).toBe(613);
+    last.focus();
+
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(last).toHaveAttribute("aria-valuenow", "0");
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowUp}");
+    expect(screen.getByRole("textbox", { name: "Grace period" })).toHaveValue("3");
+    expect(last).toHaveAttribute("aria-valuetext", "3 days after expiry");
+    // Expiry itself hasn't moved.
+    expect(["expires", "gracePeriod"].map(left)).toEqual([613, 655]);
+    await userEvent.keyboard("{ArrowLeft}{ArrowDown}");
+    expect(last).toHaveAttribute("aria-valuenow", "1");
+    await userEvent.keyboard("{PageUp}{ArrowRight}");
+    expect(last).toHaveAttribute("aria-valuenow", "7");
+    await userEvent.keyboard("{Home}");
+    expect(last).toHaveAttribute("aria-valuenow", "0");
+    await userEvent.keyboard("{End}");
+    expect(last).toHaveAttribute("aria-valuenow", "7");
+    expect(last).toHaveFocus();
+  });
+
+  it("has no slider for a point Locked from above, nor for Created", () => {
     render(<Form />);
     expect(screen.getAllByRole("slider").map((el) => el.getAttribute("aria-label"))).toEqual([
       "Heads-up email",
       "Rotation",
+      "Grace period",
     ]);
   });
 });

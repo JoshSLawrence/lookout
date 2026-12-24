@@ -156,6 +156,16 @@ SELECT * FROM client_secret_view
 WHERE app_registration_id = ANY (@app_registration_ids::uuid[])
 ORDER BY app_registration_id, end_at NULLS LAST, key_id;
 
+-- name: ListGracePeriodsOf :many
+-- The Grace period in force on each superseded client secret of the Rotation
+-- bindings of some app registrations: how many days after it expires
+-- cleanup deletes it. A connection's own superseded ones have none.
+SELECT m.app_registration_id, m.key_id,
+    coalesce(p.grace_period_days, sqlc.arg(builtin_grace_period_days)::integer)::integer AS grace_period_days
+FROM binding_client_secrets m
+JOIN binding_policy_view p ON p.binding_id = m.binding_id
+WHERE m.app_registration_id = ANY (@app_registration_ids::uuid[]) AND m.role = 'superseded';
+
 -- name: ListCertificatesOf :many
 SELECT * FROM certificates
 WHERE app_registration_id = ANY (@app_registration_ids::uuid[])

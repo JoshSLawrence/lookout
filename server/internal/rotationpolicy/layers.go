@@ -4,7 +4,7 @@ import (
 	"fmt"
 )
 
-// A Rotation binding's four values each come from one of three layers: the
+// A Rotation binding's five values each come from one of three layers: the
 // Organization defaults, its Team's defaults, and its own overrides. For
 // each value, the first of these that applies wins:
 //
@@ -15,7 +15,7 @@ import (
 //  5. the Organization default.
 //
 // pick is the one definition of that rule in Go. binding_policy_view
-// (migration 00061) is its definition in SQL, for the queries that need a
+// (migrations 00061 and 00088) is its definition in SQL, for the queries that need a
 // binding's values, and web/src/rotationPolicy.ts mirrors it; the vectors
 // in testdata/vectors.json and TestBindingPolicyViewMatchesRotationpolicy
 // hold the three to one answer.
@@ -44,7 +44,7 @@ const (
 )
 
 // TeamDefaults are a Team's defaults for its Rotation bindings: its own
-// value for each of the four, nil to follow the Organization default, and
+// value for each of the five, nil to follow the Organization default, and
 // which of them it Locks. A Lock holds only a value the Team sets. The zero
 // value is a Team that sets nothing.
 type TeamDefaults struct {
@@ -61,6 +61,7 @@ type TeamLocks struct {
 	RotationThresholdDays     bool `json:"rotationThresholdDays,omitempty"`
 	HeadsUpOffsetDays         bool `json:"headsUpOffsetDays,omitempty"`
 	DeletionWarningOffsetDays bool `json:"deletionWarningOffsetDays,omitempty"`
+	GracePeriodDays           bool `json:"gracePeriodDays,omitempty"`
 }
 
 // IsZero reports whether t sets nothing, so its bindings follow the
@@ -77,13 +78,14 @@ type Value struct {
 	LockedBy LockedBy `json:"lockedBy,omitempty"`
 }
 
-// Values are a Rotation binding's four values, each with where it comes
+// Values are a Rotation binding's five values, each with where it comes
 // from. They're the values it rotates with once Resolve has checked them.
 type Values struct {
 	Lifetime              Value `json:"lifetimeDays"`
 	RotationThreshold     Value `json:"rotationThresholdDays"`
 	HeadsUpOffset         Value `json:"headsUpOffsetDays"`
 	DeletionWarningOffset Value `json:"deletionWarningOffsetDays"`
+	GracePeriod           Value `json:"gracePeriodDays"`
 }
 
 // Effective are the days of v.
@@ -93,6 +95,7 @@ func (v Values) Effective() Effective {
 		RotationThresholdDays:     v.RotationThreshold.Days,
 		HeadsUpOffsetDays:         v.HeadsUpOffset.Days,
 		DeletionWarningOffsetDays: v.DeletionWarningOffset.Days,
+		GracePeriodDays:           v.GracePeriod.Days,
 	}
 }
 
@@ -123,6 +126,7 @@ func Layer(d Defaults, t TeamDefaults, o Overrides) Values {
 		RotationThreshold:     pick(d.RotationThreshold, t.RotationThresholdDays, t.Locked.RotationThresholdDays, o.RotationThresholdDays),
 		HeadsUpOffset:         pick(d.HeadsUpOffset, t.HeadsUpOffsetDays, t.Locked.HeadsUpOffsetDays, o.HeadsUpOffsetDays),
 		DeletionWarningOffset: pick(d.DeletionWarningOffset, t.DeletionWarningOffsetDays, t.Locked.DeletionWarningOffsetDays, o.DeletionWarningOffsetDays),
+		GracePeriod:           pick(d.GracePeriod, t.GracePeriodDays, t.Locked.GracePeriodDays, o.GracePeriodDays),
 	}
 }
 
@@ -141,6 +145,9 @@ func (o Overrides) WithoutLockedBy(d Defaults, t TeamDefaults) Overrides {
 	}
 	if v.DeletionWarningOffset.LockedBy != LockedByNobody {
 		o.DeletionWarningOffsetDays = nil
+	}
+	if v.GracePeriod.LockedBy != LockedByNobody {
+		o.GracePeriodDays = nil
 	}
 	return o
 }
@@ -198,6 +205,7 @@ func ValidateTeamDefaults(d Defaults, t TeamDefaults, policies []TenantPolicy) e
 		{overrideFields.threshold, d.RotationThreshold, t.RotationThresholdDays},
 		{overrideFields.headsUp, d.HeadsUpOffset, t.HeadsUpOffsetDays},
 		{overrideFields.deletionWarning, d.DeletionWarningOffset, t.DeletionWarningOffsetDays},
+		{overrideFields.gracePeriod, d.GracePeriod, t.GracePeriodDays},
 	} {
 		if x.org.Locked && x.own != nil && *x.own != x.org.Days {
 			locked = append(locked, x.field)
@@ -234,6 +242,7 @@ func ValidateTeamDefaults(d Defaults, t TeamDefaults, policies []TenantPolicy) e
 		{f.threshold, "rotation", t.Locked.RotationThresholdDays, d.RotationThreshold.Locked, t.RotationThresholdDays},
 		{f.headsUp, "Heads-up email", t.Locked.HeadsUpOffsetDays, d.HeadsUpOffset.Locked, t.HeadsUpOffsetDays},
 		{f.deletionWarning, "Deletion warning email", t.Locked.DeletionWarningOffsetDays, d.DeletionWarningOffset.Locked, t.DeletionWarningOffsetDays},
+		{f.gracePeriod, "Grace period", t.Locked.GracePeriodDays, d.GracePeriod.Locked, t.GracePeriodDays},
 	} {
 		// A Lock of what the Organization Locks isn't kept
 		// (WithoutOrganizationLocked), so it holds nothing to check.
@@ -264,6 +273,9 @@ func (t TeamDefaults) WithoutOrganizationLocked(d Defaults) TeamDefaults {
 	}
 	if d.DeletionWarningOffset.Locked {
 		t.DeletionWarningOffsetDays, t.Locked.DeletionWarningOffsetDays = nil, false
+	}
+	if d.GracePeriod.Locked {
+		t.GracePeriodDays, t.Locked.GracePeriodDays = nil, false
 	}
 	return t
 }

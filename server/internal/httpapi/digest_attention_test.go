@@ -12,6 +12,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 )
 
 // TestDigestNeedsAttentionForConnectionOrphans: an orphaned client secret
@@ -176,9 +177,13 @@ func TestDigestComingUpIncludesItsEnd(t *testing.T) {
 		t.Errorf("a rotation due just after the next digest: %d coming up, want 0", n)
 	}
 
+	// The Organization's Grace period moves the cleanup, not the expiry.
+	defaults := builtinDefaults()
+	defaults.GracePeriod.Days = 3
+	wantStatus(t, h.setDefaults(o.avery, "contoso", defaults), http.StatusOK)
 	cleanups := func(until time.Time) []dbq.ListUpcomingCleanupsRow {
 		t.Helper()
-		rows, err := q.ListUpcomingCleanups(t.Context(), dbq.ListUpcomingCleanupsParams{OrganizationID: o.orgID, Until: until, MaxRows: 10})
+		rows, err := q.ListUpcomingCleanups(t.Context(), dbq.ListUpcomingCleanupsParams{OrganizationID: o.orgID, Until: until, BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays, MaxRows: 10})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,7 +193,10 @@ func TestDigestComingUpIncludesItsEnd(t *testing.T) {
 	if len(all2) != 1 {
 		t.Fatalf("%d scheduled cleanups, want 1", len(all2))
 	}
-	end := all2[0].EndAt
+	end := all2[0].CleanupAt
+	if !end.Equal(all2[0].EndAt.Add(3 * 24 * time.Hour)) {
+		t.Errorf("the cleanup is at %s, want 3 days after %s", end, all2[0].EndAt)
+	}
 	if n := len(cleanups(end)); n != 1 {
 		t.Errorf("a cleanup due exactly at the next digest: %d coming up, want 1", n)
 	}

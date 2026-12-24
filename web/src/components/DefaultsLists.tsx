@@ -108,7 +108,8 @@ export function TeamsSetTheirOwn({
               <TeamDefaultsLink orgSlug={orgSlug} teamId={t.teamId}>
                 {t.team}
               </TeamDefaultsLink>{" "}
-              ({t.days} days{t.locked && ", Locked"})
+              ({plural(t.days, "day")}
+              {t.locked && ", Locked"})
             </>
           )),
         )}
@@ -294,7 +295,7 @@ function LockClearsDialog({
           </Cell>
           {setting(t.field)}
           <Cell num className="whitespace-nowrap">
-            {t.days} days
+            {plural(t.days, "day")}
           </Cell>
           {locked > 0 && <Cell className="max-sm:hidden">{t.locked && <LockedText />}</Cell>}
         </>
@@ -334,7 +335,7 @@ function LockClearsDialog({
           </Cell>
           {setting(o.field)}
           <Cell num className="whitespace-nowrap">
-            {o.days} days
+            {plural(o.days, "day")}
           </Cell>
           {locked > 0 && <Cell className="max-sm:hidden" />}
         </>

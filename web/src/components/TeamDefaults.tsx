@@ -398,7 +398,13 @@ function TeamDefaultsForm({
           return setTeamRotationDefaults(
             orgSlug,
             teamId,
-            { own, locked, vault, vaultLocked },
+            {
+              // The form doesn't set the Grace period, so it keeps it.
+              own: { ...own, gracePeriodDays: saved.own.gracePeriodDays ?? null },
+              locked: { ...locked, gracePeriodDays: saved.locked.gracePeriodDays },
+              vault,
+              vaultLocked,
+            },
             base ?? saved.version,
           );
         },

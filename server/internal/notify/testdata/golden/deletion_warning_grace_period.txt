@@ -1,0 +1,37 @@
+Lookout · Contoso
+
+A superseded client secret of Payroll API expires on 2 Dec 2026
+===============================================================
+
+Expires on 2 Dec 2026 · Payments Team · Payroll API
+
+It expires on 2 Dec 2026, 09:30 UTC, and Lookout deletes it on 5 Dec
+2026, 09:30 UTC. It stops working when it expires: anything still using
+it must read the current value from the Key Vault secret
+payroll-client-secret before then.
+
+  Client secret  payroll-prod
+  Key ID         5f0c0000-0000-4000-8000-000000000001
+  Hint           Ab1
+  Expires        2 Dec 2026, 09:30 UTC
+  Deleted        5 Dec 2026, 09:30 UTC
+  Writes to      payroll-client-secret
+                 https://contoso-payments.vault.azure.net/
+
+What happens next
+-----------------
+Once it expires, anything still using it can’t sign in with it. It stays
+in Entra for its grace period, and then Lookout’s cleanup deletes it
+from the app registration, and emails when it has.
+
+Open the Rotation binding:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team.
+Stop Routine updates from the Payments Team:
+https://lookout.contoso.example/o/contoso/notifications?team=00000000-0000-4000-8000-000000000001&stop=routine
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

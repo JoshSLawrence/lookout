@@ -1765,6 +1765,7 @@ function Settings() {
     rotationThresholdDays: { days: 45, source: "team", lockedBy: "team" },
     headsUpOffsetDays: { days: 60, source: "organization", lockedBy: "organization" },
     deletionWarningOffsetDays: { days: 10, source: "binding", lockedBy: null },
+    gracePeriodDays: { days: 3, source: "organization", lockedBy: null },
   };
   return (
     <Section

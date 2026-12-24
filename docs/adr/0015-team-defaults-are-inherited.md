@@ -1,8 +1,8 @@
 # Team defaults are inherited, and a default Key Vault is a starting point
 
-A Team's owners set defaults for its Rotation bindings: a Lifetime, a rotation threshold, a heads-up offset and a deletion-warning offset (#336). They're a layer between the Organization defaults and each binding's own values, and they work as the Organization defaults always have: **inherited, live**. A binding stores only the values it sets itself. One that sets none uses its Team's, and where the Team sets none, the Organization's. Changing a Team default changes every binding of the Team that follows it, from its next rotation or notification.
+A Team's owners set defaults for its Rotation bindings: a Lifetime, a rotation threshold, a heads-up offset, a deletion-warning offset and a grace period (#336). They're a layer between the Organization defaults and each binding's own values, and they work as the Organization defaults always have: **inherited, live**. A binding stores only the values it sets itself. One that sets none uses its Team's, and where the Team sets none, the Organization's. Changing a Team default changes every binding of the Team that follows it, from its next rotation or notification.
 
-For each of the four values, the first of these that applies wins:
+For each of the five values, the first of these that applies wins:
 
 1. the Organization default, Locked;
 2. the Team default, Locked;
@@ -22,7 +22,7 @@ A Team's default Key Vault is different. A binding always has a vault of its own
 - A Team default Lifetime is checked against the `passwordLifetime` policy of the Entra tenant of each app registration the Team claims, when it changes, as an Organization default Lifetime is against every Entra tenant's.
 - The longest Lifetime allowed stays the Organization's: a Team default and a binding choose one up to it.
 - A Team Lock is a guard against drift, not a permission: the people it stops can lift it.
-- Locking one of a Team's four values clears its bindings' own values of it, after listing them, as an Organization Lock does. A Lock of the default Key Vault changes no binding: it holds those created or moved after it.
+- Locking one of a Team's five values clears its bindings' own values of it, after listing them, as an Organization Lock does. A Lock of the default Key Vault changes no binding: it holds those created or moved after it.
 - A default Key Vault the Team may no longer use, unshared from it, removed, registered elsewhere without sharing, or unregistered where the Organization stops allowing that, is cleared with its Lock, in the change's transaction, and audited. The foreign key to the vault has no `ON DELETE` action, as `SET NULL` would leave a Lock holding nothing, so removing a vault clears the defaults that name it first.
 
 ## Considered Options

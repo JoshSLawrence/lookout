@@ -23,6 +23,7 @@ INSERT INTO team_rotation_defaults (
     rotation_threshold_days, rotation_threshold_locked,
     heads_up_offset_days, heads_up_offset_locked,
     deletion_warning_offset_days, deletion_warning_offset_locked,
+    grace_period_days, grace_period_locked,
     registered_vault_id, vault_uri, vault_locked,
     version, updated_by
 ) VALUES (
@@ -31,6 +32,7 @@ INSERT INTO team_rotation_defaults (
     sqlc.narg(rotation_threshold_days)::integer, @rotation_threshold_locked,
     sqlc.narg(heads_up_offset_days)::integer, @heads_up_offset_locked,
     sqlc.narg(deletion_warning_offset_days)::integer, @deletion_warning_offset_locked,
+    sqlc.narg(grace_period_days)::integer, @grace_period_locked,
     sqlc.narg(registered_vault_id)::uuid, sqlc.narg(vault_uri)::text, @vault_locked,
     1, @updated_by
 )
@@ -50,6 +52,8 @@ UPDATE team_rotation_defaults SET
     heads_up_offset_locked = @heads_up_offset_locked,
     deletion_warning_offset_days = sqlc.narg(deletion_warning_offset_days)::integer,
     deletion_warning_offset_locked = @deletion_warning_offset_locked,
+    grace_period_days = sqlc.narg(grace_period_days)::integer,
+    grace_period_locked = @grace_period_locked,
     registered_vault_id = sqlc.narg(registered_vault_id)::uuid,
     vault_uri = sqlc.narg(vault_uri)::text,
     vault_locked = @vault_locked,
@@ -88,10 +92,11 @@ CROSS JOIN LATERAL (VALUES
     ('lifetimeDays', r.lifetime_days, r.lifetime_locked),
     ('rotationThresholdDays', r.rotation_threshold_days, r.rotation_threshold_locked),
     ('headsUpOffsetDays', r.heads_up_offset_days, r.heads_up_offset_locked),
-    ('deletionWarningOffsetDays', r.deletion_warning_offset_days, r.deletion_warning_offset_locked)
+    ('deletionWarningOffsetDays', r.deletion_warning_offset_days, r.deletion_warning_offset_locked),
+    ('gracePeriodDays', r.grace_period_days, r.grace_period_locked)
 ) f (field, days, locked)
 WHERE r.organization_id = @organization_id AND f.days IS NOT NULL
-ORDER BY lower(tm.name), tm.id, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field);
+ORDER BY lower(tm.name), tm.id, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays', 'gracePeriodDays'], field);
 
 -- name: ClearLockedTeamDefaults :execrows
 -- Clears the Organization's Teams' own values, and their Locks, of the
@@ -107,6 +112,8 @@ UPDATE team_rotation_defaults SET
     heads_up_offset_locked = heads_up_offset_locked AND NOT @heads_up_offset_locked::boolean,
     deletion_warning_offset_days = CASE WHEN @deletion_warning_offset_locked::boolean THEN NULL ELSE deletion_warning_offset_days END,
     deletion_warning_offset_locked = deletion_warning_offset_locked AND NOT @deletion_warning_offset_locked::boolean,
+    grace_period_days = CASE WHEN @grace_period_locked::boolean THEN NULL ELSE grace_period_days END,
+    grace_period_locked = grace_period_locked AND NOT @grace_period_locked::boolean,
     version = version + 1,
     updated_by = @updated_by,
     updated_at = now()
@@ -114,7 +121,8 @@ WHERE organization_id = @organization_id
   AND ((@lifetime_locked::boolean AND lifetime_days IS NOT NULL)
     OR (@rotation_threshold_locked::boolean AND rotation_threshold_days IS NOT NULL)
     OR (@heads_up_offset_locked::boolean AND heads_up_offset_days IS NOT NULL)
-    OR (@deletion_warning_offset_locked::boolean AND deletion_warning_offset_days IS NOT NULL));
+    OR (@deletion_warning_offset_locked::boolean AND deletion_warning_offset_days IS NOT NULL)
+    OR (@grace_period_locked::boolean AND grace_period_days IS NOT NULL));
 
 -- name: ListTeamBindingOverrides :many
 -- Every value the Rotation bindings of a Team's claimed app registrations
@@ -130,11 +138,12 @@ CROSS JOIN LATERAL (VALUES
     ('lifetimeDays', b.lifetime_days),
     ('rotationThresholdDays', b.rotation_threshold_days),
     ('headsUpOffsetDays', b.heads_up_offset_days),
-    ('deletionWarningOffsetDays', b.deletion_warning_offset_days)
+    ('deletionWarningOffsetDays', b.deletion_warning_offset_days),
+    ('gracePeriodDays', b.grace_period_days)
 ) f (field, days)
 WHERE b.organization_id = @organization_id AND a.team_id = @team_id AND f.days IS NOT NULL
 ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name,
-    array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field);
+    array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays', 'gracePeriodDays'], field);
 
 -- name: ClearTeamLockedBindingOverrides :execrows
 -- Clears the overrides of the values a Team Locks from the Rotation
@@ -145,14 +154,16 @@ UPDATE rotation_bindings b SET
     lifetime_days = CASE WHEN @lifetime_locked::boolean THEN NULL ELSE b.lifetime_days END,
     rotation_threshold_days = CASE WHEN @rotation_threshold_locked::boolean THEN NULL ELSE b.rotation_threshold_days END,
     heads_up_offset_days = CASE WHEN @heads_up_offset_locked::boolean THEN NULL ELSE b.heads_up_offset_days END,
-    deletion_warning_offset_days = CASE WHEN @deletion_warning_offset_locked::boolean THEN NULL ELSE b.deletion_warning_offset_days END
+    deletion_warning_offset_days = CASE WHEN @deletion_warning_offset_locked::boolean THEN NULL ELSE b.deletion_warning_offset_days END,
+    grace_period_days = CASE WHEN @grace_period_locked::boolean THEN NULL ELSE b.grace_period_days END
 FROM claims c
 WHERE c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
   AND b.organization_id = @organization_id AND c.team_id = @team_id
   AND ((@lifetime_locked::boolean AND b.lifetime_days IS NOT NULL)
     OR (@rotation_threshold_locked::boolean AND b.rotation_threshold_days IS NOT NULL)
     OR (@heads_up_offset_locked::boolean AND b.heads_up_offset_days IS NOT NULL)
-    OR (@deletion_warning_offset_locked::boolean AND b.deletion_warning_offset_days IS NOT NULL));
+    OR (@deletion_warning_offset_locked::boolean AND b.deletion_warning_offset_days IS NOT NULL)
+    OR (@grace_period_locked::boolean AND b.grace_period_days IS NOT NULL));
 
 -- name: ListTeamBindingVaults :many
 -- The vaults the Rotation bindings of a Team's claimed app registrations

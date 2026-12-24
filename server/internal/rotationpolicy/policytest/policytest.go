@@ -10,7 +10,7 @@ import (
 )
 
 // Combination is one arrangement of the layers: whether the Organization
-// has saved its defaults, and which of the four values it Locks; whether
+// has saved its defaults, and which of the five values it Locks; whether
 // the Team sets its own, and which of them it Locks; and whether the
 // binding sets its own. Each layer's days differ from every other's, and
 // any mix of them meets the rules, so which layer won is plain from the
@@ -20,8 +20,8 @@ type Combination struct {
 	OrgSaved, TeamSet, OwnSet bool
 	// OrgLocked and TeamLocked are which values each Locks, by the order of
 	// the days below: Lifetime, rotation threshold, heads-up offset,
-	// deletion-warning offset.
-	OrgLocked, TeamLocked [4]bool
+	// deletion-warning offset, Grace period.
+	OrgLocked, TeamLocked [5]bool
 	// TeamRow is whether the Team has a row of defaults: one that sets
 	// nothing, as saving an empty form leaves, when TeamSet is false.
 	TeamRow bool
@@ -32,17 +32,18 @@ type Combination struct {
 }
 
 // The days of each layer, by value: Lifetime, rotation threshold, heads-up
-// offset, deletion-warning offset. Builtin's are 180, 30, 40 and 15.
+// offset, deletion-warning offset, Grace period. Builtin's are 180, 30, 40, 15
+// and 0.
 var (
-	SavedOrgDays = [4]int{545, 28, 38, 14}
-	TeamDays     = [4]int{365, 21, 35, 7}
-	OwnDays      = [4]int{90, 25, 45, 10}
+	SavedOrgDays = [5]int{545, 28, 38, 14, 2}
+	TeamDays     = [5]int{365, 21, 35, 7, 3}
+	OwnDays      = [5]int{90, 25, 45, 10, 5}
 )
 
-var none, all = [4]bool{}, [4]bool{true, true, true, true}
+var none, all = [5]bool{}, [5]bool{true, true, true, true, true}
 
 // Combinations are every combination a database can hold with each layer
-// the same for all four values, 24 in all: an Organization that hasn't
+// the same for all five values, 24 in all: an Organization that hasn't
 // saved its defaults Locks nothing, a Team Locks only a value it sets, and
 // a Team that sets nothing may have no row or a row of NULLs. Then 24 more
 // in which the Organization and the Team each Lock some values and not
@@ -59,8 +60,8 @@ func Combinations() []Combination {
 			}
 		}
 	}
-	for _, org := range [][4]bool{none, {false, true, false, true}, {true, false, false, true}} {
-		for _, team := range [][4]bool{{false, false, true, true}, {false, true, true, false}, {true, false, true, false}, all} {
+	for _, org := range [][5]bool{none, {false, true, false, true, false}, {true, false, false, true, true}} {
+		for _, team := range [][5]bool{{false, false, true, true, true}, {false, true, true, false, false}, {true, false, true, false, true}, all} {
 			for _, own := range []bool{false, true} {
 				c := build(true, org, true, team, own)
 				c.TeamRow = true
@@ -71,14 +72,14 @@ func Combinations() []Combination {
 	return out
 }
 
-func pick(locked bool) [4]bool {
+func pick(locked bool) [5]bool {
 	if locked {
 		return all
 	}
 	return none
 }
 
-func build(orgSaved bool, orgLocked [4]bool, teamSet bool, teamLocked [4]bool, ownSet bool) Combination {
+func build(orgSaved bool, orgLocked [5]bool, teamSet bool, teamLocked [5]bool, ownSet bool) Combination {
 	c := Combination{OrgSaved: orgSaved, OrgLocked: orgLocked, TeamSet: teamSet, OwnSet: ownSet}
 	c.Defaults = rotationpolicy.Builtin()
 	if orgSaved {
@@ -86,16 +87,19 @@ func build(orgSaved bool, orgLocked [4]bool, teamSet bool, teamLocked [4]bool, o
 		c.Defaults.RotationThreshold.Days = SavedOrgDays[1]
 		c.Defaults.HeadsUpOffset.Days = SavedOrgDays[2]
 		c.Defaults.DeletionWarningOffset.Days = SavedOrgDays[3]
+		c.Defaults.GracePeriod.Days = SavedOrgDays[4]
 	}
 	c.Defaults.Lifetime.Locked = orgLocked[0]
 	c.Defaults.RotationThreshold.Locked = orgLocked[1]
 	c.Defaults.HeadsUpOffset.Locked = orgLocked[2]
 	c.Defaults.DeletionWarningOffset.Locked = orgLocked[3]
+	c.Defaults.GracePeriod.Locked = orgLocked[4]
 	if teamSet {
 		c.TeamLocked = teamLocked
 		c.Team = rotationpolicy.TeamDefaults{Name: "Payments", Overrides: overrides(TeamDays)}
 		c.Team.Locked = rotationpolicy.TeamLocks{
 			LifetimeDays: teamLocked[0], RotationThresholdDays: teamLocked[1], HeadsUpOffsetDays: teamLocked[2], DeletionWarningOffsetDays: teamLocked[3],
+			GracePeriodDays: teamLocked[4],
 		}
 	}
 	if ownSet {
@@ -104,15 +108,15 @@ func build(orgSaved bool, orgLocked [4]bool, teamSet bool, teamLocked [4]bool, o
 	return c
 }
 
-func overrides(days [4]int) rotationpolicy.Overrides {
-	return rotationpolicy.Overrides{LifetimeDays: &days[0], RotationThresholdDays: &days[1], HeadsUpOffsetDays: &days[2], DeletionWarningOffsetDays: &days[3]}
+func overrides(days [5]int) rotationpolicy.Overrides {
+	return rotationpolicy.Overrides{LifetimeDays: &days[0], RotationThresholdDays: &days[1], HeadsUpOffsetDays: &days[2], DeletionWarningOffsetDays: &days[3], GracePeriodDays: &days[4]}
 }
 
-func mask(locked [4]bool) string {
-	out := []byte("----")
+func mask(locked [5]bool) string {
+	out := []byte("-----")
 	for i, l := range locked {
 		if l {
-			out[i] = "LTHD"[i]
+			out[i] = "LTHDG"[i]
 		}
 	}
 	return string(out)
@@ -132,8 +136,8 @@ func (c Combination) Layer() rotationpolicy.Values {
 // an Organization Lock, a Team Lock, the binding's own value, the Team's,
 // and the Organization's.
 func (c Combination) Want() rotationpolicy.Values {
-	org := [4]int{c.Defaults.Lifetime.Days, c.Defaults.RotationThreshold.Days, c.Defaults.HeadsUpOffset.Days, c.Defaults.DeletionWarningOffset.Days}
-	var v [4]rotationpolicy.Value
+	org := [5]int{c.Defaults.Lifetime.Days, c.Defaults.RotationThreshold.Days, c.Defaults.HeadsUpOffset.Days, c.Defaults.DeletionWarningOffset.Days, c.Defaults.GracePeriod.Days}
+	var v [5]rotationpolicy.Value
 	for i := range v {
 		switch {
 		case c.OrgLocked[i]:
@@ -148,7 +152,7 @@ func (c Combination) Want() rotationpolicy.Values {
 			v[i] = rotationpolicy.Value{Days: org[i], Source: rotationpolicy.SourceOrganization}
 		}
 	}
-	return rotationpolicy.Values{Lifetime: v[0], RotationThreshold: v[1], HeadsUpOffset: v[2], DeletionWarningOffset: v[3]}
+	return rotationpolicy.Values{Lifetime: v[0], RotationThreshold: v[1], HeadsUpOffset: v[2], DeletionWarningOffset: v[3], GracePeriod: v[4]}
 }
 
 // OverridesALock reports whether the binding sets its own value of one that

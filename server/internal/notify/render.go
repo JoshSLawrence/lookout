@@ -271,6 +271,9 @@ type RotatedData struct {
 	// SupersededExpired is whether it had expired when it was replaced, as a
 	// Failing binding's may have.
 	SupersededExpired bool `json:"supersededExpired,omitempty"`
+	// SupersededDeletesAt is when Lookout deletes that one, if a Grace
+	// period makes that later than SupersededExpiresAt. Nil if it's then.
+	SupersededDeletesAt *time.Time `json:"supersededDeletesAt,omitempty"`
 	// Forced is whether someone asked for it, rather than the rotation
 	// threshold.
 	Forced bool `json:"forced"`
@@ -512,8 +515,12 @@ type DeletedData struct {
 	Hint                string `json:"hint,omitempty"`
 	// ExpiresAt is when it expired, or would have, if Entra set an expiry.
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
-	// Forced is whether someone asked for it, before it expired.
+	// Forced is whether someone asked for it, before it was due.
 	Forced bool `json:"forced"`
+	// AfterExpiry is whether it had expired by then, and its Rotation
+	// binding has a Grace period, which kept it in Entra since. False in an
+	// event recorded before there was one.
+	AfterExpiry bool `json:"afterExpiry,omitempty"`
 	// AlreadyGone is whether something outside Lookout had already removed
 	// it from Entra.
 	AlreadyGone bool `json:"alreadyGone"`
@@ -576,6 +583,9 @@ type ManagedClientSecretData struct {
 	DisplayName         string    `json:"displayName,omitempty"`
 	Hint                string    `json:"hint,omitempty"`
 	ExpiresAt           time.Time `json:"expiresAt"`
+	// DeletesAt is when Lookout deletes it once it's superseded, if a Grace
+	// period makes that later than ExpiresAt. Nil if it's then.
+	DeletesAt *time.Time `json:"deletesAt,omitempty"`
 	// RotatesAt is when the rotation threshold trips and Lookout rotates
 	// it: set for a Heads-up only.
 	RotatesAt *time.Time `json:"rotatesAt,omitempty"`

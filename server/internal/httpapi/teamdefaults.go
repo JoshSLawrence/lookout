@@ -40,6 +40,7 @@ func (s *Server) SetTeamRotationDefaults(ctx context.Context, req api.SetTeamRot
 	own := rotationpolicy.Overrides{
 		LifetimeDays: b.Own.LifetimeDays, RotationThresholdDays: b.Own.RotationThresholdDays,
 		HeadsUpOffsetDays: b.Own.HeadsUpOffsetDays, DeletionWarningOffsetDays: b.Own.DeletionWarningOffsetDays,
+		GracePeriodDays: b.Own.GracePeriodDays,
 	}
 	c := tenancy.TeamDefaultsChange{Own: own, VaultLocked: b.VaultLocked != nil && *b.VaultLocked}
 	if v := b.Vault; v != nil {
@@ -53,6 +54,7 @@ func (s *Server) SetTeamRotationDefaults(ctx context.Context, req api.SetTeamRot
 		c.Locked = rotationpolicy.TeamLocks{
 			LifetimeDays: l.LifetimeDays, RotationThresholdDays: l.RotationThresholdDays,
 			HeadsUpOffsetDays: l.HeadsUpOffsetDays, DeletionWarningOffsetDays: l.DeletionWarningOffsetDays,
+			GracePeriodDays: l.GracePeriodDays,
 		}
 	}
 	d, err := s.Tenancy.SetTeamRotationDefaults(ctx, m, req.TeamId, c, b.Version)
@@ -121,6 +123,7 @@ var valueNames = map[string]string{
 	"rotationThresholdDays":     "rotation",
 	"headsUpOffsetDays":         "Heads-up email",
 	"deletionWarningOffsetDays": "Deletion warning email",
+	"gracePeriodDays":           "Grace period",
 }
 
 func lockedByOrganizationMessage(fields []string) string {
@@ -144,10 +147,12 @@ func teamRotationDefaultsJSON(d tenancy.TeamRotationDefaults) api.TeamRotationDe
 		Own: api.TeamDefaultValues{
 			LifetimeDays: d.LifetimeDays, RotationThresholdDays: d.RotationThresholdDays,
 			HeadsUpOffsetDays: d.HeadsUpOffsetDays, DeletionWarningOffsetDays: d.DeletionWarningOffsetDays,
+			GracePeriodDays: d.GracePeriodDays,
 		},
 		Locked: api.TeamDefaultLocks{
 			LifetimeDays: d.Locked.LifetimeDays, RotationThresholdDays: d.Locked.RotationThresholdDays,
 			HeadsUpOffsetDays: d.Locked.HeadsUpOffsetDays, DeletionWarningOffsetDays: d.Locked.DeletionWarningOffsetDays,
+			GracePeriodDays: d.Locked.GracePeriodDays,
 		},
 		Vault:       teamDefaultVaultJSON(d.Vault),
 		VaultLocked: d.VaultLocked,
@@ -182,6 +187,7 @@ func rotationValuesJSON(v rotationpolicy.Values) api.RotationValues {
 		RotationThresholdDays:     rotationValueJSON(v.RotationThreshold),
 		HeadsUpOffsetDays:         rotationValueJSON(v.HeadsUpOffset),
 		DeletionWarningOffsetDays: rotationValueJSON(v.DeletionWarningOffset),
+		GracePeriodDays:           rotationValueJSON(v.GracePeriod),
 	}
 }
 

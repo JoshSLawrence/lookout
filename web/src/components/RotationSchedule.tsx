@@ -1,7 +1,7 @@
 import { Lock } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import { MAX_LIFETIME_DAYS, inLifetimeRange } from "../rotationPolicy";
+import { MAX_GRACE_PERIOD_DAYS, MAX_LIFETIME_DAYS, inLifetimeRange } from "../rotationPolicy";
 import { limitsOf, placeNames, scaleFor, type ScheduleDays } from "../rotationSchedule";
 import { useWidth } from "../useWidth";
 import { cx, notASetting } from "./ui";
@@ -26,7 +26,7 @@ export interface SchedulePoint {
   };
 }
 
-type PointKey = "created" | keyof ScheduleDays | "expires";
+type PointKey = "created" | keyof ScheduleDays | "expires" | "gracePeriod";
 
 /** A point as it's drawn: its place on the line, and its name and days under it. */
 interface DrawnPoint extends SchedulePoint {
@@ -47,6 +47,9 @@ const LINE = 10;
 const NAME_ROW = 2.5;
 /** Under this width the names are shorter, and so is the break. */
 const NARROW = 440;
+/** A day after expiry, in pixels, and on a narrow line: at the scale of the days before it, 7 would be a sliver. */
+const DAY_AFTER = 14;
+const NARROW_DAY_AFTER = 9;
 /** How far to each side of its middle a point that moves can be pressed, in pixels. */
 const REACH = 22;
 
@@ -60,7 +63,10 @@ interface Grab {
   days: number;
 }
 
-/** How many days a key adds. Left and Right move the point the way they point. */
+/**
+ * How many days a key adds to one that's before expiry. Left and Right move
+ * the point the way they point, and Home and End to the ends.
+ */
 const KEYS: Partial<Record<string, number>> = {
   ArrowLeft: 1,
   ArrowUp: 1,
@@ -70,6 +76,14 @@ const KEYS: Partial<Record<string, number>> = {
   PageDown: -7,
   Home: Infinity,
   End: -Infinity,
+};
+/** And to the Grace period, whose days are after expiry, so that right is more of them. */
+const KEYS_AFTER: typeof KEYS = {
+  ...KEYS,
+  ArrowLeft: -1,
+  ArrowRight: 1,
+  Home: -Infinity,
+  End: Infinity,
 };
 
 function inDays(n: number): string {
@@ -84,6 +98,10 @@ function inDays(n: number): string {
  * work where the line is in the accent. Where the line can't hold the whole
  * Lifetime, a break after Created says days are left out.
  *
+ * With a Grace period, the last point is Deleted, right of a small dot that
+ * stays at expiry (§4). The days between are dotted, at a scale of their
+ * own, and while they can be changed there's room for the most there can be.
+ *
  * A point with a `move` is a slider, dragged by itself or moved with keys, a
  * day short of its neighbours at most. The values are set, or listed, under
  * the line too, so everything else on it is hidden from screen readers.
@@ -93,6 +111,7 @@ export function RotationSchedule({
   headsUp,
   rotation,
   deletionWarning,
+  gracePeriod = { days: 0 },
   typing = false,
 }: {
   /** The Lifetime: the first point, always at the line's left end. */
@@ -101,6 +120,8 @@ export function RotationSchedule({
   headsUp: SchedulePoint;
   rotation: SchedulePoint;
   deletionWarning: SchedulePoint;
+  /** Days after expiry: the last point. */
+  gracePeriod?: SchedulePoint;
   /** Whether a number is still being typed: the line keeps its scale, and the Lifetime it's drawn for, until it's finished. */
   typing?: boolean;
 }) {
@@ -129,7 +150,14 @@ export function RotationSchedule({
   const whole = scale === life;
   const gap = narrow ? 28 : 44;
   const start = whole ? END : END + gap;
-  const end = Math.max(start, width - END);
+  const dayAfter = narrow ? NARROW_DAY_AFTER : DAY_AFTER;
+  /** The days after expiry, as drawn: one that isn't a Grace period stays on the line. */
+  const after = Math.max(0, Math.min(MAX_GRACE_PERIOD_DAYS, gracePeriod.days ?? 0));
+  // With no number typed, it's still one that can be changed.
+  const editable = gracePeriod.move !== undefined || gracePeriod.days === null;
+  const room = (editable ? MAX_GRACE_PERIOD_DAYS : after) * dayAfter;
+  /** Where it expires, which is the line's right end if there's no room after it. */
+  const end = Math.max(start, width - END - room);
   /** Where a point is, that many days before expiry; at the scale's start if it's before that. */
   const xOf = (days: number) => start + (1 - Math.min(days, scale) / scale) * (end - start);
 
@@ -143,21 +171,35 @@ export function RotationSchedule({
       colour: "text-fg",
     },
   ];
-  const add = (
-    key: PointKey,
-    name: string,
-    colour: string,
-    point: SchedulePoint,
-    detail?: string,
-  ) => {
+  const add = (key: keyof ScheduleDays, name: string, colour: string, point: SchedulePoint) => {
     const { days } = point;
     if (days === null) return;
-    points.push({ ...point, key, name, colour, at: xOf(days), detail: detail ?? inDays(days) });
+    points.push({ ...point, key, name, colour, at: xOf(days), detail: inDays(days) });
   };
   add("headsUp", narrow ? "Heads-up" : "Heads-up email", "text-fg-3", headsUp);
   add("rotation", "Rotates", "text-accent", rotation);
   add("deletionWarning", "Deletion warning", "text-fg-3", deletionWarning);
-  add("expires", "Expires", "text-fg", { days: 0 }, "deleted that day");
+  if (after > 0 || gracePeriod.days === null) {
+    points.push({
+      key: "expires",
+      days: 0,
+      at: end,
+      name: "Expires",
+      detail: "stops working",
+      colour: "text-fg",
+    });
+  }
+  // Expiry never moves. With no days after it, the last point is the expiry.
+  if (gracePeriod.days !== null) {
+    points.push({
+      ...gracePeriod,
+      key: "gracePeriod",
+      at: end + after * dayAfter,
+      name: after > 0 ? "Deleted" : "Expires",
+      detail: after > 0 ? `${inDays(after)} later` : "deleted that day",
+      colour: "text-fg",
+    });
+  }
 
   // How wide each name is, which says where it fits: measured before it's
   // painted, and again if the font loads after it.
@@ -197,14 +239,18 @@ export function RotationSchedule({
     if (!move || days === null || key === "created" || key === "expires") {
       return { "aria-hidden": true };
     }
-    const [least, most] = limitsOf(
-      key,
-      { headsUp: headsUp.days, rotation: rotation.days, deletionWarning: deletionWarning.days },
-      valid ?? life,
-    );
+    const isAfter = key === "gracePeriod";
+    // Nothing ties the Grace period to the other values.
+    const [least, most] = isAfter
+      ? [0, MAX_GRACE_PERIOD_DAYS]
+      : limitsOf(
+          key,
+          { headsUp: headsUp.days, rotation: rotation.days, deletionWarning: deletionWarning.days },
+          valid ?? life,
+        );
+    const within = (to: number) => Math.max(least, Math.min(most, to));
     const set = (to: number) => {
-      const within = Math.max(least, Math.min(most, to));
-      if (within !== days) move.onMove(within);
+      if (within(to) !== days) move.onMove(within(to));
     };
     /** How far right of x the pointer is, x being from the line's left. */
     const offsetFrom = (e: PointerEvent, x: number) =>
@@ -225,21 +271,23 @@ export function RotationSchedule({
           key,
           pointerId: e.pointerId,
           offset: offsetFrom(e, at),
-          days: Math.min(days, scale),
+          days: isAfter ? after : Math.min(days, scale),
         });
         // Leaves a box being typed in, which a touch wouldn't.
         e.currentTarget.focus({ preventScroll: true });
       },
       onPointerMove: (e: PointerEvent) => {
         if (grab?.key !== key || grab.pointerId !== e.pointerId) return;
-        const along = (offsetFrom(e, start) - grab.offset) / (end - start);
-        const to = Math.min(scale, Math.round((1 - along) * scale));
+        const x = offsetFrom(e, start) - grab.offset;
+        const to = isAfter
+          ? within(Math.round((x - (end - start)) / dayAfter))
+          : Math.min(scale, Math.round((1 - x / (end - start)) * scale));
         if (to === grab.days) return;
         setGrab({ ...grab, days: to });
         set(to);
       },
       onKeyDown: (e: KeyboardEvent) => {
-        const by = KEYS[e.key];
+        const by = (isAfter ? KEYS_AFTER : KEYS)[e.key];
         // With one of these it's the browser's, such as Alt and Left, for Back.
         if (by === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
         e.preventDefault();
@@ -275,8 +323,23 @@ export function RotationSchedule({
       >
         <div
           className="absolute h-[3px] rounded-full bg-border-strong"
-          style={{ top: LINE - 1.5, left: END, right: END }}
+          style={{ top: LINE - 1.5, left: END, width: end - END }}
         />
+        {/* The days it can still be moved over, then those it's kept for. */}
+        {editable && (
+          <div
+            data-tail=""
+            className="absolute border-t-3 border-dotted border-border-strong"
+            style={{ top: LINE - 1.5, left: end, width: room }}
+          />
+        )}
+        {after > 0 && (
+          <div
+            data-grace=""
+            className={cx("absolute border-t-3 border-dotted border-fg-3", settle)}
+            style={{ top: LINE - 1.5, left: end, width: after * dayAfter }}
+          />
+        )}
         {overlaps && (
           <div
             data-overlap=""
@@ -291,7 +354,7 @@ export function RotationSchedule({
             style={{ top: LINE, left: END + (gap + 7) / 2 }}
           />
         )}
-        {points.map(({ key, name, detail, invalid }, i) => (
+        {points.map(({ key, at, name, detail, invalid }, i) => (
           <div
             key={key}
             data-point-name={key}
@@ -299,7 +362,7 @@ export function RotationSchedule({
             className={cx(
               "absolute text-xs/[1.0625rem] whitespace-nowrap text-fg-2 tabular-nums",
               // The two ends' names start and end with the line.
-              key === "created" ? "text-left" : key === "expires" ? "text-right" : "text-center",
+              key === "created" ? "text-left" : at >= width - END ? "text-right" : "text-center",
               settle,
             )}
             style={{
@@ -334,7 +397,8 @@ export function RotationSchedule({
                 locked
                   ? "grid size-[18px] place-items-center bg-surface"
                   : cx(
-                      "size-[14px] ring-3 ring-surface",
+                      key === "expires" ? "size-2" : "size-[14px]",
+                      "ring-3 ring-surface",
                       inherited ? "border-[2.5px] border-current bg-surface" : "bg-current",
                     ),
                 move &&

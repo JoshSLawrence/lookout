@@ -227,6 +227,10 @@ type ManagedClientSecret struct {
 	EndAt          *time.Time
 	AddedAt        time.Time
 	SupersededAt   *time.Time
+	// CleanupAt is when cleanup deletes a superseded one, unless someone
+	// forces it before: when it expires, plus the binding's Grace period as
+	// it is now. Nil for the current one, and for one with no expiry.
+	CleanupAt *time.Time
 	// CleanupRequestedAt is when someone forced its cleanup, if it's
 	// still queued.
 	CleanupRequestedAt *time.Time
@@ -254,7 +258,7 @@ type Binding struct {
 	// if they no longer resolve, in which case Invalid says why.
 	Effective *rotationpolicy.Effective
 	Invalid   rotationpolicy.Violations
-	// Values are its four values, and where each comes from: the
+	// Values are its five values, and where each comes from: the
 	// Organization, its Team or itself. They're there even when Effective
 	// is nil.
 	Values rotationpolicy.Values
@@ -351,7 +355,7 @@ func (b Binding) AwaitingFirst() bool {
 // Overrides are the binding's own values; nil takes its Team's default,
 // or the Organization's.
 func (b Binding) Overrides() rotationpolicy.Overrides {
-	return overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays)
+	return overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays, b.GracePeriodDays)
 }
 
 // AppBindings are an app registration's bindings.
@@ -576,8 +580,14 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 				b.Superseded = append(b.Superseded, mcs)
 			}
 		}
-		own := overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays)
+		own := overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays, r.GracePeriodDays)
 		b.Values = rotationpolicy.Layer(d.Defaults, team, own)
+		for j, cs := range b.Superseded {
+			if cs.EndAt != nil {
+				at := rotationpolicy.CleanupAt(*cs.EndAt, b.Values.GracePeriod.Days)
+				b.Superseded[j].CleanupAt = &at
+			}
+		}
 		b.Effective, b.Invalid, err = resolveEffective(d.Defaults, team, own, policy)
 		if err != nil {
 			return nil, err
@@ -662,7 +672,7 @@ func (s *Service) Schedules(ctx context.Context, m tenancy.Membership, ids []uui
 				team = t
 			}
 			policy := tenantPolicy(r.EntraTenantName, r.PasswordLifetimeStatus, r.PasswordLifetimeDays)
-			effective, _, err := resolveEffective(d.Defaults, team, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays), policy)
+			effective, _, err := resolveEffective(d.Defaults, team, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays, r.GracePeriodDays), policy)
 			if err != nil {
 				return err
 			}
@@ -917,6 +927,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 			RegisteredVaultID: vault.id(), VaultEntraTenantID: entraTenant, VaultKeyVaultConnectionID: keyVaultConnection, KeyVaultSecretName: c.name,
 			LifetimeDays: int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
 			HeadsUpOffsetDays: int32Ptr(c.overrides.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Ptr(c.overrides.DeletionWarningOffsetDays),
+			GracePeriodDays: int32Ptr(c.overrides.GracePeriodDays),
 			ExtraRecipients: c.recipients, RequestRotation: !n.AdoptCurrentValue, CreatedBy: &m.AccountID,
 		})
 		if isUniqueViolation(err, "rotation_bindings_vault_secret_key") {
@@ -1091,6 +1102,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			KeyVaultSecretName: c.name,
 			LifetimeDays:       int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
 			HeadsUpOffsetDays: int32Ptr(c.overrides.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Ptr(c.overrides.DeletionWarningOffsetDays),
+			GracePeriodDays: int32Ptr(c.overrides.GracePeriodDays),
 			ExtraRecipients: c.recipients, RequestRotation: move,
 		})
 		if isUniqueViolation(err, "rotation_bindings_vault_secret_key") {
@@ -1647,7 +1659,7 @@ func settingsDetails(ctx context.Context, q *dbq.Queries, m tenancy.Membership, 
 	d := map[string]any{
 		"vaultUri":           b.VaultUri,
 		"keyVaultSecretName": b.KeyVaultSecretName,
-		"overrides":          overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays),
+		"overrides":          overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays, b.GracePeriodDays),
 		"extraRecipients":    b.ExtraRecipients,
 	}
 	vault, err := registeredVaultName(ctx, q, m.OrgID, b.RegisteredVaultID)

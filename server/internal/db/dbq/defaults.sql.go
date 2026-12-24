@@ -16,12 +16,14 @@ UPDATE rotation_bindings SET
     lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE lifetime_days END,
     rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE rotation_threshold_days END,
     heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE heads_up_offset_days END,
-    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE deletion_warning_offset_days END
-WHERE organization_id = $5
+    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE deletion_warning_offset_days END,
+    grace_period_days = CASE WHEN $5::boolean THEN NULL ELSE grace_period_days END
+WHERE organization_id = $6
   AND (($1::boolean AND lifetime_days IS NOT NULL)
     OR ($2::boolean AND rotation_threshold_days IS NOT NULL)
     OR ($3::boolean AND heads_up_offset_days IS NOT NULL)
-    OR ($4::boolean AND deletion_warning_offset_days IS NOT NULL))
+    OR ($4::boolean AND deletion_warning_offset_days IS NOT NULL)
+    OR ($5::boolean AND grace_period_days IS NOT NULL))
 `
 
 type ClearLockedBindingOverridesParams struct {
@@ -29,6 +31,7 @@ type ClearLockedBindingOverridesParams struct {
 	RotationThresholdLocked     bool
 	HeadsUpOffsetLocked         bool
 	DeletionWarningOffsetLocked bool
+	GracePeriodLocked           bool
 	OrganizationID              uuid.UUID
 }
 
@@ -41,6 +44,7 @@ func (q *Queries) ClearLockedBindingOverrides(ctx context.Context, arg ClearLock
 		arg.RotationThresholdLocked,
 		arg.HeadsUpOffsetLocked,
 		arg.DeletionWarningOffsetLocked,
+		arg.GracePeriodLocked,
 		arg.OrganizationID,
 	)
 	if err != nil {
@@ -50,7 +54,7 @@ func (q *Queries) ClearLockedBindingOverrides(ctx context.Context, arg ClearLock
 }
 
 const getOrganizationDefaults = `-- name: GetOrganizationDefaults :one
-SELECT organization_id, lifetime_days, lifetime_locked, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, unmanaged_expiry_warning_offset_days, updated_at, max_lifetime_days FROM organization_defaults WHERE organization_id = $1
+SELECT organization_id, lifetime_days, lifetime_locked, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, unmanaged_expiry_warning_offset_days, updated_at, max_lifetime_days, grace_period_days, grace_period_locked FROM organization_defaults WHERE organization_id = $1
 `
 
 // The Organization's saved defaults. No row means the built-in ones.
@@ -70,6 +74,8 @@ func (q *Queries) GetOrganizationDefaults(ctx context.Context, organizationID uu
 		&i.UnmanagedExpiryWarningOffsetDays,
 		&i.UpdatedAt,
 		&i.MaxLifetimeDays,
+		&i.GracePeriodDays,
+		&i.GracePeriodLocked,
 	)
 	return i, err
 }
@@ -141,10 +147,11 @@ CROSS JOIN LATERAL (VALUES
     ('lifetimeDays', b.lifetime_days),
     ('rotationThresholdDays', b.rotation_threshold_days),
     ('headsUpOffsetDays', b.heads_up_offset_days),
-    ('deletionWarningOffsetDays', b.deletion_warning_offset_days)
+    ('deletionWarningOffsetDays', b.deletion_warning_offset_days),
+    ('gracePeriodDays', b.grace_period_days)
 ) f (field, days)
 WHERE b.organization_id = $1 AND f.days IS NOT NULL
-ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field)
+ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays', 'gracePeriodDays'], field)
 `
 
 type ListRotationOverridesRow struct {
@@ -236,8 +243,9 @@ INSERT INTO organization_defaults (
     rotation_threshold_days, rotation_threshold_locked,
     heads_up_offset_days, heads_up_offset_locked,
     deletion_warning_offset_days, deletion_warning_offset_locked,
+    grace_period_days, grace_period_locked,
     unmanaged_expiry_warning_offset_days
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (organization_id) DO UPDATE SET
     lifetime_days = EXCLUDED.lifetime_days,
     lifetime_locked = EXCLUDED.lifetime_locked,
@@ -248,6 +256,8 @@ ON CONFLICT (organization_id) DO UPDATE SET
     heads_up_offset_locked = EXCLUDED.heads_up_offset_locked,
     deletion_warning_offset_days = EXCLUDED.deletion_warning_offset_days,
     deletion_warning_offset_locked = EXCLUDED.deletion_warning_offset_locked,
+    grace_period_days = EXCLUDED.grace_period_days,
+    grace_period_locked = EXCLUDED.grace_period_locked,
     unmanaged_expiry_warning_offset_days = EXCLUDED.unmanaged_expiry_warning_offset_days,
     updated_at = now()
 `
@@ -263,6 +273,8 @@ type UpsertOrganizationDefaultsParams struct {
 	HeadsUpOffsetLocked              bool
 	DeletionWarningOffsetDays        int32
 	DeletionWarningOffsetLocked      bool
+	GracePeriodDays                  int32
+	GracePeriodLocked                bool
 	UnmanagedExpiryWarningOffsetDays []int32
 }
 
@@ -278,6 +290,8 @@ func (q *Queries) UpsertOrganizationDefaults(ctx context.Context, arg UpsertOrga
 		arg.HeadsUpOffsetLocked,
 		arg.DeletionWarningOffsetDays,
 		arg.DeletionWarningOffsetLocked,
+		arg.GracePeriodDays,
+		arg.GracePeriodLocked,
 		arg.UnmanagedExpiryWarningOffsetDays,
 	)
 	return err

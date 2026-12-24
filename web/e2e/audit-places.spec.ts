@@ -98,6 +98,7 @@ async function setUp(page: Page, browser: Parameters<typeof inviteDana>[1]) {
       rotationThresholdDays: true,
       headsUpOffsetDays: false,
       deletionWarningOffsetDays: false,
+      gracePeriodDays: false,
     },
     version: 0,
   });

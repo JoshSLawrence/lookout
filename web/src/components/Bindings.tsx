@@ -1633,7 +1633,8 @@ function BindingForm({
       const body = {
         ...vaultRequest(choice, vaultUri),
         keyVaultSecretName: name.trim(),
-        overrides,
+        // The form doesn't set the Grace period, so it keeps the binding's.
+        overrides: { ...overrides, gracePeriodDays: binding?.overrides.gracePeriodDays },
         extraRecipients: parseRecipients(recipients),
         ...(overwrite ? { overwriteExisting: true } : {}),
       };

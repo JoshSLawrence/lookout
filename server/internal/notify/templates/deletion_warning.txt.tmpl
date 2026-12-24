@@ -1,17 +1,22 @@
-{{define "title"}}A superseded client secret of {{.AppRegistrationName}} is deleted on {{day .ExpiresAt}}{{end}}
+{{define "title"}}A superseded client secret of {{.AppRegistrationName}} {{if .DeletesAt}}expires{{else}}is deleted{{end}} on {{day .ExpiresAt}}{{end}}
 
 {{- define "body" -}}
-Lookout deletes it when it expires, on {{date .ExpiresAt}}. Anything still using it must read the current value from the Key Vault secret {{.KeyVaultSecretName}} before then.
+{{if .DeletesAt}}It expires on {{date .ExpiresAt}}, and Lookout deletes it on {{date .DeletesAt}}. It stops working when it expires: anything still using it must read the current value from the Key Vault secret {{.KeyVaultSecretName}} before then.
+{{- else}}Lookout deletes it when it expires, on {{date .ExpiresAt}}. Anything still using it must read the current value from the Key Vault secret {{.KeyVaultSecretName}} before then.
+{{- end}}
 
 {{deflist
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
   (and .Hint (row "Hint" "mono" .Hint))
   (row "Expires" "text" (date .ExpiresAt))
+  (and .DeletesAt (row "Deleted" "text" (date .DeletesAt)))
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)}}
 
 {{h2 "What happens next"}}
-Once it expires, Lookout’s cleanup deletes it from the app registration, and emails when it has. Anything still using it can’t sign in with it after that.
+{{if .DeletesAt}}Once it expires, anything still using it can’t sign in with it. It stays in Entra for its grace period, and then Lookout’s cleanup deletes it from the app registration, and emails when it has.
+{{- else}}Once it expires, Lookout’s cleanup deletes it from the app registration, and emails when it has. Anything still using it can’t sign in with it after that.
+{{- end}}
 {{- if .RotationBindingURL}}
 
 Open the Rotation binding:

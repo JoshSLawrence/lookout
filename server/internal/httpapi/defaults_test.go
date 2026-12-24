@@ -23,6 +23,7 @@ func builtinDefaults() api.OrganizationDefaults {
 		RotationThreshold:             api.DaysDefault{Days: 30},
 		HeadsUpOffset:                 api.DaysDefault{Days: 40},
 		DeletionWarningOffset:         api.DaysDefault{Days: 15},
+		GracePeriod:                   api.GracePeriodDefault{Days: 0},
 		UnmanagedExpiryWarningOffsets: api.OffsetsDefault{Days: []int{30, 14, 7}},
 		SyncIntervalSeconds:           60,
 		ListSyncIntervalSeconds:       300,
@@ -153,6 +154,9 @@ func TestOrganizationDefaultsValidation(t *testing.T) {
 		{"Lifetime under 7 days", func(d *api.OrganizationDefaults) {
 			d.Lifetime.Days = 6
 		}, []violation{{"lifetime.days", "lifetime_range"}}},
+		{"Grace period over 7 days", func(d *api.OrganizationDefaults) {
+			d.GracePeriod.Days = 8
+		}, []violation{{"gracePeriod.days", "grace_period_range"}}},
 		{"duplicate Expiry warning offsets", func(d *api.OrganizationDefaults) {
 			d.UnmanagedExpiryWarningOffsets.Days = []int{30, 30}
 		}, []violation{{"unmanagedExpiryWarningOffsets.days", "unmanaged_offset_duplicate"}}},

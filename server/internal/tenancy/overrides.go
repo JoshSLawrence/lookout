@@ -22,6 +22,7 @@ const (
 	FieldThreshold       = "rotationThresholdDays"
 	FieldHeadsUp         = "headsUpOffsetDays"
 	FieldDeletionWarning = "deletionWarningOffsetDays"
+	FieldGracePeriod     = "gracePeriodDays"
 )
 
 // RotationOverride is one value that a Rotation binding sets for itself,
@@ -124,8 +125,15 @@ func Locks(d rotationpolicy.Defaults, field string) bool {
 		return d.HeadsUpOffset.Locked
 	case FieldDeletionWarning:
 		return d.DeletionWarningOffset.Locked
+	case FieldGracePeriod:
+		return d.GracePeriod.Locked
 	}
 	return false
+}
+
+// locksAny reports whether d Locks any of the defaults an override sets.
+func locksAny(d rotationpolicy.Defaults) bool {
+	return d.Lifetime.Locked || d.RotationThreshold.Locked || d.HeadsUpOffset.Locked || d.DeletionWarningOffset.Locked || d.GracePeriod.Locked
 }
 
 // clearLockedOverrides clears every override of a default d Locks from
@@ -135,7 +143,7 @@ func Locks(d rotationpolicy.Defaults, field string) bool {
 // holds the Organization's lock, which saving a binding takes too, so
 // nothing changes between listing the overrides and clearing them.
 func clearLockedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, d rotationpolicy.Defaults) ([]RotationOverride, error) {
-	if !d.Lifetime.Locked && !d.RotationThreshold.Locked && !d.HeadsUpOffset.Locked && !d.DeletionWarningOffset.Locked {
+	if !locksAny(d) {
 		return nil, nil
 	}
 	all, err := listOverrides(ctx, q, orgID)
@@ -154,6 +162,7 @@ func clearLockedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 	if _, err := q.ClearLockedBindingOverrides(ctx, dbq.ClearLockedBindingOverridesParams{
 		OrganizationID: orgID, LifetimeLocked: d.Lifetime.Locked, RotationThresholdLocked: d.RotationThreshold.Locked,
 		HeadsUpOffsetLocked: d.HeadsUpOffset.Locked, DeletionWarningOffsetLocked: d.DeletionWarningOffset.Locked,
+		GracePeriodLocked: d.GracePeriod.Locked,
 	}); err != nil {
 		return nil, fmt.Errorf("clear the Rotation bindings' overrides of Locked defaults: %w", err)
 	}
@@ -165,7 +174,7 @@ func clearLockedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 // Organization default keeps a value of it. The caller holds the
 // Organization's lock, which saving a Team's defaults takes too.
 func clearLockedTeamDefaults(ctx context.Context, q *dbq.Queries, m Membership, d rotationpolicy.Defaults) ([]TeamDefaultValue, error) {
-	if !d.Lifetime.Locked && !d.RotationThreshold.Locked && !d.HeadsUpOffset.Locked && !d.DeletionWarningOffset.Locked {
+	if !locksAny(d) {
 		return nil, nil
 	}
 	all, err := listTeamDefaultValues(ctx, q, m.OrgID)
@@ -184,7 +193,8 @@ func clearLockedTeamDefaults(ctx context.Context, q *dbq.Queries, m Membership, 
 	if _, err := q.ClearLockedTeamDefaults(ctx, dbq.ClearLockedTeamDefaultsParams{
 		OrganizationID: m.OrgID, LifetimeLocked: d.Lifetime.Locked, RotationThresholdLocked: d.RotationThreshold.Locked,
 		HeadsUpOffsetLocked: d.HeadsUpOffset.Locked, DeletionWarningOffsetLocked: d.DeletionWarningOffset.Locked,
-		UpdatedBy: &m.AccountID,
+		GracePeriodLocked: d.GracePeriod.Locked,
+		UpdatedBy:         &m.AccountID,
 	}); err != nil {
 		return nil, fmt.Errorf("clear the Teams' defaults of Locked Organization defaults: %w", err)
 	}

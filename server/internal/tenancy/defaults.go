@@ -255,6 +255,7 @@ func loadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (Organiz
 		RotationThreshold:             rotationpolicy.DaysDefault{Days: int(r.RotationThresholdDays), Locked: r.RotationThresholdLocked},
 		HeadsUpOffset:                 rotationpolicy.DaysDefault{Days: int(r.HeadsUpOffsetDays), Locked: r.HeadsUpOffsetLocked},
 		DeletionWarningOffset:         rotationpolicy.DaysDefault{Days: int(r.DeletionWarningOffsetDays), Locked: r.DeletionWarningOffsetLocked},
+		GracePeriod:                   rotationpolicy.DaysDefault{Days: int(r.GracePeriodDays), Locked: r.GracePeriodLocked},
 		UnmanagedExpiryWarningOffsets: rotationpolicy.OffsetsDefault{Days: ints(r.UnmanagedExpiryWarningOffsetDays)},
 	}
 	return d, nil
@@ -262,7 +263,7 @@ func loadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (Organiz
 
 // defaultsRow is d as a row, for defaults that have passed validation.
 func defaultsRow(orgID uuid.UUID, d rotationpolicy.Defaults) (dbq.UpsertOrganizationDefaultsParams, error) {
-	days := []int{d.Lifetime.Days, d.Lifetime.MaxDays, d.RotationThreshold.Days, d.HeadsUpOffset.Days, d.DeletionWarningOffset.Days}
+	days := []int{d.Lifetime.Days, d.Lifetime.MaxDays, d.RotationThreshold.Days, d.HeadsUpOffset.Days, d.DeletionWarningOffset.Days, d.GracePeriod.Days}
 	days32, err := int32s(days)
 	if err != nil {
 		return dbq.UpsertOrganizationDefaultsParams{}, err
@@ -282,6 +283,8 @@ func defaultsRow(orgID uuid.UUID, d rotationpolicy.Defaults) (dbq.UpsertOrganiza
 		HeadsUpOffsetLocked:              d.HeadsUpOffset.Locked,
 		DeletionWarningOffsetDays:        days32[4],
 		DeletionWarningOffsetLocked:      d.DeletionWarningOffset.Locked,
+		GracePeriodDays:                  days32[5],
+		GracePeriodLocked:                d.GracePeriod.Locked,
 		UnmanagedExpiryWarningOffsetDays: offsets,
 	}, nil
 }

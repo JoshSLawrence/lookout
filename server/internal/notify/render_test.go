@@ -936,11 +936,13 @@ func TestPreheaderVerdicts(t *testing.T) {
 		"heads_up":                           "Rotates on 23 Nov 2026 · Payments Team. ",
 		"heads_up_soon":                      "Rotates soon · Payments Team. ",
 		"deletion_warning":                   "Old value deleted on 2 Dec 2026 · Payments Team. ",
+		"deletion_warning_grace_period":      "Old value expires on 2 Dec 2026 · Payments Team. ",
 		"rotated":                            "Restart apps by 2 Dec 2026 · Payments Team. ",
 		"rotated_undated":                    "Restart apps before the old value expires · Payments Team. ",
 		"rotated_late":                       "Restart apps now · Payments Team. ",
 		"rotated_forced":                     "New value in Key Vault · Payments Team. ",
 		"deleted":                            "Old value no longer works · Payments Team. ",
+		"deleted_grace_period":               "Old value no longer works · Payments Team. ",
 		"deleted_forced":                     "Old value no longer works · Payments Team. ",
 		"deleted_already_gone":               "Old value no longer works · Payments Team. ",
 		"rotation_failed":                    "Fix before 18 Nov 2026 · Payments Team. ",
@@ -977,12 +979,13 @@ func TestPreheaderVerdicts(t *testing.T) {
 // never "soon" when the date is known, in both parts.
 func TestTitlesSayTheDate(t *testing.T) {
 	for name, want := range map[string]string{
-		"heads_up":                  "A client secret of Payroll API rotates on 23 Nov 2026",
-		"heads_up_soon":             "A client secret of Payroll API rotates soon",
-		"deletion_warning":          "A superseded client secret of Payroll API is deleted on 2 Dec 2026",
-		"expiry_warning":            "An unmanaged client secret of Fabrikam Connector expires on 2 Dec 2026",
-		"expiry_warning_soon":       "An unmanaged client secret of Fabrikam Connector expires on 21 Nov 2026",
-		"connection_expiry_warning": "The client secret of the Entra connection of Contoso expires on 2 Dec 2026",
+		"heads_up":                      "A client secret of Payroll API rotates on 23 Nov 2026",
+		"heads_up_soon":                 "A client secret of Payroll API rotates soon",
+		"deletion_warning":              "A superseded client secret of Payroll API is deleted on 2 Dec 2026",
+		"deletion_warning_grace_period": "A superseded client secret of Payroll API expires on 2 Dec 2026",
+		"expiry_warning":                "An unmanaged client secret of Fabrikam Connector expires on 2 Dec 2026",
+		"expiry_warning_soon":           "An unmanaged client secret of Fabrikam Connector expires on 21 Nov 2026",
+		"connection_expiry_warning":     "The client secret of the Entra connection of Contoso expires on 2 Dec 2026",
 	} {
 		msg := renderSample(t, sampleNamed(t, name))
 		if got := cardText(t, titlePattern, name, msg.HTML); got != want {
@@ -1185,6 +1188,42 @@ func TestRoutineEmailsSayWhatCleanupDoes(t *testing.T) {
 			if strings.Contains(msg.HTML, never) || strings.Contains(flatText(msg.Text), never) {
 				t.Errorf("%s says %q", name, never)
 			}
+		}
+	}
+}
+
+// TestEmailsWithAGracePeriod: with a Grace period, each email that says when
+// a superseded client secret is deleted says its own day for that, apart
+// from the day it expires and stops working. The other tests and the
+// golden files hold the same emails with none to what they said before
+// there was one.
+func TestEmailsWithAGracePeriod(t *testing.T) {
+	deletesAt := sampleNamed(t, "deletion_warning_grace_period").data.(ManagedClientSecretData).DeletesAt
+	headsUp := sampleNamed(t, "heads_up").data.(ManagedClientSecretData)
+	headsUp.DeletesAt = deletesAt
+	rotated := sampleNamed(t, "rotated").data.(RotatedData)
+	rotated.SupersededDeletesAt = deletesAt
+	forced := sampleNamed(t, "deleted_grace_period").data.(DeletedData)
+	forced.Forced = true
+	for _, tc := range []struct {
+		sample sample
+		want   string
+	}{
+		{sampleNamed(t, "deletion_warning_grace_period"), "and Lookout deletes it on 5 Dec 2026"},
+		{sampleNamed(t, "deleted_grace_period"), "and Lookout deleted it now that its grace period has passed."},
+		{sample{"forced", KindDeleted, forced}, "and someone forced a cleanup: Lookout deleted it without waiting for its grace period."},
+		{sample{"heads_up", KindHeadsUp, headsUp}, "it stays valid until it expires, on 2 Dec 2026, and Lookout deletes it on 5 Dec 2026."},
+		{sample{"rotated", KindRotated, rotated}, "Lookout deletes the superseded client secret on 5 Dec 2026, after it expires."},
+	} {
+		msg := renderSample(t, tc.sample)
+		if text := flatText(msg.Text); !strings.Contains(text, tc.want) {
+			t.Errorf("%s doesn't say %q:\n%s", tc.sample.name, tc.want, msg.Text)
+		}
+		if html := flatText(tagPattern.ReplaceAllString(msg.HTML, "")); !strings.Contains(html, tc.want) {
+			t.Errorf("%s's HTML part doesn't say %q", tc.sample.name, tc.want)
+		}
+		if strings.Contains(msg.Text, "Would have expired") {
+			t.Errorf("%s says it would have expired, though it had:\n%s", tc.sample.name, msg.Text)
 		}
 	}
 }
