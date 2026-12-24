@@ -1478,6 +1478,54 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
       1,
     ],
     [
+      "an Invitation to be an Organization admin",
+      entry({
+        action: "invitation.sent",
+        target: { type: "invitation", id: "i1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { email: "ana@fabrikam.example", role: "admin" },
+      }),
+      "Invited [ana@fabrikam.example](invitation i1) as an Organization admin",
+      1,
+    ],
+    [
+      "an Invitation to be an Organization admin accepted",
+      entry({
+        action: "invitation.accepted",
+        target: { type: "invitation", id: "i1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { email: "ana@fabrikam.example", role: "admin", alreadyMember: false },
+      }),
+      "Accepted the Invitation to [ana@fabrikam.example](invitation i1) as an Organization admin",
+      1,
+    ],
+    [
+      "an Invitation accepted by someone already a member, whose role stays",
+      entry({
+        action: "invitation.accepted",
+        target: { type: "invitation", id: "i1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { email: "ana@fabrikam.example", role: "admin", alreadyMember: true },
+      }),
+      "Accepted the Invitation to [ana@fabrikam.example](invitation i1)",
+      1,
+    ],
+    [
+      "an Invitation’s role changed",
+      entry({
+        action: "invitation.role_changed",
+        target: { type: "invitation", id: "i1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: { email: "ana@fabrikam.example", from: "member", to: "admin" },
+      }),
+      "Changed the Invitation to [ana@fabrikam.example](invitation i1) from Member to Organization admin",
+      1,
+    ],
+    [
       "an Invitation revoked",
       entry({
         action: "invitation.revoked",

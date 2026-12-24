@@ -97,6 +97,7 @@ func (s *Server) ListMyInvitations(ctx context.Context, _ api.ListMyInvitationsR
 			Id:           r.ID,
 			Email:        r.Email,
 			Organization: api.OrganizationName{Slug: r.OrganizationSlug, Name: r.OrganizationName},
+			Role:         api.Role(r.Role),
 			InvitedBy:    api.AccountName{Id: r.InvitedBy, DisplayName: r.InvitedByName},
 			CreatedAt:    r.CreatedAt,
 			ExpiresAt:    r.ExpiresAt,

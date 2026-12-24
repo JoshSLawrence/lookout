@@ -1,6 +1,6 @@
 -- name: CreateInvitation :one
-INSERT INTO invitations (organization_id, email, invited_by, expires_at)
-VALUES ($1, $2, $3, now() + make_interval(secs => sqlc.arg(lifetime_seconds)::integer))
+INSERT INTO invitations (organization_id, email, role, invited_by, expires_at)
+VALUES ($1, $2, $3, $4, now() + make_interval(secs => sqlc.arg(lifetime_seconds)::integer))
 RETURNING *;
 
 -- name: GetPendingInvitationForEmail :one
@@ -33,6 +33,13 @@ UPDATE invitations SET
 WHERE organization_id = $1 AND id = $2 AND status = 'pending'
 RETURNING *;
 
+-- name: SetInvitationRole :one
+-- Changes the role a pending Invitation gives, whether or not it has
+-- expired, and nothing else about it.
+UPDATE invitations SET role = $3
+WHERE organization_id = $1 AND id = $2 AND status = 'pending'
+RETURNING *;
+
 -- name: RevokeInvitation :one
 UPDATE invitations SET status = 'revoked', responded_at = now()
 WHERE organization_id = $1 AND id = $2 AND status = 'pending'
@@ -50,6 +57,19 @@ WHERE invitations.status = 'pending'
   AND invitations.expires_at > now()
   AND lower(invitations.email) = lower(sqlc.arg(upn)::text)
 ORDER BY invitations.created_at, invitations.id;
+
+-- name: LockInvitationOrganization :one
+-- LockOrganization for accepting an Invitation: locks the Organization of a
+-- pending Invitation addressed to an Account's verified UPN, and nothing
+-- for anyone else's. It comes before GetInvitationForUPN's lock on the
+-- Invitation, as every change to an Invitation takes the Organization's
+-- lock first, so the two never wait for each other.
+SELECT organizations.id FROM organizations
+JOIN invitations ON invitations.organization_id = organizations.id
+WHERE invitations.id = $1
+  AND invitations.status = 'pending'
+  AND lower(invitations.email) = lower(sqlc.arg(upn)::text)
+FOR UPDATE OF organizations;
 
 -- name: GetInvitationForUPN :one
 -- A pending Invitation addressed to an Account's verified UPN, expired or not,

@@ -201,6 +201,7 @@ var roleMatrix = []matrixRow{
 	{op: "GET /api/v1/orgs/{orgSlug}/invitations", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/invitations", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", expect: adminOnly},
+	{op: "PUT /api/v1/orgs/{orgSlug}/invitations/{invitationId}/role", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", expect: adminOnly},
 
 	{op: "GET /api/v1/orgs/{orgSlug}/audit", expect: adminOnly},

@@ -411,7 +411,7 @@ func TestInvitationEmail(t *testing.T) {
 	im := notify.InvitationMailer{Recorder: e.records, PublicBaseURL: "https://lookout.contoso.example"}
 	err = im.SendInvitation(ctx, tx, tenancy.InvitationEmail{
 		InvitationID: uuid.New(), OrganizationID: e.admin.OrgID, OrganizationName: "Contoso <Labs>",
-		To: "dana@fabrikam.example", InvitedBy: "Avery Operator", ExpiresAt: expires,
+		To: "dana@fabrikam.example", Role: tenancy.RoleAdmin, InvitedBy: "Avery Operator", ExpiresAt: expires,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -434,12 +434,12 @@ func TestInvitationEmail(t *testing.T) {
 	if m.To != "dana@fabrikam.example" || m.Subject != "You're invited to join Contoso <Labs> on Lookout" {
 		t.Errorf("To %q, Subject %q", m.To, m.Subject)
 	}
-	for _, want := range []string{"Avery Operator invited you to join Contoso <Labs>", "https://lookout.contoso.example/account", "29 Nov 2026, 09:30 UTC"} {
+	for _, want := range []string{"Avery Operator invited you to join Contoso <Labs>", "https://lookout.contoso.example/account", "Organization admin", "29 Nov 2026, 09:30 UTC"} {
 		if !strings.Contains(strings.Join(strings.Fields(m.Text), " "), want) {
 			t.Errorf("text lacks %q:\n%s", want, m.Text)
 		}
 	}
-	for _, want := range []string{`href="https://lookout.contoso.example/account"`, "Contoso &lt;Labs&gt;", "29 Nov 2026, 09:30 UTC"} {
+	for _, want := range []string{`href="https://lookout.contoso.example/account"`, "Contoso &lt;Labs&gt;", "Organization admin", "29 Nov 2026, 09:30 UTC"} {
 		if !strings.Contains(m.HTML, want) {
 			t.Errorf("HTML lacks %q:\n%s", want, m.HTML)
 		}

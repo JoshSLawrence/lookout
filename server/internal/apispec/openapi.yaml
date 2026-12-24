@@ -2076,6 +2076,48 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/invitations/{invitationId}/role:
+    put:
+      operationId: setInvitationRole
+      summary: Change the role an Invitation gives
+      description: |
+        Organization admins only. Changes the role the invitee gets when
+        they accept a pending or expired Invitation, and nothing else: not
+        its expiry, and no email is sent. An Invitation that was accepted,
+        declined or revoked answers 409.
+      tags:
+        - invitations
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/InvitationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetInvitationRoleRequest"
+      responses:
+        "200":
+          description: The Invitation, with its new role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invitation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke:
     post:
       operationId: revokeInvitation
@@ -8367,6 +8409,7 @@ components:
         - id
         - email
         - status
+        - role
         - invitedBy
         - createdAt
         - sentAt
@@ -8381,6 +8424,10 @@ components:
           minLength: 3
         status:
           $ref: "#/components/schemas/InvitationStatus"
+        role:
+          allOf:
+            - $ref: "#/components/schemas/Role"
+          description: What accepting it makes the invitee.
         invitedBy:
           $ref: "#/components/schemas/AccountName"
         createdAt:
@@ -8439,6 +8486,18 @@ components:
           maxLength: 254
           description: The address to invite. The invitee must sign in with an Entra account whose UPN is this address, ignoring case.
           example: someone@contoso.example
+        role:
+          allOf:
+            - $ref: "#/components/schemas/Role"
+          description: What accepting it makes the invitee. Left out, `member`.
+    SetInvitationRoleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
     MyInvitation:
       type: object
       additionalProperties: false
@@ -8447,6 +8506,7 @@ components:
         - id
         - email
         - organization
+        - role
         - invitedBy
         - createdAt
         - expiresAt
@@ -8459,6 +8519,10 @@ components:
           minLength: 3
         organization:
           $ref: "#/components/schemas/OrganizationName"
+        role:
+          allOf:
+            - $ref: "#/components/schemas/Role"
+          description: What accepting it makes the Account.
         invitedBy:
           $ref: "#/components/schemas/AccountName"
         createdAt:

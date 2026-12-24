@@ -3,7 +3,9 @@ package httpapi_test
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -51,7 +54,8 @@ func TestInvitationAccepted(t *testing.T) {
 
 	// Invitations match her UPN, dana@fabrikam.example, ignoring case.
 	inv := h.invite(avery, "contoso", "DANA@fabrikam.example")
-	if inv.Status != api.InvitationStatusPending || inv.InvitedBy.Id != avery.accountID {
+	// It says no role, so it's to join as an Organization member.
+	if inv.Status != api.InvitationStatusPending || inv.Role != api.RoleMember || inv.InvitedBy.Id != avery.accountID {
 		t.Errorf("invitation = %+v", inv)
 	}
 	if d := time.Until(inv.ExpiresAt); d < tenancy.InvitationLifetime-time.Minute || d > tenancy.InvitationLifetime+time.Minute {
@@ -108,6 +112,163 @@ func TestInvitationAccepted(t *testing.T) {
 	}
 	if role != "invitee" {
 		t.Errorf("accepted as %q, want invitee", role)
+	}
+}
+
+// An Organization admin invites someone to be an Organization admin: the
+// email and their Account page say so, and accepting makes them one, which
+// the audit log records.
+func TestInvitationToBeAnOrganizationAdmin(t *testing.T) {
+	parallel(t)
+	mailer := &recordingMailer{}
+	h := newHarness(t, harnessOptions{mailer: mailer})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	before := h.lastAuditID()
+
+	res := h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/invitations", api.CreateInvitationRequest{Email: invitee.UPN, Role: new(api.RoleAdmin)})
+	wantStatus(t, res, http.StatusCreated)
+	inv := decode[api.Invitation](t, res)
+	if inv.Role != api.RoleAdmin {
+		t.Errorf("invited as %s, want admin", inv.Role)
+	}
+	if len(mailer.sent) != 1 || mailer.sent[0].Role != tenancy.RoleAdmin {
+		t.Errorf("emailed %+v, want one that says Organization admin", mailer.sent)
+	}
+	dana := h.signedIn("invitee")
+	if mine := h.myInvitations(dana); len(mine) != 1 || mine[0].Role != api.RoleAdmin {
+		t.Errorf("Dana's Invitations = %+v, want one to be an Organization admin", mine)
+	}
+
+	res = h.accept(dana, inv.Id)
+	wantStatus(t, res, http.StatusOK)
+	if m := decode[api.MyOrganization](t, res); m.Role != api.RoleAdmin {
+		t.Errorf("accepted as %s, want admin", m.Role)
+	}
+	// She can do what only an Organization admin can.
+	wantStatus(t, h.get(dana.Client, "/api/v1/orgs/contoso/members"), http.StatusOK)
+	for _, action := range []audit.Action{audit.InvitationSent, audit.InvitationAccepted} {
+		if e := h.auditEntriesOf(before, action); len(e) != 1 || !strings.Contains(string(e[0].details), `"role": "admin"`) {
+			t.Errorf("%s: %+v, want one that says admin", action, e)
+		}
+	}
+}
+
+// An Account that became a member some other way before accepting keeps the
+// role it has: an Invitation to be an Organization admin doesn't change it.
+func TestAdminInvitationAcceptedByAMember(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	org := h.createOrg(avery, "Contoso", "contoso")
+	inv := h.invite(avery, "contoso", invitee.UPN)
+	wantStatus(t, h.setInvitationRole(avery, "contoso", inv.Id, api.RoleAdmin), http.StatusOK)
+	dana := h.signedIn("invitee")
+	h.exec(`INSERT INTO organization_members (organization_id, account_id, role) VALUES ($1, $2, 'member')`, org.Id, dana.accountID)
+
+	res := h.accept(dana, inv.Id)
+	wantStatus(t, res, http.StatusOK)
+	if m := decode[api.MyOrganization](t, res); m.Role != api.RoleMember {
+		t.Errorf("accepted as %s, want still a member", m.Role)
+	}
+	wantStatus(t, h.get(dana.Client, "/api/v1/orgs/contoso/members"), http.StatusForbidden)
+}
+
+// Changing the role a pending Invitation gives changes only that, emails no
+// one, and is audited. Accepting then gives the new role, after which the
+// Invitation's role can't be changed.
+func TestInvitationRoleChanged(t *testing.T) {
+	parallel(t)
+	mailer := &recordingMailer{}
+	h := newHarness(t, harnessOptions{mailer: mailer})
+	avery := h.signedIn("operator")
+	org := h.createOrg(avery, "Contoso", "contoso")
+	inv := h.invite(avery, "contoso", invitee.UPN)
+	dana := h.signedIn("invitee")
+	before := h.lastAuditID()
+
+	res := h.setInvitationRole(avery, "contoso", inv.Id, api.RoleAdmin)
+	wantStatus(t, res, http.StatusOK)
+	want := inv
+	want.Role = api.RoleAdmin
+	if got := decode[api.Invitation](t, res); !reflect.DeepEqual(got, want) {
+		t.Errorf("changed to %+v, want %+v", got, want)
+	}
+	if list := decode[api.InvitationList](t, h.get(avery.Client, "/api/v1/orgs/contoso/invitations")).Invitations; !reflect.DeepEqual(list, []api.Invitation{want}) {
+		t.Errorf("the list has %+v, want %+v", list, want)
+	}
+	if mine := h.myInvitations(dana); len(mine) != 1 || mine[0].Role != api.RoleAdmin {
+		t.Errorf("Dana's Invitations = %+v, want the new role", mine)
+	}
+	// The role it has already: nothing changes, and nothing is audited.
+	wantStatus(t, h.setInvitationRole(avery, "contoso", inv.Id, api.RoleAdmin), http.StatusOK)
+	entries := h.auditEntriesAfter(before)
+	if len(entries) != 1 || entries[0].action != string(audit.InvitationRoleChanged) {
+		t.Fatalf("audited %+v, want one role change", entries)
+	}
+	for _, detail := range []string{`"email": "` + invitee.UPN + `"`, `"from": "member"`, `"to": "admin"`} {
+		if !strings.Contains(string(entries[0].details), detail) {
+			t.Errorf("the entry's details are %s, want %s", entries[0].details, detail)
+		}
+	}
+	if n := len(mailer.sent); n != 1 {
+		t.Errorf("sent %d emails, want only the Invitation's own", n)
+	}
+
+	// An expired one's can be changed too, and its Resend says the role it has.
+	h.exec(`UPDATE invitations SET expires_at = now() - interval '1 second' WHERE id = $1`, inv.Id)
+	res = h.setInvitationRole(avery, "contoso", inv.Id, api.RoleMember)
+	wantStatus(t, res, http.StatusOK)
+	if got := decode[api.Invitation](t, res); got.Status != api.InvitationStatusExpired || got.Role != api.RoleMember {
+		t.Errorf("changed the expired Invitation to %+v", got)
+	}
+	wantStatus(t, h.setInvitationRole(avery, "contoso", inv.Id, api.RoleAdmin), http.StatusOK)
+	wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/invitations/"+inv.Id.String()+"/resend", nil), http.StatusOK)
+	if len(mailer.sent) != 2 || mailer.sent[1].Role != tenancy.RoleAdmin {
+		t.Errorf("emailed %+v, want a Resend that says Organization admin", mailer.sent)
+	}
+
+	res = h.accept(dana, inv.Id)
+	wantStatus(t, res, http.StatusOK)
+	if m := decode[api.MyOrganization](t, res); m.Role != api.RoleAdmin {
+		t.Errorf("accepted as %s, want admin", m.Role)
+	}
+	wantError(t, h.setInvitationRole(avery, "contoso", inv.Id, api.RoleMember), http.StatusConflict, "invitation_answered")
+	wantError(t, h.setInvitationRole(avery, "contoso", uuid.New(), api.RoleAdmin), http.StatusNotFound, "not_found")
+	if n := h.count(`SELECT count(*) FROM organization_members WHERE organization_id = $1 AND role = 'admin'`, org.Id); n != 2 {
+		t.Errorf("Contoso has %d Organization admins, want Avery and Dana", n)
+	}
+}
+
+// Accepting an Invitation while an Organization admin changes its role:
+// each waits for the Organization's lock, so whichever comes first holds,
+// whole, and neither fails with a deadlock.
+func TestInvitationRoleChangeRacesAccepting(t *testing.T) {
+	t.Parallel()
+	for _, changeFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "the change first", false: "accepting first"}[changeFirst], func(t *testing.T) {
+			parallel(t)
+			o := newRacingBindingsOrg(t)
+			h := o.h
+			inv := h.invite(o.avery, "contoso", fakeIdentity("spoofer").UPN)
+			mallory := h.signedIn("spoofer")
+			change := func() *response { return h.setInvitationRole(o.avery, "contoso", inv.Id, api.RoleAdmin) }
+			accept := func() *response { return h.accept(mallory, inv.Id) }
+			var changed, accepted *response
+			want := api.RoleMember
+			if changeFirst {
+				changed, accepted = o.race(change, accept)
+				wantStatus(t, changed, http.StatusOK)
+				want = api.RoleAdmin
+			} else {
+				accepted, changed = o.race(accept, change)
+				wantError(t, changed, http.StatusConflict, "invitation_answered")
+			}
+			wantStatus(t, accepted, http.StatusOK)
+			if m := decode[api.MyOrganization](t, accepted); m.Role != want {
+				t.Errorf("accepted as %s, want %s", m.Role, want)
+			}
+		})
 	}
 }
 
@@ -312,9 +473,16 @@ func TestInvitationValidation(t *testing.T) {
 		wantError(t, h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/invitations", api.CreateInvitationRequest{Email: email}),
 			http.StatusBadRequest, "invalid_email")
 	}
-	h.invite(avery, "contoso", "someone@contoso.example")
+	inv := h.invite(avery, "contoso", "someone@contoso.example")
 	wantError(t, h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/invitations", api.CreateInvitationRequest{Email: "SOMEONE@contoso.example"}),
 		http.StatusConflict, "invitation_exists")
+
+	loose := newHarness(t, harnessOptions{invalidRequests: true, pool: h.pool})
+	avery = loose.signedIn("operator")
+	owner := api.Role("owner")
+	wantError(t, loose.call(avery, http.MethodPost, "/api/v1/orgs/contoso/invitations", api.CreateInvitationRequest{Email: "x@contoso.example", Role: &owner}),
+		http.StatusBadRequest, "bad_request")
+	wantError(t, loose.setInvitationRole(avery, "contoso", inv.Id, owner), http.StatusBadRequest, "bad_request")
 }
 
 func TestOnlyOrganizationAdminsManageInvitations(t *testing.T) {
@@ -332,6 +500,7 @@ func TestOnlyOrganizationAdminsManageInvitations(t *testing.T) {
 		{http.MethodGet, "/api/v1/orgs/contoso/invitations", nil},
 		{http.MethodPost, "/api/v1/orgs/contoso/invitations", api.CreateInvitationRequest{Email: "x@contoso.example"}},
 		{http.MethodPost, "/api/v1/orgs/contoso/invitations/" + inv.Id.String() + "/resend", nil},
+		{http.MethodPut, "/api/v1/orgs/contoso/invitations/" + inv.Id.String() + "/role", api.SetInvitationRoleRequest{Role: api.RoleAdmin}},
 		{http.MethodPost, "/api/v1/orgs/contoso/invitations/" + inv.Id.String() + "/revoke", nil},
 		{http.MethodGet, "/api/v1/orgs/contoso/audit", nil},
 	} {

@@ -27,14 +27,15 @@ func (q *Queries) CountPendingInvitations(ctx context.Context, organizationID uu
 }
 
 const createInvitation = `-- name: CreateInvitation :one
-INSERT INTO invitations (organization_id, email, invited_by, expires_at)
-VALUES ($1, $2, $3, now() + make_interval(secs => $4::integer))
-RETURNING id, organization_id, email, status, invited_by, created_at, sent_at, expires_at, responded_at, responded_by
+INSERT INTO invitations (organization_id, email, role, invited_by, expires_at)
+VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5::integer))
+RETURNING id, organization_id, email, status, invited_by, created_at, sent_at, expires_at, responded_at, responded_by, role
 `
 
 type CreateInvitationParams struct {
 	OrganizationID  uuid.UUID
 	Email           string
+	Role            string
 	InvitedBy       uuid.UUID
 	LifetimeSeconds int32
 }
@@ -43,6 +44,7 @@ func (q *Queries) CreateInvitation(ctx context.Context, arg CreateInvitationPara
 	row := q.db.QueryRow(ctx, createInvitation,
 		arg.OrganizationID,
 		arg.Email,
+		arg.Role,
 		arg.InvitedBy,
 		arg.LifetimeSeconds,
 	)
@@ -58,12 +60,13 @@ func (q *Queries) CreateInvitation(ctx context.Context, arg CreateInvitationPara
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.RespondedBy,
+		&i.Role,
 	)
 	return i, err
 }
 
 const getInvitation = `-- name: GetInvitation :one
-SELECT invitations.id, invitations.organization_id, invitations.email, invitations.status, invitations.invited_by, invitations.created_at, invitations.sent_at, invitations.expires_at, invitations.responded_at, invitations.responded_by, inviter.display_name AS invited_by_name
+SELECT invitations.id, invitations.organization_id, invitations.email, invitations.status, invitations.invited_by, invitations.created_at, invitations.sent_at, invitations.expires_at, invitations.responded_at, invitations.responded_by, invitations.role, inviter.display_name AS invited_by_name
 FROM invitations
 JOIN accounts inviter ON inviter.id = invitations.invited_by
 WHERE invitations.organization_id = $1 AND invitations.id = $2
@@ -85,6 +88,7 @@ type GetInvitationRow struct {
 	ExpiresAt      time.Time
 	RespondedAt    *time.Time
 	RespondedBy    *uuid.UUID
+	Role           string
 	InvitedByName  string
 }
 
@@ -102,13 +106,14 @@ func (q *Queries) GetInvitation(ctx context.Context, arg GetInvitationParams) (G
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.RespondedBy,
+		&i.Role,
 		&i.InvitedByName,
 	)
 	return i, err
 }
 
 const getInvitationForUPN = `-- name: GetInvitationForUPN :one
-SELECT invitations.id, invitations.organization_id, invitations.email, invitations.status, invitations.invited_by, invitations.created_at, invitations.sent_at, invitations.expires_at, invitations.responded_at, invitations.responded_by, (expires_at <= now())::boolean AS expired FROM invitations
+SELECT invitations.id, invitations.organization_id, invitations.email, invitations.status, invitations.invited_by, invitations.created_at, invitations.sent_at, invitations.expires_at, invitations.responded_at, invitations.responded_by, invitations.role, (expires_at <= now())::boolean AS expired FROM invitations
 WHERE id = $1
   AND status = 'pending'
   AND lower(email) = lower($2::text)
@@ -131,6 +136,7 @@ type GetInvitationForUPNRow struct {
 	ExpiresAt      time.Time
 	RespondedAt    *time.Time
 	RespondedBy    *uuid.UUID
+	Role           string
 	Expired        bool
 }
 
@@ -150,13 +156,14 @@ func (q *Queries) GetInvitationForUPN(ctx context.Context, arg GetInvitationForU
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.RespondedBy,
+		&i.Role,
 		&i.Expired,
 	)
 	return i, err
 }
 
 const getPendingInvitationForEmail = `-- name: GetPendingInvitationForEmail :one
-SELECT id, organization_id, email, status, invited_by, created_at, sent_at, expires_at, responded_at, responded_by FROM invitations
+SELECT id, organization_id, email, status, invited_by, created_at, sent_at, expires_at, responded_at, responded_by, role FROM invitations
 WHERE organization_id = $1 AND lower(email) = lower($2::text) AND status = 'pending'
 `
 
@@ -180,6 +187,7 @@ func (q *Queries) GetPendingInvitationForEmail(ctx context.Context, arg GetPendi
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.RespondedBy,
+		&i.Role,
 	)
 	return i, err
 }
@@ -208,7 +216,7 @@ func (q *Queries) IsMemberByUPN(ctx context.Context, arg IsMemberByUPNParams) (b
 }
 
 const listInvitationsForUPN = `-- name: ListInvitationsForUPN :many
-SELECT invitations.id, invitations.organization_id, invitations.email, invitations.status, invitations.invited_by, invitations.created_at, invitations.sent_at, invitations.expires_at, invitations.responded_at, invitations.responded_by, organizations.slug AS organization_slug, organizations.name AS organization_name,
+SELECT invitations.id, invitations.organization_id, invitations.email, invitations.status, invitations.invited_by, invitations.created_at, invitations.sent_at, invitations.expires_at, invitations.responded_at, invitations.responded_by, invitations.role, organizations.slug AS organization_slug, organizations.name AS organization_name,
     inviter.display_name AS invited_by_name
 FROM invitations
 JOIN organizations ON organizations.id = invitations.organization_id
@@ -230,6 +238,7 @@ type ListInvitationsForUPNRow struct {
 	ExpiresAt        time.Time
 	RespondedAt      *time.Time
 	RespondedBy      *uuid.UUID
+	Role             string
 	OrganizationSlug string
 	OrganizationName string
 	InvitedByName    string
@@ -257,6 +266,7 @@ func (q *Queries) ListInvitationsForUPN(ctx context.Context, upn string) ([]List
 			&i.ExpiresAt,
 			&i.RespondedAt,
 			&i.RespondedBy,
+			&i.Role,
 			&i.OrganizationSlug,
 			&i.OrganizationName,
 			&i.InvitedByName,
@@ -271,12 +281,38 @@ func (q *Queries) ListInvitationsForUPN(ctx context.Context, upn string) ([]List
 	return items, nil
 }
 
+const lockInvitationOrganization = `-- name: LockInvitationOrganization :one
+SELECT organizations.id FROM organizations
+JOIN invitations ON invitations.organization_id = organizations.id
+WHERE invitations.id = $1
+  AND invitations.status = 'pending'
+  AND lower(invitations.email) = lower($2::text)
+FOR UPDATE OF organizations
+`
+
+type LockInvitationOrganizationParams struct {
+	ID  uuid.UUID
+	Upn string
+}
+
+// LockOrganization for accepting an Invitation: locks the Organization of a
+// pending Invitation addressed to an Account's verified UPN, and nothing
+// for anyone else's. It comes before GetInvitationForUPN's lock on the
+// Invitation, as every change to an Invitation takes the Organization's
+// lock first, so the two never wait for each other.
+func (q *Queries) LockInvitationOrganization(ctx context.Context, arg LockInvitationOrganizationParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockInvitationOrganization, arg.ID, arg.Upn)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const resendInvitation = `-- name: ResendInvitation :one
 UPDATE invitations SET
     sent_at = now(),
     expires_at = now() + make_interval(secs => $3::integer)
 WHERE organization_id = $1 AND id = $2 AND status = 'pending'
-RETURNING id, organization_id, email, status, invited_by, created_at, sent_at, expires_at, responded_at, responded_by
+RETURNING id, organization_id, email, status, invited_by, created_at, sent_at, expires_at, responded_at, responded_by, role
 `
 
 type ResendInvitationParams struct {
@@ -301,6 +337,7 @@ func (q *Queries) ResendInvitation(ctx context.Context, arg ResendInvitationPara
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.RespondedBy,
+		&i.Role,
 	)
 	return i, err
 }
@@ -324,7 +361,7 @@ func (q *Queries) RespondToInvitation(ctx context.Context, arg RespondToInvitati
 const revokeInvitation = `-- name: RevokeInvitation :one
 UPDATE invitations SET status = 'revoked', responded_at = now()
 WHERE organization_id = $1 AND id = $2 AND status = 'pending'
-RETURNING id, organization_id, email, status, invited_by, created_at, sent_at, expires_at, responded_at, responded_by
+RETURNING id, organization_id, email, status, invited_by, created_at, sent_at, expires_at, responded_at, responded_by, role
 `
 
 type RevokeInvitationParams struct {
@@ -346,6 +383,40 @@ func (q *Queries) RevokeInvitation(ctx context.Context, arg RevokeInvitationPara
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.RespondedBy,
+		&i.Role,
+	)
+	return i, err
+}
+
+const setInvitationRole = `-- name: SetInvitationRole :one
+UPDATE invitations SET role = $3
+WHERE organization_id = $1 AND id = $2 AND status = 'pending'
+RETURNING id, organization_id, email, status, invited_by, created_at, sent_at, expires_at, responded_at, responded_by, role
+`
+
+type SetInvitationRoleParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+	Role           string
+}
+
+// Changes the role a pending Invitation gives, whether or not it has
+// expired, and nothing else about it.
+func (q *Queries) SetInvitationRole(ctx context.Context, arg SetInvitationRoleParams) (Invitation, error) {
+	row := q.db.QueryRow(ctx, setInvitationRole, arg.OrganizationID, arg.ID, arg.Role)
+	var i Invitation
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.Email,
+		&i.Status,
+		&i.InvitedBy,
+		&i.CreatedAt,
+		&i.SentAt,
+		&i.ExpiresAt,
+		&i.RespondedAt,
+		&i.RespondedBy,
+		&i.Role,
 	)
 	return i, err
 }

@@ -42,8 +42,10 @@ type InvitationEmail struct {
 	OrganizationID   uuid.UUID
 	OrganizationName string
 	To               string
-	InvitedBy        string
-	ExpiresAt        time.Time
+	// Role is what accepting it makes the invitee.
+	Role      Role
+	InvitedBy string
+	ExpiresAt time.Time
 }
 
 // InvitationMailer emails Invitations when they're sent or resent.
@@ -77,6 +79,7 @@ func (s *Service) mail(ctx context.Context, tx pgx.Tx, m Membership, inv dbq.Inv
 		OrganizationID:   m.OrgID,
 		OrganizationName: m.Name,
 		To:               inv.Email,
+		Role:             Role(inv.Role),
 		InvitedBy:        invitedBy,
 		ExpiresAt:        inv.ExpiresAt,
 	})
@@ -86,11 +89,15 @@ func (s *Service) mail(ctx context.Context, tx pgx.Tx, m Membership, inv dbq.Inv
 	return nil
 }
 
-// Invite sends an Invitation to an email address. Only Organization admins
-// can. inviterName is the admin's display name, for the email.
-func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email string) (dbq.GetInvitationRow, error) {
+// Invite sends an Invitation to an email address, to join with role. Only
+// Organization admins can. inviterName is the admin's display name, for the
+// email.
+func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email string, role Role) (dbq.GetInvitationRow, error) {
 	if !m.IsAdmin() {
 		return dbq.GetInvitationRow{}, ErrForbidden
+	}
+	if !role.Valid() {
+		return dbq.GetInvitationRow{}, fmt.Errorf("unknown role %q", role)
 	}
 	email, err := cleanEmail(email)
 	if err != nil {
@@ -118,6 +125,7 @@ func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email s
 		inv, err = q.CreateInvitation(ctx, dbq.CreateInvitationParams{
 			OrganizationID:  m.OrgID,
 			Email:           email,
+			Role:            string(role),
 			InvitedBy:       m.AccountID,
 			LifetimeSeconds: int32(InvitationLifetime / time.Second),
 		})
@@ -133,7 +141,7 @@ func (s *Service) Invite(ctx context.Context, m Membership, inviterName, email s
 			Action:       audit.InvitationSent,
 			TargetType:   audit.TargetInvitation,
 			TargetID:     inv.ID.String(),
-			Details:      map[string]any{"email": inv.Email, "expiresAt": inv.ExpiresAt},
+			Details:      map[string]any{"email": inv.Email, "role": inv.Role, "expiresAt": inv.ExpiresAt},
 		}); err != nil {
 			return err
 		}
@@ -185,7 +193,7 @@ func (s *Service) resendInvitationIn(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 	if err != nil {
 		return fmt.Errorf("resend Invitation: %w", err)
 	}
-	details := map[string]any{"email": inv.Email, "expiresAt": inv.ExpiresAt}
+	details := map[string]any{"email": inv.Email, "role": inv.Role, "expiresAt": inv.ExpiresAt}
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID,
 		Actor:        m.actor(),
@@ -204,6 +212,65 @@ func (s *Service) resendInvitationIn(ctx context.Context, tx pgx.Tx, q *dbq.Quer
 		return markBulkItemActed(ctx, q, *bulkActionID, inv.ID)
 	}
 	return nil
+}
+
+// SetInvitationRole changes the role a pending or expired Invitation gives,
+// and nothing else about it: not its expiry, its address or who sent it. It
+// sends no email. Only Organization admins can. Setting the role it already
+// has changes, and records, nothing.
+//
+// The Organization's lock serializes it with other role changes, a Resend,
+// a Revoke and AcceptInvitation, which reads the role after taking that
+// lock. DeclineInvitation takes only the Invitation's own lock, so the
+// change is made only while it's still pending.
+func (s *Service) SetInvitationRole(ctx context.Context, m Membership, id uuid.UUID, role Role) (dbq.GetInvitationRow, error) {
+	if !m.IsAdmin() {
+		return dbq.GetInvitationRow{}, ErrForbidden
+	}
+	if !role.Valid() {
+		return dbq.GetInvitationRow{}, fmt.Errorf("unknown role %q", role)
+	}
+	var changed dbq.GetInvitationRow
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := lockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
+		inv, err := q.GetInvitation(ctx, dbq.GetInvitationParams{OrganizationID: m.OrgID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read Invitation: %w", err)
+		}
+		if inv.Status != StatusPending {
+			return &InvitationAnsweredError{Status: inv.Status}
+		}
+		changed = inv
+		if Role(inv.Role) == role {
+			return nil
+		}
+		updated, err := q.SetInvitationRole(ctx, dbq.SetInvitationRoleParams{OrganizationID: m.OrgID, ID: id, Role: string(role)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Declined since it was read.
+			return whyNotPending(ctx, q, m.OrgID, id)
+		}
+		if err != nil {
+			return fmt.Errorf("set the Invitation's role: %w", err)
+		}
+		changed.Role = updated.Role
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        m.actor(),
+			Action:       audit.InvitationRoleChanged,
+			TargetType:   audit.TargetInvitation,
+			TargetID:     inv.ID.String(),
+			Details:      map[string]any{"email": inv.Email, "from": inv.Role, "to": updated.Role},
+		})
+	})
+	if err != nil {
+		return dbq.GetInvitationRow{}, err
+	}
+	return changed, nil
 }
 
 // RevokeInvitation stops a pending or expired Invitation from being
@@ -307,6 +374,7 @@ func withInviter(inv dbq.Invitation, inviterName string) dbq.GetInvitationRow {
 		OrganizationID: inv.OrganizationID,
 		Email:          inv.Email,
 		Status:         inv.Status,
+		Role:           inv.Role,
 		InvitedBy:      inv.InvitedBy,
 		CreatedAt:      inv.CreatedAt,
 		SentAt:         inv.SentAt,
@@ -332,13 +400,24 @@ func (s *Service) MyInvitations(ctx context.Context, acct dbq.Account) ([]dbq.Li
 }
 
 // AcceptInvitation makes the Account a member of the Invitation's
-// Organization. The Invitation must be pending and addressed to the
-// Account's verified UPN (ErrNotFound otherwise), and unexpired
-// (ErrInvitationExpired). If the Account has no Default Organization, this
-// one becomes it.
+// Organization, with the Invitation's role. The Invitation must be pending
+// and addressed to the Account's verified UPN (ErrNotFound otherwise), and
+// unexpired (ErrInvitationExpired). An Account that's already a member keeps
+// the role it has. If the Account has no Default Organization, this one
+// becomes it.
+//
+// It takes the Organization's lock before it reads and locks the Invitation,
+// the order every change an Organization admin makes to one takes them in.
+// So it accepts the Invitation as a Resend, a role change or a Revoke that
+// got there first left it, and never deadlocks with one.
 func (s *Service) AcceptInvitation(ctx context.Context, acct dbq.Account, id uuid.UUID) (Membership, error) {
 	var m Membership
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		// No row is an Invitation that isn't the Account's to accept, or an
+		// Account with no UPN: myPendingInvitation says so.
+		if _, err := q.LockInvitationOrganization(ctx, dbq.LockInvitationOrganizationParams{ID: id, Upn: upn(acct)}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("lock Organization: %w", err)
+		}
 		inv, err := s.myPendingInvitation(ctx, q, acct, id)
 		if err != nil {
 			return err
@@ -346,10 +425,7 @@ func (s *Service) AcceptInvitation(ctx context.Context, acct dbq.Account, id uui
 		if inv.Expired {
 			return ErrInvitationExpired
 		}
-		if _, err := q.LockOrganization(ctx, inv.OrganizationID); err != nil {
-			return fmt.Errorf("lock Organization: %w", err)
-		}
-		added, err := q.AddMember(ctx, dbq.AddMemberParams{OrganizationID: inv.OrganizationID, AccountID: acct.ID, Role: string(RoleMember)})
+		added, err := q.AddMember(ctx, dbq.AddMemberParams{OrganizationID: inv.OrganizationID, AccountID: acct.ID, Role: inv.Role})
 		if err != nil {
 			return fmt.Errorf("add member: %w", err)
 		}
@@ -370,7 +446,7 @@ func (s *Service) AcceptInvitation(ctx context.Context, acct dbq.Account, id uui
 			Action:       audit.InvitationAccepted,
 			TargetType:   audit.TargetInvitation,
 			TargetID:     inv.ID.String(),
-			Details:      map[string]any{"email": inv.Email, "displayName": acct.DisplayName, "alreadyMember": added == 0},
+			Details:      map[string]any{"email": inv.Email, "role": inv.Role, "displayName": acct.DisplayName, "alreadyMember": added == 0},
 		})
 	})
 	if err != nil {

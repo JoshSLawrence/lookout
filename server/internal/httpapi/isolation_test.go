@@ -114,6 +114,9 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.CreateInvitationRequest{Email: "attacker-" + uuid.NewString()[:8] + "@contoso.example"}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/role", func(*orgFixture) any {
+		return api.SetInvitationRoleRequest{Role: api.RoleAdmin}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", nil),
 	// Filtering an audit log by another Organization's Team, app

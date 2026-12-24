@@ -76,6 +76,7 @@ var specs = []spec{
 	{MemberRemoved, GroupMembership, 0},
 	{InvitationSent, GroupMembership, 0},
 	{InvitationResent, GroupMembership, 0},
+	{InvitationRoleChanged, GroupMembership, 0},
 	{InvitationRevoked, GroupMembership, 0},
 	{InvitationAccepted, GroupMembership, 0},
 	{InvitationDeclined, GroupMembership, 0},

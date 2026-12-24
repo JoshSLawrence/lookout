@@ -105,6 +105,11 @@ func foundMembersJSON(found []tenancy.FoundMember) []api.AccountSummary {
 	return out
 }
 
+// notARole refuses a role that isn't one of an Organization's.
+func notARole(role tenancy.Role) string {
+	return fmt.Sprintf("%q isn't a role. Use member or admin.", role)
+}
+
 // SetMemberRole implements PUT /api/v1/orgs/{orgSlug}/members/{accountId}/role.
 func (s *Server) SetMemberRole(ctx context.Context, req api.SetMemberRoleRequestObject) (api.SetMemberRoleResponseObject, error) {
 	m, err := membershipFrom(ctx)
@@ -113,7 +118,7 @@ func (s *Server) SetMemberRole(ctx context.Context, req api.SetMemberRoleRequest
 	}
 	role := tenancy.Role(req.Body.Role)
 	if !role.Valid() {
-		return badRequest(fmt.Sprintf("%q isn't a role. Use member or admin.", req.Body.Role)), nil
+		return badRequest(notARole(role)), nil
 	}
 	member, err := s.Tenancy.SetMemberRole(ctx, m, req.AccountId, role)
 	if err != nil {
@@ -189,7 +194,14 @@ func (s *Server) CreateInvitation(ctx context.Context, req api.CreateInvitationR
 	if err != nil {
 		return nil, err
 	}
-	inv, err := s.Tenancy.Invite(ctx, m, accountName(ctx), req.Body.Email)
+	role := tenancy.RoleMember
+	if req.Body.Role != nil {
+		role = tenancy.Role(*req.Body.Role)
+	}
+	if !role.Valid() {
+		return badRequest(notARole(role)), nil
+	}
+	inv, err := s.Tenancy.Invite(ctx, m, accountName(ctx), req.Body.Email, role)
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
@@ -207,6 +219,23 @@ func (s *Server) ResendInvitation(ctx context.Context, req api.ResendInvitationR
 		return failure(err, invitationNotFound)
 	}
 	return api.ResendInvitation200JSONResponse(invitationJSON(inv, time.Now())), nil
+}
+
+// SetInvitationRole implements PUT /api/v1/orgs/{orgSlug}/invitations/{invitationId}/role.
+func (s *Server) SetInvitationRole(ctx context.Context, req api.SetInvitationRoleRequestObject) (api.SetInvitationRoleResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	role := tenancy.Role(req.Body.Role)
+	if !role.Valid() {
+		return badRequest(notARole(role)), nil
+	}
+	inv, err := s.Tenancy.SetInvitationRole(ctx, m, req.InvitationId, role)
+	if err != nil {
+		return failure(err, invitationNotFound)
+	}
+	return api.SetInvitationRole200JSONResponse(invitationJSON(inv, time.Now())), nil
 }
 
 // RevokeInvitation implements POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke.
@@ -317,6 +346,7 @@ func invitationJSON(r dbq.GetInvitationRow, now time.Time) api.Invitation {
 		Id:          r.ID,
 		Email:       r.Email,
 		Status:      api.InvitationStatus(tenancy.InvitationStatus(r.Status, r.ExpiresAt, now)),
+		Role:        api.Role(r.Role),
 		InvitedBy:   api.AccountName{Id: r.InvitedBy, DisplayName: r.InvitedByName},
 		CreatedAt:   r.CreatedAt,
 		SentAt:      r.SentAt,

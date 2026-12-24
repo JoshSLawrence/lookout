@@ -27,6 +27,7 @@ describe("AccountPage", () => {
             id: "e0e0e0e0-0000-4000-8000-000000000001",
             email: "avery@contoso.example",
             organization: { slug: "contoso", name: "Contoso" },
+            role: "admin",
             invitedBy: { id: "d0d0d0d0-0000-4000-8000-000000000001", displayName: "Dana Admin" },
             createdAt: "2026-11-15T12:00:00Z",
             expiresAt: "2026-11-29T12:00:00Z",
@@ -52,6 +53,8 @@ describe("AccountPage", () => {
     expect(screen.getByText(/^Contoso invited avery@contoso\.example on/)).toBeInTheDocument();
     const row = within(invitations).getByRole("row", { name: /^Contoso/ });
     expect(row).toHaveTextContent("Dana Admin");
+    // They know what accepting makes them before they do.
+    expect(within(row).getByText("Organization admin")).toBeInTheDocument();
     // It waits on a decision, so it comes before everything else.
     expect(
       invitations.compareDocumentPosition(screen.getByRole("region", { name: "Appearance" })) &

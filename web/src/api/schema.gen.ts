@@ -1123,6 +1123,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the role an Invitation gives
+         * @description Organization admins only. Changes the role the invitee gets when
+         *     they accept a pending or expired Invitation, and nothing else: not
+         *     its expiry, and no email is sent. An Invitation that was accepted,
+         *     declined or revoked answers 409.
+         */
+        put: operations["setInvitationRole"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke": {
         parameters: {
             query?: never;
@@ -4421,6 +4444,8 @@ export interface components {
             id: string;
             email: string;
             status: components["schemas"]["InvitationStatus"];
+            /** @description What accepting it makes the invitee. */
+            role: components["schemas"]["Role"];
             invitedBy: components["schemas"]["AccountName"];
             /** Format: date-time */
             createdAt: string;
@@ -4454,6 +4479,11 @@ export interface components {
              * @example someone@contoso.example
              */
             email: string;
+            /** @description What accepting it makes the invitee. Left out, `member`. */
+            role?: components["schemas"]["Role"];
+        };
+        SetInvitationRoleRequest: {
+            role: components["schemas"]["Role"];
         };
         /** @description A pending Invitation addressed to the signed-in Account. */
         MyInvitation: {
@@ -4461,6 +4491,8 @@ export interface components {
             id: string;
             email: string;
             organization: components["schemas"]["OrganizationName"];
+            /** @description What accepting it makes the Account. */
+            role: components["schemas"]["Role"];
             invitedBy: components["schemas"]["AccountName"];
             /** Format: date-time */
             createdAt: string;
@@ -9483,6 +9515,40 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    setInvitationRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                invitationId: components["parameters"]["InvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetInvitationRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description The Invitation, with its new role. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invitation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     revokeInvitation: {

@@ -55,7 +55,7 @@ func TestInvitationRollsBackWhenItsEmailCantBeRecorded(t *testing.T) {
 	}
 	before := read()
 
-	if _, err := svc.Invite(ctx, m, "A", "new@contoso.example"); !errors.Is(err, errMailer) {
+	if _, err := svc.Invite(ctx, m, "A", "new@contoso.example", tenancy.RoleMember); !errors.Is(err, errMailer) {
 		t.Errorf("Invite = %v, want the mailer's error", err)
 	}
 	if after := read(); after != before {

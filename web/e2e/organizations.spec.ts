@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
+import { axeViolations } from "./axe";
 import {
+  cellUnder,
   createOrganization,
   csrf,
   openAccountPage,
@@ -67,6 +69,72 @@ test("an invitee signs in, accepts the Invitation and sees the Organization", as
   await expect(page.getByRole("row", { name: /Dana Invitee/ })).toContainText("Member");
   await page.getByRole("tab", { name: /^Invitations/ }).click();
   await expect(page.getByRole("row", { name: /dana@fabrikam\.example/ })).toContainText("Accepted");
+});
+
+test("an Invitation's role is chosen, can be changed, and is what the invitee gets", async ({
+  page,
+  browser,
+}) => {
+  const org = unique("E2E Invite Role");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await openInvitations(page);
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Invite someone" });
+  await dialog.getByRole("textbox", { name: "Email address" }).fill("dana@fabrikam.example");
+  await expect(dialog.getByRole("radio", { name: "Organization member" })).toBeChecked();
+  await dialog.getByRole("radio", { name: "Organization admin" }).check();
+  expect(await axeViolations(page, { include: '[role="dialog"]' })).toEqual([]);
+  await dialog.getByRole("button", { name: "Send Invitation" }).click();
+
+  const row = page.getByRole("row", { name: /dana@fabrikam\.example/ });
+  await expect(cellUnder(row, "Role")).toHaveText("Organization admin");
+  // Its menu makes it an Organization member's, and back.
+  const change = async (item: string, now: string) => {
+    await row.getByRole("button", { name: "More actions for dana@fabrikam.example" }).click();
+    await page.getByRole("menuitem", { name: item }).click();
+    await expect(
+      page.getByText(`The Invitation to dana@fabrikam.example now makes them an ${now}.`),
+    ).toBeVisible();
+  };
+  await change("Make Organization member", "Organization member");
+  await expect(cellUnder(row, "Role")).toHaveText("Member");
+  await change("Make Organization admin", "Organization admin");
+  await expect(cellUnder(row, "Role")).toHaveText("Organization admin");
+
+  // On a tablet the table scrolls sideways, and the row's actions stay in view.
+  const wide = page.viewportSize() ?? { width: 1280, height: 720 };
+  const more = row.getByRole("button", { name: /^More actions for / });
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(page.getByRole("columnheader", { name: "Role" })).toBeVisible();
+  await expect(more).toBeInViewport({ ratio: 1 });
+
+  // On a phone the role is under the address, and nothing scrolls sideways.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("columnheader", { name: "Role" })).toHaveCount(0);
+  await expect(row.getByText("Organization admin", { exact: true })).toBeVisible();
+  await expect(more).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize(wide);
+
+  // Dana sees the role before she accepts, and gets it.
+  const danaContext = await browser.newContext();
+  const dana = await danaContext.newPage();
+  await signIn(dana, /Dana Invitee/);
+  await openAccountPage(dana);
+  await expect(dana.getByRole("row", { name: new RegExp(org.name) })).toContainText(
+    "Organization admin",
+  );
+  await dana.getByRole("button", { name: `Accept the Invitation to ${org.name}` }).click();
+  await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}$`));
+  await expect(orgTab(dana, "Members")).toBeVisible();
+  await danaContext.close();
+
+  await orgTab(page, "Audit log").click();
+  await expect(
+    page.getByRole("row", {
+      name: /Changed the Invitation to dana@fabrikam\.example.* from Member to Organization admin/,
+    }),
+  ).toBeVisible();
 });
 
 test("the Organization switcher moves between Organizations", async ({ page }) => {

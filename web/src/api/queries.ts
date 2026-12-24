@@ -889,8 +889,8 @@ const invitationRows: PagedRows<InvitationList, Invitation> = {
 
 /**
  * Puts an Invitation, as the API answered it, in place in every cached page
- * of the Invitations tab that has it (patchPagedLists): after Resend or
- * Revoke, which are the person's own changes.
+ * of the Invitations tab that has it (patchPagedLists): after Resend, a role
+ * change or Revoke, which are the person's own changes.
  */
 export function patchListedInvitation(
   queryClient: QueryClient,
@@ -908,12 +908,13 @@ export function patchListedInvitation(
   );
 }
 
-export async function createInvitation(orgSlug: string, email: string) {
+/** Invites email to join the Organization with role. */
+export async function createInvitation(orgSlug: string, email: string, role: Role) {
   return unwrap(
     "Sending the Invitation",
     await api.POST("/api/v1/orgs/{orgSlug}/invitations", {
       params: { path: { orgSlug } },
-      body: { email },
+      body: { email, role },
     }),
   );
 }
@@ -923,6 +924,17 @@ export async function resendInvitation(orgSlug: string, invitationId: string) {
     "Resending the Invitation",
     await api.POST("/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", {
       params: { path: { orgSlug, invitationId } },
+    }),
+  );
+}
+
+/** Changes the role an open Invitation gives. It emails no one. */
+export async function setInvitationRole(orgSlug: string, invitationId: string, role: Role) {
+  return unwrap(
+    "Changing the Invitation’s role",
+    await api.PUT("/api/v1/orgs/{orgSlug}/invitations/{invitationId}/role", {
+      params: { path: { orgSlug, invitationId } },
+      body: { role },
     }),
   );
 }

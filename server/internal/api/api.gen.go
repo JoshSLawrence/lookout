@@ -3089,6 +3089,9 @@ type CreateInvitationRequest struct {
 	//
 	// Example: someone@contoso.example
 	Email string `json:"email"`
+
+	// Role What accepting it makes the invitee. Left out, `member`.
+	Role *Role `json:"role,omitempty"`
 }
 
 // CreateKeyVaultConnectionRequest defines model for CreateKeyVaultConnectionRequest.
@@ -3604,6 +3607,9 @@ type Invitation struct {
 	// RespondedAt When it was accepted, declined or revoked.
 	RespondedAt *time.Time `json:"respondedAt"`
 
+	// Role What accepting it makes the invitee.
+	Role Role `json:"role"`
+
 	// SentAt When it was last sent or resent.
 	SentAt time.Time `json:"sentAt"`
 
@@ -3997,6 +4003,9 @@ type MyInvitation struct {
 	Id           openapi_types.UUID `json:"id"`
 	InvitedBy    AccountName        `json:"invitedBy"`
 	Organization OrganizationName   `json:"organization"`
+
+	// Role What accepting it makes the Account.
+	Role Role `json:"role"`
 }
 
 // MyInvitationList defines model for MyInvitationList.
@@ -5442,6 +5451,12 @@ type SetExtraAddressSettingsRequest struct {
 
 	// Version The `version` of the settings the change was made from.
 	Version int `json:"version"`
+}
+
+// SetInvitationRoleRequest defines model for SetInvitationRoleRequest.
+type SetInvitationRoleRequest struct {
+	// Role An Organization member's role.
+	Role Role `json:"role"`
 }
 
 // SetMailConnectionRequest defines model for SetMailConnectionRequest.
@@ -7452,6 +7467,9 @@ type SetExtraAddressSettingsJSONRequestBody = SetExtraAddressSettingsRequest
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
 
+// SetInvitationRoleJSONRequestBody defines body for SetInvitationRole for application/json ContentType.
+type SetInvitationRoleJSONRequestBody = SetInvitationRoleRequest
+
 // CreateKeyVaultConnectionJSONRequestBody defines body for CreateKeyVaultConnection for application/json ContentType.
 type CreateKeyVaultConnectionJSONRequestBody = CreateKeyVaultConnectionRequest
 
@@ -7778,6 +7796,9 @@ type ServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId)
+	// SetInvitationRole Change the role an Invitation gives
+	// (PUT /api/v1/orgs/{orgSlug}/invitations/{invitationId}/role)
+	SetInvitationRole(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId)
 	// ListKeyVaultConnections List the connections that may reach vaults
 	// (GET /api/v1/orgs/{orgSlug}/key-vault-connections)
 	ListKeyVaultConnections(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -11272,6 +11293,41 @@ func (siw *ServerInterfaceWrapper) RevokeInvitation(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeInvitation(w, r, orgSlug, invitationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetInvitationRole operation middleware
+func (siw *ServerInterfaceWrapper) SetInvitationRole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "invitationId" -------------
+	var invitationId InvitationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "invitationId", r.PathValue("invitationId"), &invitationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "invitationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetInvitationRole(w, r, orgSlug, invitationId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -15004,6 +15060,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.ListInvitations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.CreateInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", wrapper.ResendInvitation)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/role", wrapper.SetInvitationRole)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", wrapper.RevokeInvitation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit", wrapper.ListOrganizationAudit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/audit/export", wrapper.ExportOrganizationAudit)
@@ -21142,6 +21199,114 @@ func (response RevokeInvitation409JSONResponse) VisitRevokeInvitationResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInvitationRoleRequestObject struct {
+	OrgSlug      OrgSlug      `json:"orgSlug"`
+	InvitationId InvitationId `json:"invitationId"`
+	Body         *SetInvitationRoleJSONRequestBody
+}
+
+type SetInvitationRoleResponseObject interface {
+	VisitSetInvitationRoleResponse(w http.ResponseWriter) error
+}
+
+type SetInvitationRole200JSONResponse Invitation
+
+func (response SetInvitationRole200JSONResponse) VisitSetInvitationRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInvitationRole400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetInvitationRole400JSONResponse) VisitSetInvitationRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInvitationRole401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetInvitationRole401JSONResponse) VisitSetInvitationRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInvitationRole403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetInvitationRole403JSONResponse) VisitSetInvitationRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInvitationRole404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetInvitationRole404JSONResponse) VisitSetInvitationRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInvitationRole409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetInvitationRole409JSONResponse) VisitSetInvitationRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInvitationRole413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetInvitationRole413JSONResponse) VisitSetInvitationRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -29648,6 +29813,9 @@ type StrictServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(ctx context.Context, request RevokeInvitationRequestObject) (RevokeInvitationResponseObject, error)
+	// SetInvitationRole Change the role an Invitation gives
+	// (PUT /api/v1/orgs/{orgSlug}/invitations/{invitationId}/role)
+	SetInvitationRole(ctx context.Context, request SetInvitationRoleRequestObject) (SetInvitationRoleResponseObject, error)
 	// ListKeyVaultConnections List the connections that may reach vaults
 	// (GET /api/v1/orgs/{orgSlug}/key-vault-connections)
 	ListKeyVaultConnections(ctx context.Context, request ListKeyVaultConnectionsRequestObject) (ListKeyVaultConnectionsResponseObject, error)
@@ -31927,6 +32095,40 @@ func (sh *strictHandler) RevokeInvitation(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeInvitationResponseObject); ok {
 		if err := validResponse.VisitRevokeInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetInvitationRole operation middleware
+func (sh *strictHandler) SetInvitationRole(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId) {
+	var request SetInvitationRoleRequestObject
+
+	request.OrgSlug = orgSlug
+	request.InvitationId = invitationId
+
+	var body SetInvitationRoleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetInvitationRole(ctx, request.(SetInvitationRoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetInvitationRole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetInvitationRoleResponseObject); ok {
+		if err := validResponse.VisitSetInvitationRoleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

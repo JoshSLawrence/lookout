@@ -14,16 +14,29 @@ import (
 	"time"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // InvitationData is what an Invitation email says.
 type InvitationData struct {
-	OrganizationName string    `json:"organizationName"`
-	InvitedBy        string    `json:"invitedBy"`
-	ExpiresAt        time.Time `json:"expiresAt"`
+	OrganizationName string `json:"organizationName"`
+	// Role is what accepting it makes the invitee: member or admin. An event
+	// recorded before Invitations had roles has none, and gave the member
+	// role.
+	Role      string    `json:"role"`
+	InvitedBy string    `json:"invitedBy"`
+	ExpiresAt time.Time `json:"expiresAt"`
 	// AccountURL is the Account page, where the invitee accepts it:
 	// LOOKOUT_PUBLIC_BASE_URL + "/account".
 	AccountURL string `json:"accountUrl"`
+}
+
+// RoleName is Role as the email says it.
+func (d InvitationData) RoleName() string {
+	if d.Role == string(tenancy.RoleAdmin) {
+		return "Organization admin"
+	}
+	return "Organization member"
 }
 
 // TestData is what a Mail connection's test email says.

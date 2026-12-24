@@ -8,6 +8,7 @@ Invitation
 Alex Morgan invited you to join Contoso on Lookout.
 
   Organization  Contoso
+  Role          Organization member
   Invited by    Alex Morgan
   Expires       23 Nov 2026, 09:46 UTC
 

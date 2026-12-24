@@ -54,6 +54,7 @@ function invitation(n: number, email: string, status: Invitation["status"]): Inv
     id: `e0e0e0e0-0000-4000-8000-${String(n).padStart(12, "0")}`,
     email,
     status,
+    role: "member",
     invitedBy: { id: testMeWithOrgs.account.id, displayName: "Avery Operator" },
     createdAt: "2026-11-15T12:00:00Z",
     sentAt: "2026-11-15T12:00:00Z",
