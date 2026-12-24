@@ -59,6 +59,8 @@ main_decide schedule "$quiet" 25 3
 expect "and so does a third attempt" true "$MAIN_RUN"
 main_decide workflow_dispatch "$quiet" 25
 expect "a run started by hand runs, whatever changed ($MAIN_WHY)" true "$MAIN_RUN"
+main_decide push "$quiet" 25
+expect "a release's tag runs, whatever changed ($MAIN_WHY)" true "$MAIN_RUN"
 main_decide schedule "$work/not-a-repository" 25
 expect "a history that can't be read runs ($MAIN_WHY)" true "$MAIN_RUN"
 
