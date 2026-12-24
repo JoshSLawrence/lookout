@@ -2,9 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
-import type { RotationOverride, TeamDefaultOverride } from "../api/client";
+import type { RotationOverride, RotationValues, TeamDefaultOverride } from "../api/client";
 import { describeOverride, describeTeamDefault, overrideFieldName, plural } from "../labels";
 import type { PolicyCap } from "../rotationPolicy";
+import { rotationValueName, valueText } from "../rotationValues";
 import { bindingLinkLabel, bindingVaultName } from "../bindingNames";
 import { PopoverButton } from "./AppRegistrationParts";
 import { BindingName } from "./BindingName";
@@ -89,7 +90,7 @@ export function TeamsSetTheirOwn({
 }: {
   orgSlug: string;
   /** The default's field, such as lifetimeDays. */
-  field: string;
+  field: keyof RotationValues;
   /** The Organization default, as saved. */
   defaultDays: number;
   /** The Teams that set their own value of it. */
@@ -116,7 +117,8 @@ export function TeamsSetTheirOwn({
     );
   }
   const locked = teams.filter((t) => t.locked).length;
-  const name = overrideFieldName(field);
+  const heading = rotationValueName(field);
+  const name = field === "rotationThresholdDays" ? "rotation" : heading;
   return (
     <p className="text-xs text-fg-3">
       <ListDialog
@@ -127,14 +129,14 @@ export function TeamsSetTheirOwn({
           </CountButton>
         }
         title={`Teams that set their own ${name}`}
-        description={`The Organization default is ${String(defaultDays)} days.`}
+        description={`The Organization default is ${valueText(field, defaultDays)}.`}
         searchLabel="Search Teams"
         placeholder="Team name contains…"
         noun="Team"
         qualifiers={locked > 0 ? [`${String(locked)} Locked`] : []}
         head={[
           "Team",
-          { label: headingOf(field), kind: "num" },
+          { label: heading, kind: "num" },
           // On a phone, the Lock goes under the Team's name.
           { label: "Lock", className: "max-sm:hidden" },
         ]}
@@ -152,7 +154,7 @@ export function TeamsSetTheirOwn({
                 {t.locked && <LockedText className="mt-0.5 flex text-xs sm:hidden" />}
               </Cell>
               <Cell num className="whitespace-nowrap">
-                {t.days} days
+                {valueText(field, t.days)}
               </Cell>
               <Cell className="max-sm:hidden">{t.locked && <LockedText />}</Cell>
             </>

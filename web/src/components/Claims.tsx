@@ -6,6 +6,7 @@ import {
   ApiError,
   type AppRegistration,
   type ClaimRequest,
+  type RotationValues,
   type TransferBinding,
   type TransferPreview,
   type TransferRequest,
@@ -24,7 +25,8 @@ import {
   transferRequestPreviewQuery,
 } from "../api/queries";
 import { bindingLabel, type NamedBinding } from "../bindingNames";
-import { bindingStateLabel, bindingStateTone, canBeClaimed, plural } from "../labels";
+import { bindingStateLabel, bindingStateTone, canBeClaimed } from "../labels";
+import { rotationValueName, valueText } from "../rotationValues";
 import { transferSource, transferredThings } from "../transfers";
 import { useManageableTeams } from "../useManageableTeams";
 import { BindingName } from "./BindingName";
@@ -602,12 +604,12 @@ export function ReleaseDialog({
   );
 }
 
-/** A value's name, as a transfer lists what changes. */
-const transferValueNames: Record<TransferValueChange["value"], string> = {
-  lifetime: "Lifetime",
-  rotation_threshold: "Rotation threshold",
-  heads_up_offset: "Heads-up offset",
-  deletion_warning_offset: "Deletion-warning offset",
+/** The Rotation binding's value that a transfer changes, by the API's name for it. */
+const transferValueFields: Record<TransferValueChange["value"], keyof RotationValues> = {
+  lifetime: "lifetimeDays",
+  rotation_threshold: "rotationThresholdDays",
+  heads_up_offset: "headsUpOffsetDays",
+  deletion_warning_offset: "deletionWarningOffsetDays",
 };
 
 /** One value that changes: as it will be and why, then as it was. */
@@ -620,6 +622,7 @@ function TransferChangeLine({
   from: string;
   to: string;
 }) {
+  const field = transferValueFields[c.value];
   const locked =
     c.to.lockedBy === "team"
       ? `Locked by ${to}`
@@ -628,9 +631,9 @@ function TransferChangeLine({
         : null;
   return (
     <>
-      <dt className="text-xs text-fg-3">{transferValueNames[c.value]}</dt>
+      <dt className="text-xs text-fg-3">{rotationValueName(field)}</dt>
       <dd className="mb-1.5 last:mb-0">
-        {plural(c.to.days, "day")}{" "}
+        {valueText(field, c.to.days)}{" "}
         <span className="text-fg-2">
           ·{" "}
           {locked ? (
@@ -643,7 +646,7 @@ function TransferChangeLine({
           )}
         </span>
         <span className="block text-xs text-fg-3">
-          was {plural(c.from.days, "day")} · {transferSource(c.from, from)}
+          was {valueText(field, c.from.days)} · {transferSource(c.from, from)}
           {c.ownValueCleared && ", which is cleared"}
         </span>
       </dd>
@@ -696,8 +699,8 @@ function TransferBindings({ preview: p }: { preview: TransferPreview }) {
       )}
       {threshold && (
         <p className="mt-2 text-xs text-fg-3">
-          A changed rotation threshold applies from Lookout’s next check, so a binding can rotate
-          sooner than it would have.
+          A change to the rotation applies from Lookout’s next check, so a binding can rotate sooner
+          than it would have.
         </p>
       )}
     </div>
