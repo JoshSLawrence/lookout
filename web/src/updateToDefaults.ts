@@ -116,7 +116,7 @@ function misfit(rule: ViolationRule, s: Schedule): string {
 export interface Effects {
   /**
    * Set if saving makes it rotate, when it wouldn't have: straight away, or,
-   * as it's failing, at Lookout's next hourly try. It's because its current
+   * if it's failing, at Lookout's next hourly try. It's because its current
    * client secret, which expires at endAt, is inside the rotation threshold,
    * or, without endAt, because someone asked for a rotation that its values
    * stopped.
@@ -152,6 +152,14 @@ export function effectsOf(
   const endAt = b.currentClientSecret?.endAt ?? null;
   // A paused or Broken binding neither rotates nor cleans up on schedule.
   const runs = b.state === "active" || b.state === "failing";
+  // A Broken one rotates only for a request made since it broke, its repair.
+  // One tried since then had one; a request from before doesn't count.
+  const repairing =
+    b.state === "broken" &&
+    b.rotationQueued &&
+    b.brokenAt !== null &&
+    b.lastAttemptAt !== null &&
+    new Date(b.lastAttemptAt) > new Date(b.brokenAt);
 
   const due = (s: Schedule) => expiresWithin(endAt, s.rotationThresholdDays, now);
   const did = b.invalidReason === null && (b.rotationQueued || due(saved));
@@ -159,7 +167,7 @@ export function effectsOf(
   const allowed = next.lifetimeDays <= (policy.maxPasswordLifetimeDays ?? Infinity);
   const does = allowed && (b.rotationQueued || due(next));
   // The one in progress goes on, and its client secret starts the count again.
-  const rotates = runs && b.rotation === null && !did && does;
+  const rotates = (runs || repairing) && b.rotation === null && !did && does;
 
   const sooner = runs
     ? b.supersededClientSecrets.flatMap((s) => {
@@ -174,8 +182,9 @@ export function effectsOf(
   return {
     rotates: rotates
       ? {
-          when: b.state === "failing" ? "hourly" : "now",
-          ...(endAt !== null && due(next) ? { endAt } : {}),
+          when: b.failingSince !== null ? "hourly" : "now",
+          // A Broken one's current client secret is gone, whenever it expires.
+          ...(runs && endAt !== null && due(next) ? { endAt } : {}),
         }
       : null,
     cleanup: first

@@ -1441,41 +1441,82 @@ describe("updating a Rotation binding to the current defaults", () => {
     });
   });
 
-  it("saves what it shows, though the binding and the defaults changed while it was open", async () => {
-    const sent: { schedule?: unknown }[] = [];
+  it("saves the ticked values it shows, and keeps what else changed while it was open", async () => {
+    const { sent, dialog } = await open();
+    await userEvent.click(box(dialog, "Lifetime"));
+    // Someone moves it, and changes its addresses, a value that isn't ticked
+    // and one that is; the defaults change too.
+    server.use(
+      handlers.rotationBinding({
+        ...differs,
+        ...bindingValues(
+          { lifetimeDays: 300, rotationThresholdDays: 20, gracePeriodDays: 7 },
+          { headsUpOffsetDays: by(90), rotationThresholdDays: by(80) },
+        ),
+        registeredVault: { id: "aaaaaaaa-0000-4000-8000-000000000072", name: "contoso-new" },
+        keyVaultSecretName: "renamed-secret",
+        extraRecipients: ["ops@fabrikam.example"],
+      }),
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Update 2 values" }));
+    await waitFor(() => {
+      expect(sent).toEqual([
+        {
+          registeredVaultId: "aaaaaaaa-0000-4000-8000-000000000072",
+          keyVaultSecretName: "renamed-secret",
+          schedule: {
+            ...builtin,
+            lifetimeDays: 300,
+            headsUpOffsetDays: 60,
+            rotationThresholdDays: 45,
+            gracePeriodDays: 7,
+          },
+          extraRecipients: ["ops@fabrikam.example"],
+        },
+      ]);
+    });
+  });
+
+  it("saves nothing if it can't read the binding as it is now, and says why", async () => {
+    const { sent, dialog } = await open();
+    server.use(handlers.rotationBindingError(500, "internal", "Something went wrong."));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Update 3 values" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Something went wrong.");
+    expect(within(dialog).getByRole("button", { name: "Update 3 values" })).toBeEnabled();
+    expect(sent).toEqual([]);
+  });
+
+  it("stays open though a reload finds that nothing differs any more", async () => {
     server.use(
       handlers.appRegistration(detail({ bindings: [differs] })),
       handlers.rotationBinding(differs),
-      handlers.saveRotationBinding(differs, (r) => {
-        void r
-          .clone()
-          .json()
-          .then((body: { schedule?: unknown }) => sent.push(body));
-      }),
     );
     const { queryClient } = renderApp(
       `/o/contoso/app-registrations/${app.id}/bindings/${differs.id}`,
     );
     await userEvent.click(await screen.findByRole("button", { name: action }));
     const dialog = await form();
-    // Nothing differs now: its button goes from the page, and the dialog stays.
-    server.use(
-      handlers.rotationBinding({
-        ...differs,
-        ...bindingValues({ gracePeriodDays: 7 }, { gracePeriodDays: by(7) }),
-      }),
-    );
+    server.use(handlers.rotationBinding({ ...differs, ...bindingValues() }));
     await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "app-registrations"] });
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: action, hidden: true })).toBeNull();
     });
     expect(boxes(dialog)).toHaveLength(3);
-    await userEvent.click(within(dialog).getByRole("button", { name: "Update 3 values" }));
-    await waitFor(() => {
-      expect(sent.map((body) => body.schedule)).toEqual([
-        { ...builtin, headsUpOffsetDays: 60, rotationThresholdDays: 45 },
-      ]);
+  });
+
+  it("says that a Broken binding's repair, which its saved values stopped, goes on", async () => {
+    const { dialog } = await open({
+      ...differs,
+      ...bindingValues({ lifetimeDays: 30 }, {}),
+      invalidReason: "The rotation threshold must be shorter than the Lifetime.",
+      state: "broken",
+      brokenAt: days(-2),
+      lastAttemptAt: days(-1),
+      rotationQueued: true,
     });
+    expect(says(dialog)).toHaveTextContent(
+      /^It rotates straight away\. A rotation was asked for, and its saved values stopped it\.Its next client secret lasts 180 days\.$/,
+    );
   });
 
   it("opens from its row's menu, and gives focus back to it", async () => {

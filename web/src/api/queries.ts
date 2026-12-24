@@ -1618,6 +1618,21 @@ export async function setNote(
 
 // --- Rotation bindings --------------------------------------------------------
 
+/** Reads one Rotation binding from the API, as it is now. */
+export async function getRotationBinding(
+  orgSlug: string,
+  appRegistrationId: string,
+  bindingId: string,
+) {
+  return unwrap(
+    "Loading the Rotation binding",
+    await api.GET(
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
+      { params: { path: { orgSlug, appRegistrationId, bindingId } } },
+    ),
+  );
+}
+
 /** One Rotation binding, under its app registration's key, so what reloads that reloads it. */
 export const rotationBindingQuery = (
   orgSlug: string,
@@ -1626,14 +1641,7 @@ export const rotationBindingQuery = (
 ) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "app-registrations", appRegistrationId, "bindings", bindingId],
-    queryFn: async () =>
-      unwrap(
-        "Loading the Rotation binding",
-        await api.GET(
-          "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
-          { params: { path: { orgSlug, appRegistrationId, bindingId } } },
-        ),
-      ),
+    queryFn: () => getRotationBinding(orgSlug, appRegistrationId, bindingId),
   });
 
 /**

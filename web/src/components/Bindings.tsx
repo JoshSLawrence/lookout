@@ -20,6 +20,7 @@ import {
   deleteRotationBinding,
   forceCleanup,
   forceRotation,
+  getRotationBinding,
   orgQuery,
   repairRotationBinding,
   teamKeyVaultsQuery,
@@ -1394,8 +1395,8 @@ function UpdateToDefaultsForm({
   onDone,
 }: Omit<ActionProps, "onOpen" | "size"> & { policy: TenantPolicy }) {
   const reload = useReload(orgSlug);
-  // As the dialog opened, as in the form that edits it: what's saved is what
-  // it shows, though the page behind it may load a newer one.
+  // As the dialog opened: the values ticked are saved as it shows them,
+  // though the page behind it may load newer ones.
   const [b] = useState(current);
   const differing = differingValues(b);
   const [ticked, setTicked] = useState<ReadonlySet<ValueField>>(() => new Set(differing));
@@ -1404,17 +1405,22 @@ function UpdateToDefaultsForm({
   const compact = width !== 0 && width < UPDATE_COMPACT_WIDTH;
   const schedule = updatedSchedule(b, ticked);
   const save = useMutation({
-    mutationFn: () =>
-      updateRotationBinding(orgSlug, app.id, b.id, {
-        // The vault it's on, which leaves it there.
+    mutationFn: async () => {
+      // The API takes the whole binding. What isn't ticked is sent as it is
+      // now, so a change someone made since the dialog opened stays.
+      const fresh = await getRotationBinding(orgSlug, app.id, b.id);
+      return updateRotationBinding(orgSlug, app.id, b.id, {
         ...vaultRequest(
-          b.registeredVault ? { kind: "registered", id: b.registeredVault.id } : { kind: "uri" },
-          b.vaultUri,
+          fresh.registeredVault
+            ? { kind: "registered", id: fresh.registeredVault.id }
+            : { kind: "uri" },
+          fresh.vaultUri,
         ),
-        keyVaultSecretName: b.keyVaultSecretName,
-        schedule,
-        extraRecipients: b.extraRecipients,
-      }),
+        keyVaultSecretName: fresh.keyVaultSecretName,
+        schedule: updatedSchedule({ schedule: fresh.schedule, defaults: b.defaults }, ticked),
+        extraRecipients: fresh.extraRecipients,
+      });
+    },
     onSuccess: async (saved) => {
       const updated = plural(ticked.size, "value");
       await reload();

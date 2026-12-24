@@ -145,6 +145,31 @@ describe("whether it rotates", () => {
       ).toEqual({ when: "now" });
     });
 
+    it("repairs a Broken one once they no longer do, if that was asked for since it broke", () => {
+      const repair = {
+        ...stopped,
+        state: "broken" as const,
+        brokenAt: at(-2),
+        lastAttemptAt: at(-1),
+        rotationQueued: true,
+      };
+      // Not because of when its client secret, which is gone, expires.
+      expect(effects(repair, undefined, limit).rotates).toEqual({ when: "now" });
+      expect(effects({ ...repair, failingSince: at(-1) }, undefined, limit).rotates).toEqual({
+        when: "hourly",
+      });
+      for (const over of [
+        { rotationQueued: false },
+        // The request is from before it broke, so nothing has been tried since.
+        { lastAttemptAt: at(-3) },
+        { lastAttemptAt: null },
+      ]) {
+        expect(effects({ ...repair, ...over }, undefined, limit).rotates).toBeNull();
+      }
+      // Its Lifetime stays over the limit.
+      expect(effects(repair, ["gracePeriodDays"], limit).rotates).toBeNull();
+    });
+
     it("doesn't while it keeps a Lifetime the Entra tenant refuses", () => {
       expect(
         effects(stopped, ["rotationThresholdDays", "headsUpOffsetDays"], limit).rotates,
