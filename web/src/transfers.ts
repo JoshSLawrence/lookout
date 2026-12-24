@@ -1,9 +1,8 @@
-import type { RotationValue, TransferPreview } from "./api/client";
+import type { TransferPreview } from "./api/client";
 import { plural } from "./labels";
 
 // How the Transfer and Accept dialogs (components/Claims.tsx) word what a
-// transfer of an app registration to another Team moves, and where each
-// value comes from before and after (#408).
+// transfer of an app registration to another Team moves (#408).
 
 /**
  * What the Transfer dialog's opening sentence says moves: "Its 3 Rotation
@@ -20,16 +19,4 @@ export function transferredThings(
   return things.length === 0
     ? `Its Notes ${verb}`
     : `Its ${things.join(", ")} and its Notes ${verb}`;
-}
-
-/** Where a value comes from, naming the Team whose it is: "Payments Team default". */
-export function transferSource(v: RotationValue, team: string): string {
-  switch (v.source) {
-    case "team":
-      return `${team} Team default`;
-    case "binding":
-      return "this binding’s own";
-    default:
-      return "Organization default";
-  }
 }

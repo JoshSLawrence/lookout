@@ -936,13 +936,12 @@ export interface paths {
          *     admins; anyone else gets 403 `team_member_required`. The Team's own
          *     Lifetime, rotation threshold, heads-up offset, deletion-warning
          *     offset and Grace period, each null where it follows the Organization default, and in
-         *     `effective` what each of the Team's Rotation bindings uses unless it
-         *     sets its own: the value, whether it comes from the Organization or
-         *     the Team, and who Locks it. `locked` says which of its own values
-         *     the Team Locks: every one of its Rotation bindings uses a Locked
-         *     value, unless the Organization Locks it. A binding that sets nothing
-         *     of its own follows them live: changing a Team default changes the
-         *     bindings that follow it. `vault` is the Team's default Key Vault,
+         *     `effective` what a new Rotation binding of the Team starts with: the
+         *     value, whether it's the Organization's or the Team's, and who Locks
+         *     it. `locked` says which of its own values the Team Locks: a new
+         *     Rotation binding, or one whose value is changed, must use a Locked
+         *     value. A Rotation binding that exists keeps its values, whatever they
+         *     become. `vault` is the Team's default Key Vault,
          *     where a new Rotation binding of the Team starts, or null; with
          *     `vaultLocked`, every new or moved binding of the Team must use it. A
          *     Team that has never saved any is at `version` 0.
@@ -990,51 +989,14 @@ export interface paths {
          *     A binding already on another vault stays, and may be edited without
          *     moving.
          *
-         *     A Team Lock of one of the five values holds it for every one of the
-         *     Team's Rotation bindings, so Lookout keeps no binding's own value of
-         *     it: locking one
-         *     clears every override of it from the Team's bindings, which
-         *     `GET …/rotation-defaults/overrides` lists first. Their effective
-         *     values change to the Locked one. Otherwise saving clears nothing: a
-         *     Rotation binding's own values stay, and one that no longer meets the
-         *     rules has a null `effective` and an `invalidReason`, as when the
-         *     Organization defaults change.
+         *     Saving, a Lock included, changes no Rotation binding: one that exists
+         *     keeps its values.
          *
          *     A change is audited as `team.rotation_defaults_changed`, with the
-         *     old and new values, in the Team's Activity. A Lock that clears
-         *     overrides lists each in its `details.clearedOverrides`, with its old
-         *     value, and each app registration whose binding lost one gets an
-         *     `app_registration.overrides_cleared` entry with `lockedBy: team`,
-         *     which its Activity and the Team's show. Saving the same values again
-         *     records nothing.
+         *     old and new values, in the Team's Activity. Saving the same values
+         *     again records nothing.
          */
         put: operations["setTeamRotationDefaults"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List the overrides of a Team's defaults
-         * @description Team owners of the Team, and Organization admins; anyone else gets
-         *     403 `forbidden`. Every value the Team's Rotation bindings set for
-         *     themselves, one item per value, ordered by app registration. Locking
-         *     a Team default clears the overrides of it, so the Team's Defaults
-         *     tab lists those before saving. And in `bindingVaults`, how many of
-         *     the Team's bindings each vault has, for the tab to count those a
-         *     Lock of the default vault leaves where they are.
-         */
-        get: operations["listTeamRotationOverrides"];
-        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1305,21 +1267,24 @@ export interface paths {
          *     A sync interval outside 30 to 3600 seconds answers 400
          *     `invalid_sync_interval`.
          *
-         *     Lookout keeps no override of a Locked default, so locking one
-         *     clears every Rotation binding's override of it. It clears each Team's own value of it too, with the
-         *     Team's Lock of it. Their effective values don't change: a Locked
-         *     default is what they used already. `GET /defaults/overrides` lists
-         *     what a Lock would clear.
+         *     Saving changes no Rotation binding: one that exists keeps its values.
+         *     A new one, or one whose value is changed, must use a Locked value,
+         *     and a Lifetime within the longest. A Lock clears each Team's own
+         *     value of that default, with the Team's Lock of it, and a lower
+         *     longest Lifetime lowers each Team's own Lifetime that's over it.
+         *     `GET /defaults/overrides` lists the Teams' own values, to say which
+         *     before saving. If a Team's other values then don't fit its lower
+         *     Lifetime, a new Rotation binding of the Team needs a value changed
+         *     until someone changes the Team's.
          *
-         *     Every change is audited, with the old and new defaults. A Lock that
-         *     clears overrides lists each in the entry's
-         *     `details.clearedOverrides`, with its old value, so it can be set
-         *     again after unlocking; each app registration whose overrides it
-         *     cleared gets an `app_registration.overrides_cleared` entry too,
-         *     which its Activity and its Team's show. Team values it cleared are
-         *     listed in `details.clearedTeamDefaults`, and each Team whose values
-         *     it cleared gets a `team.rotation_defaults_cleared` entry, which its
-         *     Activity shows. Saving the same defaults again records nothing.
+         *     Every change is audited, with the old and new defaults. Team values
+         *     it cleared are listed in `details.clearedTeamDefaults`, and Lifetimes
+         *     it lowered in `details.loweredTeamDefaults`, each with its old value.
+         *     Each Team whose values it cleared gets a
+         *     `team.rotation_defaults_cleared` entry, and each whose Lifetime it
+         *     lowered a `team.rotation_defaults_changed` one, with `reason`
+         *     `longest_lifetime_lowered`, which its Activity shows. Saving the same
+         *     defaults again records nothing.
          */
         put: operations["setOrganizationDefaults"];
         post?: never;
@@ -1337,14 +1302,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the overrides of the Organization defaults
-         * @description Organization admins only. Every value the Organization's Rotation
-         *     bindings set for themselves instead of taking the Organization
-         *     default, one item per value, ordered by
-         *     app registration, and in `teamDefaults` every value its Teams set
-         *     for their Rotation bindings, by Team. Locking a default clears the
-         *     overrides of it, and the Teams' values of it, so the Defaults page
-         *     lists those before saving.
+         * List the Teams' own defaults
+         * @description Organization admins only. Every value the Organization's Teams set
+         *     for their new Rotation bindings instead of taking the Organization
+         *     default, one item per value, by Team. Locking a default clears the
+         *     Teams' values of it, and lowering the longest Lifetime lowers those
+         *     over it, so the Defaults page lists those before saving.
          */
         get: operations["listRotationOverrides"];
         put?: never;
@@ -2985,19 +2948,17 @@ export interface paths {
         /**
          * Preview transferring an app registration to another Team
          * @description What transferring the app registration to the Team `teamId` would
-         *     do, as of now: the Rotation bindings that move with it, each value
-         *     of theirs that changes under the receiving Team's defaults, the
-         *     exemptions that move, and the bindings that stop the transfer
-         *     because their values wouldn't resolve under the receiving Team's
-         *     defaults (`blocked`). A Team owner of the claiming Team, or an
+         *     do, as of now: the Rotation bindings that move with it, which keep
+         *     their values whatever the receiving Team's defaults are, and the
+         *     exemptions that move. A Team owner of the claiming Team, or an
          *     Organization admin, can ask; anyone else answers 403.
          *
          *     `immediate` says whether you may transfer it at once: you can
          *     manage the receiving Team too. If you can't, confirming sends a
          *     Transfer request instead, and the preview is as its sender sees it
-         *     (`settingsShown` false): the bindings that would move, but not what
-         *     the receiving Team's defaults, Locks and vault sharing do to them,
-         *     which the receiving Team sees when it accepts. Confirm with
+         *     (`settingsShown` false): the bindings that would move, but not
+         *     whether their vaults are shared with the receiving Team, which that
+         *     Team sees when it accepts. Confirm with
          *     `fingerprint`.
          *
          *     An app registration that isn't claimed, is deleted in Entra, or has
@@ -3042,12 +3003,10 @@ export interface paths {
          *     registration can't be transferred another way: 409
          *     `transfer_pending`.
          *
-         *     From the transfer on, the bindings use the receiving Team's
-         *     defaults: a binding's own value of one the receiving Team Locks is
-         *     cleared. `fingerprint` is the preview's: if what the transfer does
-         *     changed since, it answers 409 `transfer_changed`, and if a binding's
-         *     values wouldn't resolve under the receiving Team's defaults, 409
-         *     `transfer_blocked`. A rotation in progress finishes, and so does a
+         *     The bindings keep their values: the receiving Team's defaults and
+         *     Locks apply to new bindings, and to a value someone changes.
+         *     `fingerprint` is the preview's: if what the transfer does changed
+         *     since, it answers 409 `transfer_changed`. A rotation in progress finishes, and so does a
          *     Clean up expired, whose audit entries go to the Team that claims it
          *     when they're recorded.
          *     Each Team's Team owners are emailed when it transfers.
@@ -3142,10 +3101,15 @@ export interface paths {
          *     a suffix the deployment allows for sovereign clouds; Lookout calls
          *     nothing else. A vault and Key Vault secret name pair can be used by
          *     one binding in the Organization, and a client secret can belong to
-         *     one binding. The overrides must resolve against the Organization
-         *     defaults and the Entra tenant's passwordLifetime policy, as for
-         *     `PUT /defaults`, and a Locked default can't be overridden (422
-         *     `locked`).
+         *     one binding.
+         *
+         *     `schedule` is the binding's Rotation schedule: all five values, which
+         *     it keeps until someone changes them, whatever its Team's or the
+         *     Organization's defaults become. They must fit together, as for `PUT
+         *     /defaults`. Each Locked default must be used (422 `locked`), and the
+         *     Lifetime be no longer than the longest the Organization allows
+         *     (`lifetime_not_allowed`) or the Entra tenant's `passwordLifetime`
+         *     policy (`lifetime_policy_cap`).
          *
          *     Before creating it, Lookout pre-checks the vault with a real
          *     data-plane call through the connection it's reached with, and
@@ -3224,7 +3188,10 @@ export interface paths {
         /**
          * Edit a Rotation binding
          * @description Replaces a Rotation binding's settings, under the same rules as
-         *     creating one. Team owners of the claiming Team, and Organization
+         *     creating one, except that a Lock, the longest Lifetime and the Entra
+         *     tenant's policy hold only for a value of `schedule` that this
+         *     changes: a binding keeps a value saved before one of them came to
+         *     forbid it. The five values must always fit together. Team owners of the claiming Team, and Organization
          *     admins, can.
          *
          *     A new vault or Key Vault secret name moves the binding: it's
@@ -3538,9 +3505,8 @@ export interface paths {
          * Preview accepting a Transfer request
          * @description What accepting the pending Transfer request would do, as of now,
          *     as `GET .../transfer-preview` shows it to someone who can manage
-         *     both Teams: every value of each Rotation binding that changes under
-         *     the receiving Team's defaults, its vault sharing, and the bindings
-         *     that stop the transfer (`blocked`). Accept with `fingerprint`. A
+         *     both Teams, with whether each Rotation binding's vault is shared with
+         *     the receiving Team. Accept with `fingerprint`. A
          *     Team owner of the receiving Team, or an Organization admin, can ask;
          *     anyone else who sees the request answers 403. One that's no longer
          *     pending answers 409.
@@ -3568,9 +3534,7 @@ export interface paths {
          * @description Transfers the app registration to the receiving Team exactly as a
          *     transfer at once does, with the preview worked out again now:
          *     `fingerprint` is the one `GET .../preview` gave. If what it does
-         *     changed since, it answers 409 `transfer_changed`; if a binding's
-         *     values wouldn't resolve under the receiving Team's defaults, 409
-         *     `transfer_blocked`. Each Team's Team owners are emailed. A Team
+         *     changed since, it answers 409 `transfer_changed`. Each Team's Team owners are emailed. A Team
          *     owner of the receiving Team, or an Organization admin, can; anyone
          *     else who sees the request answers 403. One that's no longer pending
          *     answers 409.
@@ -4677,8 +4641,10 @@ export interface components {
          *     longest Lifetime allowed is over an Entra tenant's passwordLifetime
          *     policy) to Organization defaults only. `lifetime_not_allowed` (a
          *     Lifetime longer than the Organization allows) applies to Rotation bindings and
-         *     Team defaults, and `locked` (an override of a Locked Organization
-         *     default, or of a Locked Team default) to Rotation bindings.
+         *     Team defaults, and `locked` (a value other than the one the
+         *     Organization or the Team Locks) to Rotation bindings. A Rotation
+         *     binding keeps a value that breaks one of those three until someone
+         *     changes it.
          *     `lock_needs_value` (a Team Locks a value it doesn't set) applies to
          *     Team defaults only.
          * @enum {string}
@@ -5152,9 +5118,10 @@ export interface components {
         };
         /**
          * @description An Organization's defaults for rotation and notification timing.
-         *     Each applies when neither a Team nor a Rotation binding sets its
-         *     own. A Locked one can't be overridden: every Rotation binding uses
-         *     it. The
+         *     Each is what a new Rotation binding starts with, unless its Team sets
+         *     its own; one that exists keeps its values. A new Rotation binding, or
+         *     one whose value is changed, must use a Locked one, and no Team sets
+         *     its own. The
          *     Expiry warning offsets apply to the whole Organization, so nothing
          *     overrides them. The rotation threshold is how many days before a managed client
          *     secret expires its replacement is created; the Heads-up and the
@@ -5190,8 +5157,8 @@ export interface components {
             listSyncIntervalSeconds: number;
         };
         /**
-         * @description How long a new client secret stays valid. Locked, every Rotation
-         *     binding uses `days`. Unlocked, a Team or a Rotation binding may
+         * @description How long a new client secret stays valid. Locked, a new Rotation
+         *     binding, or one whose Lifetime is changed, must use `days`. Unlocked, a Team or a Rotation binding may
          *     choose its own, up to `maxDays`.
          * @example {
          *       "days": 180,
@@ -5889,8 +5856,9 @@ export interface components {
             rotationQueued: boolean;
             /** @description The rotation of it that's in progress, scheduled or forced. Null if none is. */
             rotation: components["schemas"]["RotationInProgress"] | null;
-            /** @description The values it rotates with now. Null if they no longer resolve. */
-            effective: components["schemas"]["EffectiveValues"] | null;
+            schedule: components["schemas"]["RotationSchedule"];
+            /** @description Why it can't rotate with its `schedule`, as a Rotation binding says it, or null if it can. */
+            invalidReason: string | null;
             /** @description Its current client secret, the one the binding manages now. */
             currentClientSecret: components["schemas"]["ManagedClientSecret"] | null;
             /** @description Whether it's on the Registered vault. If not, it writes to the same vault URI as an unregistered vault, and keeps the connection it has. */
@@ -6527,19 +6495,6 @@ export interface components {
             vaultUri: string;
             keyVaultSecretName: string;
         };
-        /**
-         * @description One of a Rotation binding's values that a transfer changes: as it is
-         *     now, under the claiming Team, and as it will be, under the receiving
-         *     Team's defaults.
-         */
-        TransferValueChange: {
-            /** @enum {string} */
-            value: "lifetime" | "rotation_threshold" | "heads_up_offset" | "deletion_warning_offset" | "grace_period";
-            from: components["schemas"]["RotationValue"];
-            to: components["schemas"]["RotationValue"];
-            /** @description Whether the binding's own value is cleared, because the receiving Team Locks it. */
-            ownValueCleared: boolean;
-        };
         /** @description A Rotation binding that moves with its app registration. */
         TransferBinding: {
             /** Format: uuid */
@@ -6556,14 +6511,6 @@ export interface components {
              *     create another there.
              */
             vaultShared: boolean | null;
-            /** @description Each value that changes, in the order Lifetime, rotation threshold, heads-up offset, deletion-warning offset, Grace period. Empty if none does. */
-            changes: components["schemas"]["TransferValueChange"][];
-        };
-        /** @description A Rotation binding whose values wouldn't resolve under the receiving Team's defaults, and why. */
-        TransferBlockedBinding: {
-            /** Format: uuid */
-            bindingId: string;
-            message: string;
         };
         TransferPreview: {
             fromTeam: components["schemas"]["TeamName"];
@@ -6575,12 +6522,11 @@ export interface components {
              */
             immediate: boolean;
             /**
-             * @description Whether it shows what the receiving Team's defaults, Locks and
-             *     vault sharing do to each binding. False for someone who would
-             *     send a Transfer request, as they can't manage the receiving
-             *     Team: each binding's `changes` is then empty, `vaultShared`
-             *     null, and `blocked` empty, and the receiving Team sees them
-             *     when it accepts.
+             * @description Whether it shows if each binding's Registered vault is shared
+             *     with the receiving Team. False for someone who would send a
+             *     Transfer request, as they can't manage the receiving Team: each
+             *     binding's `vaultShared` is then null, and the receiving Team sees
+             *     it when it accepts.
              */
             settingsShown: boolean;
             /** @description What the transfer is confirmed with, so it does what this preview says. */
@@ -6588,8 +6534,6 @@ export interface components {
             /** @description How many exemptions move, the app registration's own and its client secrets'. */
             exemptions: number;
             bindings: components["schemas"]["TransferBinding"][];
-            /** @description The bindings that stop the transfer. It can go ahead only when this is empty. */
-            blocked: components["schemas"]["TransferBlockedBinding"][];
         };
         TransferAppRegistrationRequest: {
             /**
@@ -6677,11 +6621,10 @@ export interface components {
         /** @description Extra addresses that hear about the binding's events, besides the claiming Team's members. */
         ExtraRecipients: string[];
         RotationOverrides: {
-            overrides: components["schemas"]["RotationOverride"][];
-            /** @description Every value the Organization's Teams set for their Rotation bindings, one item per value, by Team name. */
+            /** @description Every value the Organization's Teams set for their new Rotation bindings, one item per value, by Team name. */
             teamDefaults: components["schemas"]["TeamDefaultOverride"][];
         };
-        /** @description One value a Team sets for its Rotation bindings instead of taking the Organization default. */
+        /** @description One value a Team sets for its new Rotation bindings instead of taking the Organization default. */
         TeamDefaultOverride: {
             /** Format: uuid */
             teamId: string;
@@ -6696,72 +6639,46 @@ export interface components {
             /** @description Whether the Team Locks it. */
             locked: boolean;
         };
-        /** @description One value a Rotation binding sets for itself. */
-        RotationOverride: {
-            /**
-             * @description What keeps it: a Rotation binding. App registration defaults,
-             *     which kept them too, were retired; the audit log's older entries
-             *     still name some, as `app_registration_default`.
-             * @enum {string}
-             */
-            kind: "rotation_binding";
-            /**
-             * Format: uuid
-             * @description The Rotation binding's ID.
-             */
-            id: string;
-            /** Format: uuid */
-            appRegistrationId: string;
-            /** @description The app registration's display name. */
-            appRegistration: string;
-            /** @description The Rotation binding's Key Vault secret name. */
-            keyVaultSecretName: string | null;
-            /**
-             * @description The Rotation binding's vault. A Key Vault secret's name is unique
-             *     only within its vault, so the vault names the binding with it.
-             */
-            vaultUri: string;
-            /**
-             * @description The Registered vault it writes to, which names it before its Key
-             *     Vault secret's name, or null for an unregistered vault. Only Team
-             *     owners of its Team and Organization admins list overrides, and
-             *     they may see it.
-             */
-            registeredVault: components["schemas"]["BindingRegisteredVault"] | null;
-            /**
-             * @description The value's field in `BindingOverrides`.
-             * @enum {string}
-             */
-            field: "lifetimeDays" | "rotationThresholdDays" | "headsUpOffsetDays" | "deletionWarningOffsetDays" | "gracePeriodDays";
-            days: number;
-        };
         /**
-         * @description The values a Rotation binding sets for itself, in days. Null or missing takes the default of the Team
-         *     that claims the app registration, or where it sets none, the
-         *     Organization default. A Locked value, the Organization's or the
-         *     Team's, can't be overridden: a value that differs from it answers
-         *     422 `locked`, and one equal to it is accepted but not kept, so a
-         *     Locked value never comes back here.
+         * @description A Rotation binding's five values, in days. They're its own: they
+         *     change only when someone changes them on the binding.
          */
-        BindingOverrides: {
-            /** @description The Lifetime, no longer than the Organization allows (`lifetime.maxDays` of its defaults). */
-            lifetimeDays?: number | null;
-            rotationThresholdDays?: number | null;
-            headsUpOffsetDays?: number | null;
-            deletionWarningOffsetDays?: number | null;
-            /** @description The Grace period, in days after expiry. */
-            gracePeriodDays?: number | null;
-        };
-        /** @description A Rotation binding's values once its overrides are resolved against its Team's defaults and the Organization defaults. */
-        EffectiveValues: {
+        RotationSchedule: {
+            /** @description The Lifetime of each client secret it creates. */
             lifetimeDays: number;
+            /** @description How many days before its current client secret expires it rotates. */
             rotationThresholdDays: number;
+            /** @description How many days before its current client secret expires the Heads-up goes out. */
             headsUpOffsetDays: number;
+            /** @description How many days before a superseded client secret expires the Deletion warning goes out. */
             deletionWarningOffsetDays: number;
+            /** @description The Grace period, in days after a superseded client secret expires. */
             gracePeriodDays: number;
         };
         /**
-         * @description A Team's own values for its Rotation bindings, in days. Null or
+         * @description What a new Rotation binding of the same Team would start with now.
+         *     It says nothing about the binding, which keeps its `schedule`.
+         */
+        BindingDefaults: {
+            lifetimeDays: components["schemas"]["BindingDefault"];
+            rotationThresholdDays: components["schemas"]["BindingDefault"];
+            headsUpOffsetDays: components["schemas"]["BindingDefault"];
+            deletionWarningOffsetDays: components["schemas"]["BindingDefault"];
+            gracePeriodDays: components["schemas"]["BindingDefault"];
+            /** @description The longest Lifetime a new Rotation binding may choose, while the Lifetime isn't Locked. */
+            maxLifetimeDays: number;
+        };
+        /** @description One of the values a new Rotation binding would start with, in days. */
+        BindingDefault: {
+            days: number;
+            /**
+             * @description Who Locks it, so that a new Rotation binding, or one whose value is changed, must use it, or null if nobody does.
+             * @enum {string|null}
+             */
+            lockedBy: "organization" | "team" | null;
+        };
+        /**
+         * @description A Team's own values for its new Rotation bindings, in days. Null or
          *     missing follows the Organization default.
          */
         TeamDefaultValues: {
@@ -6774,8 +6691,8 @@ export interface components {
             gracePeriodDays?: number | null;
         };
         /**
-         * @description Which of its own values a Team Locks. A Locked value is what every
-         *     Rotation binding of the Team uses, unless the Organization Locks it.
+         * @description Which of its own values a Team Locks. A new Rotation binding of the
+         *     Team, or one whose value is changed, must use a Locked value.
          */
         TeamDefaultLocks: {
             lifetimeDays: boolean;
@@ -6783,21 +6700,6 @@ export interface components {
             headsUpOffsetDays: boolean;
             deletionWarningOffsetDays: boolean;
             gracePeriodDays: boolean;
-        };
-        TeamRotationOverrides: {
-            /** @description Every value the Team's Rotation bindings set for themselves, one item per value. */
-            overrides: components["schemas"]["RotationOverride"][];
-            /** @description The vaults the Team's Rotation bindings are on, each with how many, most first. */
-            bindingVaults: components["schemas"]["TeamBindingVault"][];
-        };
-        TeamBindingVault: {
-            /**
-             * Format: uuid
-             * @description The Registered vault, or null for an unregistered one.
-             */
-            registeredVaultId: string | null;
-            vaultUri: string;
-            bindings: number;
         };
         /**
          * @description A Team's default Key Vault: a Registered vault shared with it, or an
@@ -6830,10 +6732,9 @@ export interface components {
             version: number;
         };
         /**
-         * @description A Team's defaults for its Rotation bindings: what each of its
-         *     bindings uses unless it sets its own. They're a layer between the
-         *     Organization defaults and each binding's own values, which every
-         *     binding that sets none follows live.
+         * @description A Team's defaults for its Rotation bindings: what a new one starts
+         *     with, over the Organization defaults. One that exists keeps its
+         *     values.
          */
         TeamRotationDefaults: {
             /** Format: uuid */
@@ -6858,8 +6759,8 @@ export interface components {
             canManage: boolean;
         };
         /**
-         * @description Each of a Rotation binding's five values, or what a Team's bindings
-         *     use unless they set their own, with where it comes from.
+         * @description The five values a new Rotation binding of a Team starts with, and
+         *     whose default each is.
          */
         RotationValues: {
             lifetimeDays: components["schemas"]["RotationValue"];
@@ -6869,23 +6770,21 @@ export interface components {
             gracePeriodDays: components["schemas"]["RotationValue"];
         };
         /**
-         * @description One of a Rotation binding's values, in days, and where it comes
-         *     from: the first that applies of a Locked Organization default, a
-         *     Locked Team default, the binding's own value, the Team default and
-         *     the Organization default.
+         * @description One of the values a new Rotation binding of a Team starts with, in
+         *     days, and whose default it is: the Team's own, unless it sets none or
+         *     the Organization Locks its default, when it's the Organization's.
          */
         RotationValue: {
             days: number;
             /**
              * @description `organization`: the Organization default, or Lookout's built-in
              *     one for an Organization that never saved its own. `team`: the
-             *     default of the Team that claims the app registration.
-             *     `binding`: the binding's own value.
+             *     Team's own.
              * @enum {string}
              */
-            source: "organization" | "team" | "binding";
+            source: "organization" | "team";
             /**
-             * @description Who Locks the value, so that nothing below can set another, or null if nobody does.
+             * @description Who Locks the value, or null if nobody does.
              * @enum {string|null}
              */
             lockedBy: "organization" | "team" | null;
@@ -6931,7 +6830,7 @@ export interface components {
             /**
              * Format: date-time
              * @description When Lookout deletes a superseded client secret from Entra: when
-             *     it expires, plus the Grace period in force now, so it moves if
+             *     it expires, plus the binding's Grace period, so it moves if
              *     that changes. Null for the current client secret, and for one
              *     with no expiry, which is never cleaned up on schedule.
              */
@@ -6975,12 +6874,14 @@ export interface components {
             registeredVault: components["schemas"]["BindingRegisteredVault"] | null;
             vaultUri: string;
             keyVaultSecretName: string;
-            overrides: components["schemas"]["BindingOverrides"];
-            /** @description The values it rotates with now. Null if they no longer resolve, as `invalidReason` explains. */
-            effective: components["schemas"]["EffectiveValues"] | null;
-            /** @description Why its values no longer meet its Team's defaults, the Organization defaults or the Entra tenant's policy, if they don't. */
+            schedule: components["schemas"]["RotationSchedule"];
+            defaults: components["schemas"]["BindingDefaults"];
+            /**
+             * @description Why it can't rotate with its `schedule`, if it can't: the values
+             *     are out of order, or the Lifetime is over the Entra tenant's
+             *     limit. No Lock and no longest Lifetime stops a rotation.
+             */
             invalidReason: string | null;
-            sources: components["schemas"]["RotationValues"];
             /** @description Its extra addresses, which get every email about it. */
             extraRecipients: string[];
             /**
@@ -7150,7 +7051,7 @@ export interface components {
             registeredVaultId?: components["schemas"]["BindingVaultId"];
             vaultUri?: components["schemas"]["VaultUri"];
             keyVaultSecretName: components["schemas"]["KeyVaultSecretName"];
-            overrides?: components["schemas"]["BindingOverrides"];
+            schedule: components["schemas"]["RotationSchedule"];
             extraRecipients?: components["schemas"]["ExtraRecipients"];
             note?: components["schemas"]["NoteBody"];
             /**
@@ -7575,7 +7476,7 @@ export interface components {
             registeredVaultId?: components["schemas"]["BindingVaultId"];
             vaultUri?: components["schemas"]["VaultUri"];
             keyVaultSecretName: components["schemas"]["KeyVaultSecretName"];
-            overrides?: components["schemas"]["BindingOverrides"];
+            schedule: components["schemas"]["RotationSchedule"];
             extraRecipients?: components["schemas"]["ExtraRecipients"];
             overwriteExisting?: components["schemas"]["OverwriteExisting"];
         };
@@ -9383,34 +9284,6 @@ export interface operations {
             422: components["responses"]["ValidationFailed"];
         };
     };
-    listTeamRotationOverrides: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The Organization's slug. */
-                orgSlug: components["parameters"]["OrgSlug"];
-                teamId: components["parameters"]["TeamId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The overrides. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TeamRotationOverrides"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
     listMyTeamEmail: {
         parameters: {
             query?: never;
@@ -9813,7 +9686,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The overrides. */
+            /** @description The Teams' own defaults. */
             200: {
                 headers: {
                     [name: string]: unknown;

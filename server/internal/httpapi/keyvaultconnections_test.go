@@ -1374,7 +1374,7 @@ func TestKeyVaultConnectionForUnregisteredVaults(t *testing.T) {
 	// doesn't have it.
 	o.setConnection(entraRef(o.contoso))
 	n = len(h.keyVault.Calls())
-	wantStatus(t, o.putHR(o.blake, hr, api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: "hr", Overrides: &api.BindingOverrides{LifetimeDays: new(90)}}), http.StatusOK)
+	wantStatus(t, o.putHR(o.blake, hr, api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: "hr", Schedule: days{Lifetime: new(90)}.in(hr.Schedule)}), http.StatusOK)
 	o.wantRecordedWriter("edited", hr.Id, &c.Id)
 	if err := o.rotateNow(hr.Id); err != nil {
 		t.Fatal(err)
@@ -1395,7 +1395,7 @@ func TestKeyVaultConnectionForUnregisteredVaults(t *testing.T) {
 	// Moved onto a Registered vault, it records none either way.
 	o.setConnection(keyVaultRef(c.Id))
 	v := o.registerOn("Third", thirdVault, entraRef(o.contoso))
-	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(orders.Id, other.Id), api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: "orders"}), http.StatusOK)
+	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(orders.Id, other.Id), api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: "orders", Schedule: other.Schedule}), http.StatusOK)
 	o.wantRecordedWriter("on a Registered vault", other.Id, nil)
 }
 
@@ -2124,7 +2124,7 @@ func TestKeyVaultConnectionIsForAdmins(t *testing.T) {
 	b := decode[api.RotationBinding](t, res)
 	o.mustRotate()
 	v := o.registerOn("Payments production", otherVault, keyVaultRef(c.Id))
-	moved := h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: "orders"})
+	moved := h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: "orders", Schedule: b.Schedule})
 	wantStatus(t, moved, http.StatusOK)
 	o.mustRotate()
 	seen := map[string]*response{"created": res, "moved": moved}
@@ -2139,7 +2139,7 @@ func TestKeyVaultConnectionIsForAdmins(t *testing.T) {
 		for _, p := range []azure.KeyVaultProblem{azure.KeyVaultForbidden, azure.KeyVaultWrongTenant, azure.KeyVaultConnection} {
 			h.keyVault.FailVault(vaultURI(t, tc.uri).Name, p)
 			req := tc.req
-			req.KeyVaultSecretName = "orders-again"
+			req.KeyVaultSecretName, req.Schedule = "orders-again", b.Schedule
 			res := h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), req)
 			wantStatus(t, res, http.StatusBadGateway)
 			if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "sk an Organization admin") || (p == azure.KeyVaultConnection && !strings.Contains(msg, "Ask an Organization admin to test that connection.")) {

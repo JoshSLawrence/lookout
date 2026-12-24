@@ -998,7 +998,7 @@ describe("Organization time zone", () => {
       handlers.setOrgTimeZone((b) => sent.push(b)),
       // The rest of the Defaults page.
       handlers.orphanHandling("delete"),
-      handlers.rotationOverrides(),
+      handlers.teamDefaultOverrides(),
     );
     renderApp("/o/contoso/defaults");
     // It saves with the defaults, from the page's one save bar.

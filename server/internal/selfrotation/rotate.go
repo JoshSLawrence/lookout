@@ -1012,7 +1012,10 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 				return fmt.Errorf("read the interrupted rotation's attempt: %w", err)
 			}
 		}
-		eff, err := rotationpolicy.Resolve(d, rotationpolicy.Overrides{}, tenantPolicy(*t.writer))
+		// Always the Organization defaults as they are now, as a new Rotation
+		// binding of a Team that sets none would start with.
+		schedule := d.Schedule()
+		err = rotationpolicy.ValidateSchedule(d, rotationpolicy.TeamDefaults{}, schedule, nil, tenantPolicy(*t.writer))
 		params := dbq.TakeSelfRotationLeaseParams{ID: row.ID, Lease: &lease}
 		if err != nil {
 			policyErr = err
@@ -1023,7 +1026,7 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 			try = &orphans.Attempt{
 				ID:          id,
 				DisplayName: orphans.DisplayName("Lookout: self-rotation "+now.Format(time.DateOnly), id),
-				End:         now.AddDate(0, 0, eff.LifetimeDays).Truncate(time.Second),
+				End:         now.AddDate(0, 0, schedule.LifetimeDays).Truncate(time.Second),
 			}
 			params.AttemptName, params.AttemptEnd = &try.DisplayName, &try.End
 		}

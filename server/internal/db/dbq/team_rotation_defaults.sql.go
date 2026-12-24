@@ -88,53 +88,6 @@ func (q *Queries) ClearTeamDefaultVault(ctx context.Context, arg ClearTeamDefaul
 	return result.RowsAffected(), nil
 }
 
-const clearTeamLockedBindingOverrides = `-- name: ClearTeamLockedBindingOverrides :execrows
-UPDATE rotation_bindings b SET
-    lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE b.lifetime_days END,
-    rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE b.rotation_threshold_days END,
-    heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE b.heads_up_offset_days END,
-    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE b.deletion_warning_offset_days END,
-    grace_period_days = CASE WHEN $5::boolean THEN NULL ELSE b.grace_period_days END
-FROM claims c
-WHERE c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
-  AND b.organization_id = $6 AND c.team_id = $7
-  AND (($1::boolean AND b.lifetime_days IS NOT NULL)
-    OR ($2::boolean AND b.rotation_threshold_days IS NOT NULL)
-    OR ($3::boolean AND b.heads_up_offset_days IS NOT NULL)
-    OR ($4::boolean AND b.deletion_warning_offset_days IS NOT NULL)
-    OR ($5::boolean AND b.grace_period_days IS NOT NULL))
-`
-
-type ClearTeamLockedBindingOverridesParams struct {
-	LifetimeLocked              bool
-	RotationThresholdLocked     bool
-	HeadsUpOffsetLocked         bool
-	DeletionWarningOffsetLocked bool
-	GracePeriodLocked           bool
-	OrganizationID              uuid.UUID
-	TeamID                      uuid.UUID
-}
-
-// Clears the overrides of the values a Team Locks from the Rotation
-// bindings of its claimed app registrations, as ClearLockedBindingOverrides
-// does for the Organization's Locks: a Locked value is what every binding
-// of the Team uses, so Lookout keeps no override of one.
-func (q *Queries) ClearTeamLockedBindingOverrides(ctx context.Context, arg ClearTeamLockedBindingOverridesParams) (int64, error) {
-	result, err := q.db.Exec(ctx, clearTeamLockedBindingOverrides,
-		arg.LifetimeLocked,
-		arg.RotationThresholdLocked,
-		arg.HeadsUpOffsetLocked,
-		arg.DeletionWarningOffsetLocked,
-		arg.GracePeriodLocked,
-		arg.OrganizationID,
-		arg.TeamID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const getTeamRotationDefaults = `-- name: GetTeamRotationDefaults :one
 
 SELECT r.team_id, r.organization_id, r.lifetime_days, r.lifetime_locked, r.rotation_threshold_days, r.rotation_threshold_locked, r.heads_up_offset_days, r.heads_up_offset_locked, r.deletion_warning_offset_days, r.deletion_warning_offset_locked, r.registered_vault_id, r.vault_uri, r.vault_locked, r.version, r.updated_by, r.updated_at, r.grace_period_days, r.grace_period_locked, tm.name AS team_name, a.display_name AS updated_by_name,
@@ -340,120 +293,6 @@ func (q *Queries) ListRegisteredVaultTeamDefaults(ctx context.Context, arg ListR
 	return items, nil
 }
 
-const listTeamBindingOverrides = `-- name: ListTeamBindingOverrides :many
-SELECT b.id, b.app_registration_id, a.display_name AS app_registration_name, a.entra_tenant_id,
-    b.key_vault_secret_name::text AS key_vault_secret_name, f.field::text AS field, f.days::integer AS days,
-    b.vault_uri, b.registered_vault_id, v.name AS registered_vault_name
-FROM rotation_bindings b
-JOIN app_registration_view a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
-LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
-CROSS JOIN LATERAL (VALUES
-    ('lifetimeDays', b.lifetime_days),
-    ('rotationThresholdDays', b.rotation_threshold_days),
-    ('headsUpOffsetDays', b.heads_up_offset_days),
-    ('deletionWarningOffsetDays', b.deletion_warning_offset_days),
-    ('gracePeriodDays', b.grace_period_days)
-) f (field, days)
-WHERE b.organization_id = $1 AND a.team_id = $2 AND f.days IS NOT NULL
-ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name,
-    array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays', 'gracePeriodDays'], field)
-`
-
-type ListTeamBindingOverridesParams struct {
-	OrganizationID uuid.UUID
-	TeamID         *uuid.UUID
-}
-
-type ListTeamBindingOverridesRow struct {
-	ID                  uuid.UUID
-	AppRegistrationID   uuid.UUID
-	AppRegistrationName string
-	EntraTenantID       uuid.UUID
-	KeyVaultSecretName  string
-	Field               string
-	Days                int32
-	VaultUri            string
-	RegisteredVaultID   *uuid.UUID
-	RegisteredVaultName *string
-}
-
-// Every value the Rotation bindings of a Team's claimed app registrations
-// set for themselves, one row per value: what a Team Lock would clear. In
-// the order of ListRotationOverrides, with each binding's vault as it gives it.
-func (q *Queries) ListTeamBindingOverrides(ctx context.Context, arg ListTeamBindingOverridesParams) ([]ListTeamBindingOverridesRow, error) {
-	rows, err := q.db.Query(ctx, listTeamBindingOverrides, arg.OrganizationID, arg.TeamID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListTeamBindingOverridesRow
-	for rows.Next() {
-		var i ListTeamBindingOverridesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.AppRegistrationID,
-			&i.AppRegistrationName,
-			&i.EntraTenantID,
-			&i.KeyVaultSecretName,
-			&i.Field,
-			&i.Days,
-			&i.VaultUri,
-			&i.RegisteredVaultID,
-			&i.RegisteredVaultName,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listTeamBindingVaults = `-- name: ListTeamBindingVaults :many
-SELECT b.registered_vault_id, b.vault_uri, count(*)::integer AS bindings
-FROM rotation_bindings b
-JOIN claims c ON c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
-WHERE b.organization_id = $1 AND c.team_id = $2
-GROUP BY b.registered_vault_id, b.vault_uri
-ORDER BY count(*) DESC, b.vault_uri
-`
-
-type ListTeamBindingVaultsParams struct {
-	OrganizationID uuid.UUID
-	TeamID         uuid.UUID
-}
-
-type ListTeamBindingVaultsRow struct {
-	RegisteredVaultID *uuid.UUID
-	VaultUri          string
-	Bindings          int32
-}
-
-// The vaults the Rotation bindings of a Team's claimed app registrations
-// are on, each with how many: what a Lock of its default Key Vault leaves
-// where they are.
-func (q *Queries) ListTeamBindingVaults(ctx context.Context, arg ListTeamBindingVaultsParams) ([]ListTeamBindingVaultsRow, error) {
-	rows, err := q.db.Query(ctx, listTeamBindingVaults, arg.OrganizationID, arg.TeamID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListTeamBindingVaultsRow
-	for rows.Next() {
-		var i ListTeamBindingVaultsRow
-		if err := rows.Scan(&i.RegisteredVaultID, &i.VaultUri, &i.Bindings); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listTeamDefaultValues = `-- name: ListTeamDefaultValues :many
 SELECT r.team_id, tm.name AS team_name, f.field::text AS field, f.days::integer AS days, f.locked::boolean AS locked
 FROM team_rotation_defaults r
@@ -477,10 +316,10 @@ type ListTeamDefaultValuesRow struct {
 	Locked   bool
 }
 
-// Every value the Organization's Teams set for their Rotation bindings, one
-// row per value, and whether the Team Locks it: what locking an
-// Organization default would clear. By Team name, then in the order of
-// BindingOverrides.
+// Every value the Organization's Teams set for their new Rotation bindings,
+// one row per value, and whether the Team Locks it: what locking an
+// Organization default would clear, and what lowering the longest Lifetime
+// would lower. By Team name, then in the order of TeamDefaultValues.
 func (q *Queries) ListTeamDefaultValues(ctx context.Context, organizationID uuid.UUID) ([]ListTeamDefaultValuesRow, error) {
 	rows, err := q.db.Query(ctx, listTeamDefaultValues, organizationID)
 	if err != nil {
@@ -667,6 +506,32 @@ func (q *Queries) ListTeamPasswordLifetimes(ctx context.Context, arg ListTeamPas
 		return nil, err
 	}
 	return items, nil
+}
+
+const lowerTeamLifetimes = `-- name: LowerTeamLifetimes :execrows
+UPDATE team_rotation_defaults SET
+    lifetime_days = $1::integer,
+    version = version + 1,
+    updated_by = $2,
+    updated_at = now()
+WHERE organization_id = $3 AND lifetime_days > $1::integer
+`
+
+type LowerTeamLifetimesParams struct {
+	MaxLifetimeDays int32
+	UpdatedBy       *uuid.UUID
+	OrganizationID  uuid.UUID
+}
+
+// Lowers the Organization's Teams' own Lifetime to the longest it allows
+// now, where it's longer; a Team's Lock of it holds the lower one. Each Team
+// changed gets a new version, so a save from before fails.
+func (q *Queries) LowerTeamLifetimes(ctx context.Context, arg LowerTeamLifetimesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, lowerTeamLifetimes, arg.MaxLifetimeDays, arg.UpdatedBy, arg.OrganizationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setTeamDefaultRegisteredVault = `-- name: SetTeamDefaultRegisteredVault :execrows

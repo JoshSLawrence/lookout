@@ -81,29 +81,28 @@ func (o *bindingsOrg) transfersOn(b *browser, tab string) []api.TransferRequest 
 }
 
 // TestTransferRequest covers a Team owner of Payments alone transferring
-// HR Portal to Operations: the preview leaves out what Operations' defaults
-// do (the owner's decision, 3 Dec 2026), the transfer becomes a Transfer
-// request with a note, Operations' Team owner is emailed and sees it in To
-// decide with every setting that changes, and accepting it transfers the
-// app registration as a transfer at once does.
+// HR Portal to Operations: the preview leaves out whether Operations is
+// shared the vault (the owner's decision, 3 Dec 2026), the transfer becomes
+// a Transfer request with a note, Operations' Team owner is emailed and
+// sees it in To decide, and accepting it transfers the app registration as
+// a transfer at once does.
 func TestTransferRequest(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
 	b := o.onVault(v)
-	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{
-		RegisteredVaultId: &v.Id, Overrides: &api.BindingOverrides{HeadsUpOffsetDays: new(45)},
-	}), http.StatusOK)
+	own := days{HeadsUp: new(45)}.in(b.Schedule)
+	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, Schedule: own}), http.StatusOK)
 	o.lockedOperations()
 
 	// What Blake, who can't manage Operations, sees.
 	p := o.transferPreview(o.blake, o.hr.Id, o.ops.Id)
-	if p.Immediate || p.SettingsShown || len(p.Blocked) != 0 || len(p.Bindings) != 1 || p.Bindings[0].Id != b.Id {
+	if p.Immediate || p.SettingsShown || len(p.Bindings) != 1 || p.Bindings[0].Id != b.Id {
 		t.Fatalf("the sender's preview: %+v", p)
 	}
-	if c := p.Bindings[0]; len(c.Changes) != 0 || c.VaultShared != nil || c.RegisteredVault == nil {
-		t.Errorf("the sender sees what Operations' defaults or vault sharing do: %+v", c)
+	if c := p.Bindings[0]; c.VaultShared != nil || c.RegisteredVault == nil {
+		t.Errorf("the sender sees whether Operations is shared the vault: %+v", c)
 	}
 
 	r := o.sendTransfer(o.blake, o.hr.Id, o.ops.Id, "Operations runs the HR job now.")
@@ -155,7 +154,7 @@ func TestTransferRequest(t *testing.T) {
 	res = o.transferRequestPreview(o.dana, r.Id)
 	wantStatus(t, res, http.StatusOK)
 	full := decode[api.TransferPreview](t, res)
-	if !full.SettingsShown || len(full.Bindings) != 1 || len(full.Bindings[0].Changes) != 2 || full.Bindings[0].VaultShared == nil {
+	if !full.SettingsShown || len(full.Bindings) != 1 || full.Bindings[0].VaultShared == nil {
 		t.Fatalf("the accepter's preview: %+v", full)
 	}
 
@@ -170,8 +169,8 @@ func TestTransferRequest(t *testing.T) {
 		o.hr.Id, o.ops.Id, o.dana.accountID); n != 1 {
 		t.Error("the claim isn't Operations', by Dana's transfer")
 	}
-	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE id = $1 AND heads_up_offset_days IS NULL`, b.Id); n != 1 {
-		t.Error("the own value Operations Locks wasn't cleared")
+	if got := o.binding(o.hr.Id, b.Id).Schedule; got != own {
+		t.Errorf("the binding came with %+v, want %+v", got, own)
 	}
 	for action, where := range map[string]string{
 		"transfer_request.submitted":   `AND acting_role = 'team_owner' AND details->>'note' = 'Operations runs the HR job now.'`,
@@ -256,11 +255,12 @@ func TestTransferRequestAuthorization(t *testing.T) {
 	wantError(t, o.transferRequestPreview(outsider, r.Id), http.StatusForbidden, "forbidden")
 	wantError(t, o.acceptTransfer(o.dana, uuid.New(), "x"), http.StatusNotFound, "transfer_request_not_found")
 
-	// Accepting with a stale preview changes nothing.
+	// Accepting with a stale preview changes nothing: Payments has exempted
+	// it since.
 	res := o.transferRequestPreview(o.dana, r.Id)
 	wantStatus(t, res, http.StatusOK)
 	stale := decode[api.TransferPreview](t, res).Fingerprint
-	wantStatus(t, o.setTeamDefaults(o.dana, o.ops.Id, api.TeamDefaultValues{LifetimeDays: new(90)}), http.StatusOK)
+	wantStatus(t, o.exempt(o.blake, o.hr.Id, nil, "Rotated by the vendor"), http.StatusOK)
 	wantError(t, o.acceptTransfer(o.dana, r.Id, stale), http.StatusConflict, "transfer_changed")
 
 	// Dana declines it, with a reason: Payments' owners are told.

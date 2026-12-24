@@ -447,16 +447,6 @@ func transferFailure(err error) (apiError, error) {
 	if limited, ok := errors.AsType[*claims.RequestRateLimitedError](err); ok {
 		return requestsRateLimited(limited, "transfer_requests_rate_limited"), nil
 	}
-	if blocked, ok := errors.AsType[*claims.TransferBlockedError](err); ok {
-		n := len(blocked.Bindings)
-		which := "A Rotation binding"
-		if n > 1 {
-			which = fmt.Sprintf("%d Rotation bindings", n)
-		}
-		return apiError{status: http.StatusConflict, code: "transfer_blocked", message: fmt.Sprintf(
-			"%s wouldn't be able to rotate under the %s Team's defaults, so nothing changed. Give each its own values, or ask a Team owner of the %s Team to change its defaults, then transfer it.",
-			which, blocked.Team, blocked.Team)}, nil
-	}
 	switch {
 	case errors.Is(err, claims.ErrSameTeam):
 		return badRequest("That Team claims this app registration already. Choose another Team to transfer it to."), nil
@@ -477,25 +467,17 @@ func transferPreviewJSON(p claims.TransferPreview) api.TransferPreview {
 	out := api.TransferPreview{
 		FromTeam: api.TeamName{Id: p.FromTeam.ID, Name: p.FromTeam.Name}, ToTeam: api.TeamName{Id: p.ToTeam.ID, Name: p.ToTeam.Name},
 		Immediate: p.Immediate, SettingsShown: p.SettingsShown, Fingerprint: p.Fingerprint, Exemptions: p.Exemptions,
-		Bindings: make([]api.TransferBinding, len(p.Bindings)), Blocked: make([]api.TransferBlockedBinding, len(p.Blocked)),
+		Bindings: make([]api.TransferBinding, len(p.Bindings)),
 	}
 	for i, b := range p.Bindings {
 		tb := api.TransferBinding{
 			Id: b.ID, VaultUri: b.VaultURI, KeyVaultSecretName: b.KeyVaultSecretName, State: api.BindingState(b.State),
-			VaultShared: b.VaultShared, Changes: make([]api.TransferValueChange, len(b.Changes)),
+			VaultShared: b.VaultShared,
 		}
 		if v := b.RegisteredVault; v != nil {
 			tb.RegisteredVault = &api.BindingRegisteredVault{Id: v.ID, Name: v.Name}
 		}
-		for j, c := range b.Changes {
-			tb.Changes[j] = api.TransferValueChange{
-				Value: api.TransferValueChangeValue(c.Value), From: rotationValueJSON(c.From), To: rotationValueJSON(c.To), OwnValueCleared: c.OwnValueCleared,
-			}
-		}
 		out.Bindings[i] = tb
-	}
-	for i, b := range p.Blocked {
-		out.Blocked[i] = api.TransferBlockedBinding{BindingId: b.BindingID, Message: b.Message}
 	}
 	return out
 }

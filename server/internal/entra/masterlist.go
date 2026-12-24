@@ -595,11 +595,9 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 	if f.RotatingWithinDays != nil {
 		q.add(`EXISTS (SELECT 1 FROM rotation_bindings b
 			JOIN binding_client_secrets m ON m.binding_id = b.id AND m.role = 'current'
-			JOIN binding_policy_view p ON p.binding_id = b.id
 			WHERE b.app_registration_id = a.id AND b.paused_at IS NULL AND b.broken_at IS NULL AND m.end_at IS NOT NULL
-			AND m.end_at - make_interval(hours => 24 * coalesce(p.rotation_threshold_days, @builtin_threshold_days::integer))
+			AND m.end_at - make_interval(hours => 24 * b.rotation_threshold_days)
 				<= @rotating_before)`,
-			"builtin_threshold_days", rotationpolicy.Builtin().RotationThreshold.Days,
 			"rotating_before", now.AddDate(0, 0, *f.RotatingWithinDays))
 	}
 	if f.BindingState != "" {
@@ -1074,9 +1072,7 @@ func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistra
 	if err != nil {
 		return nil, fmt.Errorf("list client secrets: %w", err)
 	}
-	gracePeriods, err := q.ListGracePeriodsOf(ctx, dbq.ListGracePeriodsOfParams{
-		AppRegistrationIds: ids, BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays,
-	})
+	gracePeriods, err := q.ListGracePeriodsOf(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list the Grace periods of superseded client secrets: %w", err)
 	}

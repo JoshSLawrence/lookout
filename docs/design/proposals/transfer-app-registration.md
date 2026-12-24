@@ -2,6 +2,8 @@
 
 **Status: accepted by the owner on 2 Dec 2026, with every recommendation (see Decided 2 Dec 2026, at the end). All four slices are built: slices 1 and 2, the immediate transfer, and slices 3 and 4, the Transfer request.** Read against `origin/main` at `a85e3acc`. The mockups the owner reviewed aren't kept in the repo.
 
+**Changed since, 24 Dec 2026** ([Defaults never break bindings](defaults-grandfathering.md), [ADR-0016](../../adr/0016-bindings-keep-their-rotation-schedule.md)): a Rotation binding keeps its values when it's transferred. What this page says about settings that change under the receiving Team's defaults, and about a Transfer refused because of them, no longer applies; a Registered vault that isn't shared with the receiving Team is still shown.
+
 ## 1. Recommendation
 
 A **Transfer** moves a claimed app registration from the Team that claims it to another Team. The claim changes Team; nothing else is rebuilt. Its Rotation bindings, their client secrets and rotation history, its exemptions and its Notes stay as they are. Nothing changes in Entra or Key Vault.

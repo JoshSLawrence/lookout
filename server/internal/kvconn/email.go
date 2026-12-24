@@ -11,7 +11,6 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
@@ -143,7 +142,7 @@ type Rotations struct {
 // that reach one, or an unregistered vault, with a Key Vault connection.
 func CountRotations(ctx context.Context, q *dbq.Queries, org uuid.UUID, vault, connection *uuid.UUID) (Rotations, error) {
 	row, err := q.CountRotationsReaching(ctx, dbq.CountRotationsReachingParams{
-		OrganizationID: org, RegisteredVaultID: vault, KeyVaultConnectionID: connection, BuiltinThresholdDays: builtinThresholdDays,
+		OrganizationID: org, RegisteredVaultID: vault, KeyVaultConnectionID: connection,
 	})
 	if err != nil {
 		return Rotations{}, fmt.Errorf("count the Rotation bindings: %w", err)
@@ -154,10 +153,6 @@ func CountRotations(ctx context.Context, q *dbq.Queries, org uuid.UUID, vault, c
 	}
 	return r, nil
 }
-
-// builtinThresholdDays is the built-in Rotation threshold, for Organizations
-// that never saved their own, as queries take it.
-var builtinThresholdDays = int32(rotationpolicy.Builtin().RotationThreshold.Days)
 
 // Failing is d, with the Rotation bindings as they are at at.
 func (r Rotations) Failing(d notify.CheckFailingData, at time.Time) notify.CheckFailingData {

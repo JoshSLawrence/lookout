@@ -57,9 +57,7 @@ INSERT INTO rotation_bindings (
 ) VALUES (
     @organization_id, @app_registration_id, @vault_uri, sqlc.narg(registered_vault_id)::uuid, sqlc.narg(vault_entra_tenant_id)::uuid,
     sqlc.narg(vault_key_vault_connection_id)::uuid, @key_vault_secret_name,
-    sqlc.narg(lifetime_days)::integer, sqlc.narg(rotation_threshold_days)::integer,
-    sqlc.narg(heads_up_offset_days)::integer, sqlc.narg(deletion_warning_offset_days)::integer,
-    sqlc.narg(grace_period_days)::integer,
+    @lifetime_days, @rotation_threshold_days, @heads_up_offset_days, @deletion_warning_offset_days, @grace_period_days,
     @extra_recipients::text[], CASE WHEN @request_rotation::boolean THEN now() END, @created_by
 )
 RETURNING *;
@@ -80,11 +78,11 @@ UPDATE rotation_bindings SET
     vault_entra_tenant_id = sqlc.narg(vault_entra_tenant_id)::uuid,
     vault_key_vault_connection_id = sqlc.narg(vault_key_vault_connection_id)::uuid,
     key_vault_secret_name = @key_vault_secret_name,
-    lifetime_days = sqlc.narg(lifetime_days)::integer,
-    rotation_threshold_days = sqlc.narg(rotation_threshold_days)::integer,
-    heads_up_offset_days = sqlc.narg(heads_up_offset_days)::integer,
-    deletion_warning_offset_days = sqlc.narg(deletion_warning_offset_days)::integer,
-    grace_period_days = sqlc.narg(grace_period_days)::integer,
+    lifetime_days = @lifetime_days,
+    rotation_threshold_days = @rotation_threshold_days,
+    heads_up_offset_days = @heads_up_offset_days,
+    deletion_warning_offset_days = @deletion_warning_offset_days,
+    grace_period_days = @grace_period_days,
     extra_recipients = @extra_recipients::text[],
     rotation_requested_at = CASE WHEN @request_rotation::boolean THEN clock_timestamp() ELSE rotation_requested_at END,
     -- A new vault or name hasn't been written to yet.
@@ -131,17 +129,14 @@ WHERE id = @id AND rotation_write_now_at IS NOT NULL;
 
 -- name: ListBindingSchedules :many
 -- Some of an Organization's Rotation bindings, on any of its app
--- registrations: their overrides and how their rotations go, with the
--- policy of each one's Entra tenant, as GetEntraTenantPolicy reads it, and
--- the Team that claims its app registration, whose defaults it follows.
+-- registrations: their Rotation schedules and how their rotations go, with
+-- the policy of each one's Entra tenant, as GetEntraTenantPolicy reads it.
 SELECT b.id, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.grace_period_days,
     b.failing_since, b.consecutive_failures, b.rotation_requested_at,
-    e.display_name AS entra_tenant_name, e.password_lifetime_status, e.password_lifetime_days,
-    c.team_id
+    e.display_name AS entra_tenant_name, e.password_lifetime_status, e.password_lifetime_days
 FROM rotation_bindings b
 JOIN app_registrations a ON a.id = b.app_registration_id
 JOIN entra_tenants e ON e.tenant_id = a.entra_tenant_id
-LEFT JOIN claims c ON c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
 WHERE b.organization_id = @organization_id AND b.id = ANY (@ids::uuid[]);
 
 -- name: ListRotationsInProgress :many
@@ -503,22 +498,18 @@ SELECT EXISTS (SELECT 1 FROM rotation_bindings WHERE id = @id AND rotation_reque
 
 -- name: ListBindingsDueForRotation :many
 -- Bindings a rotation is due for: one was asked for, or the current client
--- secret expires within the binding's effective rotation threshold, as
--- binding_policy_view resolves it; builtin_threshold_days is the built-in
--- default, for Organizations that never saved theirs. A failing binding is tried again at most once per
--- retry_failing_secs, unless someone asked for a rotation since its last
--- attempt. A paused binding never is due; a broken one only once someone
--- has asked for a rotation since it broke, which repairs it. The threshold
--- is in 24-hour days: interval days follow summer time in the session's
--- time zone.
+-- secret expires within the binding's rotation threshold. A failing binding
+-- is tried again at most once per retry_failing_secs, unless someone asked
+-- for a rotation since its last attempt. A paused binding never is due; a
+-- broken one only once someone has asked for a rotation since it broke,
+-- which repairs it. The threshold is in 24-hour days: interval days follow
+-- summer time in the session's time zone.
 SELECT b.id
 FROM rotation_bindings b
 LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-JOIN binding_policy_view p ON p.binding_id = b.id
 WHERE (
         b.rotation_requested_at IS NOT NULL
-        OR (c.end_at IS NOT NULL AND c.end_at <= now() + make_interval(hours => 24 *
-            coalesce(p.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer)))
+        OR (c.end_at IS NOT NULL AND c.end_at <= now() + make_interval(hours => 24 * b.rotation_threshold_days))
     )
   AND b.paused_at IS NULL
   AND (b.broken_at IS NULL OR b.rotation_requested_at > b.broken_at)
@@ -598,15 +589,11 @@ WHERE binding_id = @binding_id AND key_id = @key_id AND role = 'superseded';
 SELECT DISTINCT b.id
 FROM rotation_bindings b
 JOIN binding_client_secrets s ON s.binding_id = b.id AND s.role = 'superseded'
-JOIN LATERAL (SELECT
-    coalesce(p.grace_period_days, sqlc.arg(builtin_grace_period_days)::integer) AS grace_period_days
-    FROM binding_policy_view p WHERE p.binding_id = b.id
-) e ON true
 WHERE b.paused_at IS NULL
   AND (s.cleanup_requested_at IS NOT NULL
        -- Never before it expires, which also lets the index on end_at narrow it.
        OR (b.broken_at IS NULL AND s.end_at <= sqlc.arg(now)::timestamptz
-           AND s.end_at + make_interval(hours => e.grace_period_days * 24) <= sqlc.arg(now)::timestamptz))
+           AND s.end_at + make_interval(hours => b.grace_period_days * 24) <= sqlc.arg(now)::timestamptz))
   AND (s.cleanup_attempted_at IS NULL
        OR s.cleanup_attempted_at <= sqlc.arg(now)::timestamptz - make_interval(secs => sqlc.arg(retry_secs)::integer)
        OR s.cleanup_requested_at > s.cleanup_attempted_at)
@@ -614,13 +601,13 @@ ORDER BY b.id;
 
 -- name: ListSupersededClientSecrets :many
 -- A binding's superseded client secrets, with Lookout's mirror of each if
--- it has it, and the binding's Grace period in force: how many days after
--- it expires cleanup deletes it. Oldest first.
+-- it has it, and the binding's Grace period: how many days after it expires
+-- cleanup deletes it. Oldest first.
 SELECT m.binding_id, m.app_registration_id, m.key_id, m.end_at, m.superseded_at,
     m.cleanup_requested_at, m.cleanup_attempted_at, s.display_name, s.hint,
-    coalesce(p.grace_period_days, sqlc.arg(builtin_grace_period_days)::integer)::integer AS grace_period_days
+    b.grace_period_days
 FROM binding_client_secrets m
-JOIN binding_policy_view p ON p.binding_id = m.binding_id
+JOIN rotation_bindings b ON b.id = m.binding_id
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
 WHERE m.binding_id = @binding_id AND m.role = 'superseded'
 ORDER BY m.superseded_at, m.key_id;

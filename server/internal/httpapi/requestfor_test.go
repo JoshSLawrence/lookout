@@ -420,7 +420,7 @@ func createBindingOn(shared bool) requestBuilder {
 		app := tg.o.freshClaimedApp()
 		return tg.at(http.MethodPost, appPathOf(app)+"/bindings", api.CreateRotationBindingRequest{
 			ClientSecretId: new(secretID(tg.o.s.h.t, app, "first")), RegisteredVaultId: new(tg.o.vaultFor(shared)),
-			KeyVaultSecretName: strings.ReplaceAll(tg.o.unique("new-secret"), " ", "-"),
+			KeyVaultSecretName: strings.ReplaceAll(tg.o.unique("new-secret"), " ", "-"), Schedule: builtinSchedule(),
 		})
 	}
 }
@@ -431,7 +431,7 @@ func moveBindingTo(shared bool) requestBuilder {
 	return func(tg target) opRequest {
 		app, b := tg.o.freshBinding()
 		return tg.at(http.MethodPut, bindingPathOf(app, b), api.UpdateRotationBindingRequest{
-			RegisteredVaultId: new(tg.o.vaultFor(shared)), KeyVaultSecretName: b.KeyVaultSecretName,
+			RegisteredVaultId: new(tg.o.vaultFor(shared)), KeyVaultSecretName: b.KeyVaultSecretName, Schedule: b.Schedule,
 		})
 	}
 }
@@ -542,7 +542,7 @@ func (o *matrixOrg) freshBinding() (api.AppRegistration, api.RotationBinding) {
 	app := o.freshClaimedApp()
 	res := h.call(o.admin, http.MethodPost, o.path("/app-registrations/"+app.Id.String()+"/bindings"), api.CreateRotationBindingRequest{
 		ClientSecretId: new(secretID(h.t, app, "first")), VaultUri: new("https://" + o.slug + "-matrix.vault.azure.net/"),
-		KeyVaultSecretName: strings.ReplaceAll(strings.ToLower(app.DisplayName), " ", "-"),
+		KeyVaultSecretName: strings.ReplaceAll(strings.ToLower(app.DisplayName), " ", "-"), Schedule: builtinSchedule(),
 	})
 	wantStatus(h.t, res, http.StatusCreated)
 	return app, decode[api.RotationBinding](h.t, res)
@@ -904,9 +904,6 @@ var requestBuilders = map[string]requestBuilder{
 	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults": func(tg target) opRequest {
 		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/rotation-defaults", nil)
 	},
-	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides": func(tg target) opRequest {
-		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/rotation-defaults/overrides", nil)
-	},
 	// Each request sets another rotation threshold, over the version there
 	// is, so each one allowed is a change.
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults": func(tg target) opRequest {
@@ -1152,6 +1149,7 @@ var requestBuilders = map[string]requestBuilder{
 		app := tg.o.freshClaimedApp()
 		return tg.at(http.MethodPost, appPathOf(app)+"/bindings", api.CreateRotationBindingRequest{
 			ClientSecretId: new(secretID(tg.o.s.h.t, app, "first")), VaultUri: new(tg.o.vaultURI), KeyVaultSecretName: strings.ReplaceAll(tg.o.unique("new-secret"), " ", "-"),
+			Schedule: builtinSchedule(),
 		})
 	},
 	"GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": func(tg target) opRequest {
@@ -1159,7 +1157,7 @@ var requestBuilders = map[string]requestBuilder{
 	},
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": func(tg target) opRequest {
 		app, b := tg.o.freshBinding()
-		return tg.at(http.MethodPut, bindingPathOf(app, b), api.UpdateRotationBindingRequest{VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName + "-moved"})
+		return tg.at(http.MethodPut, bindingPathOf(app, b), api.UpdateRotationBindingRequest{VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName + "-moved", Schedule: b.Schedule})
 	},
 	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": func(tg target) opRequest {
 		app, b := tg.o.freshBinding()

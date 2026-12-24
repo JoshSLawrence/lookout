@@ -101,7 +101,7 @@ func TestDeleteBinding(t *testing.T) {
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{
 		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
-		Overrides:       &api.BindingOverrides{LifetimeDays: new(90)},
+		Schedule:        days{Lifetime: new(90)}.in(builtinSchedule()),
 	})
 	current, superseded := b.CurrentClientSecret.KeyId, b.SupersededClientSecrets[0].KeyId
 	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id)+"/note", api.SetNoteRequest{Body: "Read by payroll", Version: 0}), http.StatusOK)
@@ -167,8 +167,8 @@ func TestDeleteBinding(t *testing.T) {
 		t.Errorf("%d kept in Entra, want 2", n)
 	}
 	settings, _ := details["settings"].(map[string]any)
-	overrides, _ := settings["overrides"].(map[string]any)
-	if recipients, _ := json.Marshal(settings["extraRecipients"]); string(recipients) != `["oncall@contoso.example"]` || overrides["lifetimeDays"] != 90.0 {
+	schedule, _ := settings["schedule"].(map[string]any)
+	if recipients, _ := json.Marshal(settings["extraRecipients"]); string(recipients) != `["oncall@contoso.example"]` || schedule["lifetimeDays"] != 90.0 || schedule["rotationThresholdDays"] != 30.0 {
 		t.Errorf("details.settings = %v", settings)
 	}
 	for k, want := range map[string]any{
@@ -247,7 +247,7 @@ func TestDeleteBindingInEveryState(t *testing.T) {
 		{name: "Read-only", state: api.Active, kept: 2, inEntra: 2, set: func(o *bindingsOrg, b api.RotationBinding) {
 			o.h.exec(`UPDATE entra_tenants SET write_mode = 'read_only' WHERE tenant_id = $1`, o.contoso)
 			wantError(o.h.t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id),
-				api.UpdateRotationBindingRequest{VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName + "-moved"}),
+				api.UpdateRotationBindingRequest{VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName + "-moved", Schedule: b.Schedule}),
 				http.StatusConflict, "no_write_access")
 		}},
 	} {

@@ -126,8 +126,9 @@ func TestWorkerStopsOnSIGTERM(t *testing.T) {
 		t AS (INSERT INTO teams (organization_id, name, created_by) SELECT organization_id, 'Payments', account_id FROM a RETURNING id, organization_id),
 		o AS (INSERT INTO team_members (team_id, organization_id, account_id, role) SELECT t.id, t.organization_id, m.account_id, 'owner' FROM t, m),
 		c AS (INSERT INTO claims (app_registration_id, organization_id, team_id, method) SELECT $1, organization_id, id, 'organization_admin' FROM t)
-		INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, rotation_requested_at)
-		SELECT organization_id, id, 'https://contoso-payments.vault.azure.net/', 'payments-api', now() FROM a RETURNING id`, appID).Scan(&bindingID); err != nil {
+		INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, rotation_requested_at,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		SELECT organization_id, id, 'https://contoso-payments.vault.azure.net/', 'payments-api', now(), 180, 40, 30, 15, 0 FROM a RETURNING id`, appID).Scan(&bindingID); err != nil {
 		t.Fatal(err)
 	}
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{})

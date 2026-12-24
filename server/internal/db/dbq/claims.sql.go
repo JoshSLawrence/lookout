@@ -12,50 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const clearAppBindingOverrides = `-- name: ClearAppBindingOverrides :execrows
-UPDATE rotation_bindings b SET
-    lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE b.lifetime_days END,
-    rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE b.rotation_threshold_days END,
-    heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE b.heads_up_offset_days END,
-    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE b.deletion_warning_offset_days END,
-    grace_period_days = CASE WHEN $5::boolean THEN NULL ELSE b.grace_period_days END
-WHERE b.organization_id = $6 AND b.app_registration_id = $7
-  AND (($1::boolean AND b.lifetime_days IS NOT NULL)
-    OR ($2::boolean AND b.rotation_threshold_days IS NOT NULL)
-    OR ($3::boolean AND b.heads_up_offset_days IS NOT NULL)
-    OR ($4::boolean AND b.deletion_warning_offset_days IS NOT NULL)
-    OR ($5::boolean AND b.grace_period_days IS NOT NULL))
-`
-
-type ClearAppBindingOverridesParams struct {
-	Lifetime              bool
-	RotationThreshold     bool
-	HeadsUpOffset         bool
-	DeletionWarningOffset bool
-	GracePeriod           bool
-	OrganizationID        uuid.UUID
-	AppRegistrationID     uuid.UUID
-}
-
-// Clears, from an app registration's Rotation bindings, their own values of
-// those the flags name: on a transfer, the values its receiving Team
-// Locks, as locking a Team default clears them (ClearTeamLockedBindingOverrides).
-func (q *Queries) ClearAppBindingOverrides(ctx context.Context, arg ClearAppBindingOverridesParams) (int64, error) {
-	result, err := q.db.Exec(ctx, clearAppBindingOverrides,
-		arg.Lifetime,
-		arg.RotationThreshold,
-		arg.HeadsUpOffset,
-		arg.DeletionWarningOffset,
-		arg.GracePeriod,
-		arg.OrganizationID,
-		arg.AppRegistrationID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const countExemptionsOfApp = `-- name: CountExemptionsOfApp :one
 SELECT count(*)::integer FROM exemptions
 WHERE organization_id = $1 AND app_registration_id = $2
@@ -715,7 +671,6 @@ func (q *Queries) ListTeamClaimsForUpdate(ctx context.Context, arg ListTeamClaim
 const listTransferBindings = `-- name: ListTransferBindings :many
 
 SELECT b.id, b.vault_uri, b.key_vault_secret_name, b.state,
-    b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.grace_period_days,
     b.registered_vault_id, v.name AS registered_vault_name,
     coalesce(v.shared_with_all_teams OR EXISTS (
         SELECT 1 FROM registered_vault_teams s
@@ -734,24 +689,19 @@ type ListTransferBindingsParams struct {
 }
 
 type ListTransferBindingsRow struct {
-	ID                        uuid.UUID
-	VaultUri                  string
-	KeyVaultSecretName        string
-	State                     string
-	LifetimeDays              *int32
-	RotationThresholdDays     *int32
-	HeadsUpOffsetDays         *int32
-	DeletionWarningOffsetDays *int32
-	GracePeriodDays           *int32
-	RegisteredVaultID         *uuid.UUID
-	RegisteredVaultName       *string
-	VaultShared               bool
+	ID                  uuid.UUID
+	VaultUri            string
+	KeyVaultSecretName  string
+	State               string
+	RegisteredVaultID   *uuid.UUID
+	RegisteredVaultName *string
+	VaultShared         bool
 }
 
 // Transfers (#408): a claimed app registration moving to another Team,
 // with its Rotation bindings, exemptions and Notes.
 // An app registration's Rotation bindings as a transfer to the Team
-// to_team_id lists them, oldest first: each one's own values, its state,
+// to_team_id lists them, oldest first: each one's state,
 // the Registered vault it's on, if it's on one, and whether that vault is
 // shared with the receiving Team: false for an unregistered vault, which
 // isn't shared with anyone.
@@ -769,11 +719,6 @@ func (q *Queries) ListTransferBindings(ctx context.Context, arg ListTransferBind
 			&i.VaultUri,
 			&i.KeyVaultSecretName,
 			&i.State,
-			&i.LifetimeDays,
-			&i.RotationThresholdDays,
-			&i.HeadsUpOffsetDays,
-			&i.DeletionWarningOffsetDays,
-			&i.GracePeriodDays,
 			&i.RegisteredVaultID,
 			&i.RegisteredVaultName,
 			&i.VaultShared,

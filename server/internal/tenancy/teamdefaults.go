@@ -38,9 +38,8 @@ type TeamRotationDefaults struct {
 	// nil if they never have. UpdatedBy is also nil if the Account is gone.
 	UpdatedAt *time.Time
 	UpdatedBy *AccountName
-	// Effective are what each of the Team's Rotation bindings uses unless
-	// it sets its own, and where each comes from: the Organization or the
-	// Team.
+	// Effective are what a new Rotation binding of the Team starts with, and
+	// whose default each is: the Organization's or the Team's.
 	Effective rotationpolicy.Values
 	// CanManage is whether the Account may change them: a Team owner of
 	// the Team, or an Organization admin.
@@ -111,7 +110,7 @@ type VaultCheck func(ctx context.Context, q *dbq.Queries, teamID uuid.UUID, team
 // Locks; and its default Key Vault, which Vault resolves, nil for none, and
 // whether it Locks that.
 type TeamDefaultsChange struct {
-	Own         rotationpolicy.Overrides
+	Own         rotationpolicy.TeamValues
 	Locked      rotationpolicy.TeamLocks
 	Vault       VaultCheck
 	VaultLocked bool
@@ -141,14 +140,9 @@ const FieldVault = "vault"
 // with rotationpolicy.Violations. It changes no binding: a Locked one holds
 // only new and moved bindings.
 //
-// A Team Lock of one of the four values holds it for every binding of the
-// Team, so saving clears every override of a value the Team Locks from the
-// Team's bindings, after listing them for the audit log: the change's entry lists
-// each, and each app registration whose binding lost one gets an entry of
-// its own. Otherwise a binding's own values stay, and one that no longer
-// meets the rules shows why, as when the Organization defaults change. A
-// change is audited with the old and new values; saving the same ones
-// again changes and records nothing.
+// A Rotation binding that exists keeps its own values, whatever the Team
+// changes or Locks. A change is audited with the old and new values; saving
+// the same ones again changes and records nothing.
 func (s *Service) SetTeamRotationDefaults(ctx context.Context, m Membership, teamID uuid.UUID, c TeamDefaultsChange, version int) (TeamRotationDefaults, error) {
 	own := c.Own
 	var out TeamRotationDefaults
@@ -168,7 +162,7 @@ func (s *Service) SetTeamRotationDefaults(ctx context.Context, m Membership, tea
 		if err != nil {
 			return err
 		}
-		next := rotationpolicy.TeamDefaults{Name: a.team.Name, Overrides: own, Locked: c.Locked}
+		next := rotationpolicy.TeamDefaults{Name: a.team.Name, TeamValues: own, Locked: c.Locked}
 		// As for the Organization defaults, the policies apply only to a
 		// changed Lifetime.
 		var policies []rotationpolicy.TenantPolicy
@@ -201,7 +195,7 @@ func (s *Service) SetTeamRotationDefaults(ctx context.Context, m Membership, tea
 			vault = &v
 		}
 		next = next.WithoutOrganizationLocked(d.Defaults)
-		if sameOverrides(next.Overrides, old.Overrides) && next.Locked == old.Locked &&
+		if sameValues(next.TeamValues, old.TeamValues) && next.Locked == old.Locked &&
 			vault.Same(old.Vault) && c.VaultLocked == old.VaultLocked {
 			out = old
 			return nil
@@ -209,25 +203,14 @@ func (s *Service) SetTeamRotationDefaults(ctx context.Context, m Membership, tea
 		if err := saveTeamDefaults(ctx, q, m, teamID, next, vault, c.VaultLocked, version); err != nil {
 			return err
 		}
-		cleared, err := clearTeamLockedOverrides(ctx, q, m.OrgID, teamID, next.Locked)
-		if err != nil {
-			return err
-		}
-		details := map[string]any{
-			"teamId": teamID.String(), "team": a.team.Name,
-			"from": teamValuesJSON(old.TeamDefaults, old.Vault, old.VaultLocked), "to": teamValuesJSON(next, vault, c.VaultLocked),
-		}
-		if len(cleared) > 0 {
-			details["clearedOverrides"] = clearedJSON(cleared)
-		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: a.managerActor(), Action: audit.TeamRotationDefaultsChanged,
 			TargetType: audit.TargetTeam, TargetID: teamID.String(), Related: audit.ForTeam(teamID),
-			Details: details,
+			Details: map[string]any{
+				"teamId": teamID.String(), "team": a.team.Name,
+				"from": teamValuesJSON(old.TeamDefaults, old.Vault, old.VaultLocked), "to": teamValuesJSON(next, vault, c.VaultLocked),
+			},
 		}); err != nil {
-			return err
-		}
-		if err := auditClearedOverrides(ctx, q, m.OrgID, a.managerActor(), cleared, &lockingTeam{id: teamID, name: a.team.Name}); err != nil {
 			return err
 		}
 		out, err = readTeamDefaults(ctx, q, m.OrgID, a.team)
@@ -257,7 +240,7 @@ func LoadTeamVault(ctx context.Context, q *dbq.Queries, orgID, teamID uuid.UUID)
 
 // LoadTeamDefaults reads a Team's defaults for its Rotation bindings
 // through q, which may be the caller's transaction: package bindings
-// resolves a binding's values against them, under the Organization's lock
+// checks a binding's values against them, under the Organization's lock
 // when it changes one. A nil teamID, or a Team that has never saved any,
 // sets nothing.
 func LoadTeamDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, teamID *uuid.UUID) (rotationpolicy.TeamDefaults, error) {
@@ -313,7 +296,7 @@ func teamVaultOf(r dbq.GetTeamRotationDefaultsRow) *TeamVault {
 func teamDefaultsOf(r dbq.GetTeamRotationDefaultsRow) rotationpolicy.TeamDefaults {
 	return rotationpolicy.TeamDefaults{
 		Name: r.TeamName,
-		Overrides: rotationpolicy.Overrides{
+		TeamValues: rotationpolicy.TeamValues{
 			LifetimeDays: intPtr(r.LifetimeDays), RotationThresholdDays: intPtr(r.RotationThresholdDays),
 			HeadsUpOffsetDays: intPtr(r.HeadsUpOffsetDays), DeletionWarningOffsetDays: intPtr(r.DeletionWarningOffsetDays),
 			GracePeriodDays: intPtr(r.GracePeriodDays),
@@ -395,129 +378,6 @@ func teamTenantPolicies(ctx context.Context, q *dbq.Queries, orgID, teamID uuid.
 	return policies, nil
 }
 
-// TeamBindingVault is a vault the Rotation bindings of a Team are on, and
-// how many.
-type TeamBindingVault struct {
-	// RegisteredVaultID is the Registered vault's, or nil for an
-	// unregistered one.
-	RegisteredVaultID *uuid.UUID
-	VaultURI          string
-	Bindings          int
-}
-
-// TeamOverridesView is what a Team's Locks would clear, and what a Lock of
-// its default Key Vault would leave where it is.
-type TeamOverridesView struct {
-	// Overrides are every value the Team's bindings set for themselves.
-	Overrides []RotationOverride
-	// Vaults are the vaults the Team's bindings are on, most first.
-	Vaults []TeamBindingVault
-}
-
-// TeamOverrides lists every override that the Rotation bindings of a
-// Team's claimed app registrations keep, so that the Team's Defaults tab
-// can say what locking a value would clear, and the vaults they're on, so
-// that it can count those a Lock of the default Key Vault leaves where they
-// are. Team owners of the Team and Organization admins can; anyone else
-// gets ErrForbidden, and ErrTeamNotFound if there's no such Team.
-func (s *Service) TeamOverrides(ctx context.Context, m Membership, teamID uuid.UUID) (TeamOverridesView, error) {
-	var out TeamOverridesView
-	err := s.inTx(ctx, func(q *dbq.Queries) error {
-		team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: teamID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrTeamNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("read Team: %w", err)
-		}
-		if !m.IsAdmin() && (team.MyRole == nil || TeamRole(*team.MyRole) != TeamRoleOwner) {
-			return ErrForbidden
-		}
-		if out.Overrides, err = listTeamOverrides(ctx, q, m.OrgID, teamID); err != nil {
-			return err
-		}
-		rows, err := q.ListTeamBindingVaults(ctx, dbq.ListTeamBindingVaultsParams{OrganizationID: m.OrgID, TeamID: teamID})
-		if err != nil {
-			return fmt.Errorf("list the vaults of the Team's Rotation bindings: %w", err)
-		}
-		out.Vaults = make([]TeamBindingVault, len(rows))
-		for i, r := range rows {
-			out.Vaults[i] = TeamBindingVault{RegisteredVaultID: r.RegisteredVaultID, VaultURI: r.VaultUri, Bindings: int(r.Bindings)}
-		}
-		return nil
-	})
-	return out, err
-}
-
-func listTeamOverrides(ctx context.Context, q *dbq.Queries, orgID, teamID uuid.UUID) ([]RotationOverride, error) {
-	rows, err := q.ListTeamBindingOverrides(ctx, dbq.ListTeamBindingOverridesParams{OrganizationID: orgID, TeamID: &teamID})
-	if err != nil {
-		return nil, fmt.Errorf("list the overrides of the Team's Rotation bindings: %w", err)
-	}
-	out := make([]RotationOverride, len(rows))
-	team := teamID
-	for i, r := range rows {
-		out[i] = RotationOverride{
-			Kind: OverrideOfBinding, ID: r.ID, AppRegistrationID: r.AppRegistrationID, AppRegistration: r.AppRegistrationName,
-			KeyVaultSecretName: r.KeyVaultSecretName, Field: r.Field, Days: int(r.Days),
-			VaultURI: r.VaultUri, RegisteredVaultID: r.RegisteredVaultID, RegisteredVault: r.RegisteredVaultName,
-			team: &team, entraTenant: r.EntraTenantID,
-		}
-	}
-	return out, nil
-}
-
-// clearTeamLockedOverrides clears every override of a value l Locks from
-// the Rotation bindings of the Team's claimed app registrations, and
-// returns what it cleared. A Locked value is what every binding of the Team
-// uses, so Lookout keeps no override of one. The caller holds the
-// Organization's lock, which saving a binding takes too, so nothing
-// changes between listing the overrides and clearing them.
-func clearTeamLockedOverrides(ctx context.Context, q *dbq.Queries, orgID, teamID uuid.UUID, l rotationpolicy.TeamLocks) ([]RotationOverride, error) {
-	if l == (rotationpolicy.TeamLocks{}) {
-		return nil, nil
-	}
-	all, err := listTeamOverrides(ctx, q, orgID, teamID)
-	if err != nil {
-		return nil, err
-	}
-	var cleared []RotationOverride
-	for _, o := range all {
-		if teamLocks(l, o.Field) {
-			cleared = append(cleared, o)
-		}
-	}
-	if len(cleared) == 0 {
-		return nil, nil
-	}
-	if _, err := q.ClearTeamLockedBindingOverrides(ctx, dbq.ClearTeamLockedBindingOverridesParams{
-		OrganizationID: orgID, TeamID: teamID,
-		LifetimeLocked: l.LifetimeDays, RotationThresholdLocked: l.RotationThresholdDays,
-		HeadsUpOffsetLocked: l.HeadsUpOffsetDays, DeletionWarningOffsetLocked: l.DeletionWarningOffsetDays,
-		GracePeriodLocked: l.GracePeriodDays,
-	}); err != nil {
-		return nil, fmt.Errorf("clear the Team's Rotation bindings' overrides of its Locked defaults: %w", err)
-	}
-	return cleared, nil
-}
-
-// teamLocks reports whether l Locks the value that field overrides.
-func teamLocks(l rotationpolicy.TeamLocks, field string) bool {
-	switch field {
-	case FieldLifetime:
-		return l.LifetimeDays
-	case FieldThreshold:
-		return l.RotationThresholdDays
-	case FieldHeadsUp:
-		return l.HeadsUpOffsetDays
-	case FieldDeletionWarning:
-		return l.DeletionWarningOffsetDays
-	case FieldGracePeriod:
-		return l.GracePeriodDays
-	}
-	return false
-}
-
 // teamValues is how the audit log records a Team's own values: each one,
 // or null where the Team follows the Organization default, and which it
 // Locks; and its default Key Vault, if it has one, and whether it Locks
@@ -560,8 +420,8 @@ func teamValuesJSON(t rotationpolicy.TeamDefaults, vault *TeamVault, vaultLocked
 	}
 }
 
-// sameOverrides reports whether a and b set the same values.
-func sameOverrides(a, b rotationpolicy.Overrides) bool {
+// sameValues reports whether a and b set the same values.
+func sameValues(a, b rotationpolicy.TeamValues) bool {
 	return samePtr(a.LifetimeDays, b.LifetimeDays) && samePtr(a.RotationThresholdDays, b.RotationThresholdDays) &&
 		samePtr(a.HeadsUpOffsetDays, b.HeadsUpOffsetDays) && samePtr(a.DeletionWarningOffsetDays, b.DeletionWarningOffsetDays) &&
 		samePtr(a.GracePeriodDays, b.GracePeriodDays)

@@ -2,18 +2,16 @@ import { Link } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
-import type { RotationOverride, RotationValues, TeamDefaultOverride } from "../api/client";
-import { describeOverride, describeTeamDefault, plural, rotationValueName } from "../labels";
+import type { RotationValues, TeamDefaultOverride } from "../api/client";
+import { plural, rotationValueName } from "../labels";
 import type { PolicyCap } from "../rotationPolicy";
 import { valueText } from "../rotationValues";
-import { bindingLinkLabel, bindingVaultName } from "../bindingNames";
 import { PopoverButton } from "./AppRegistrationParts";
-import { BindingName } from "./BindingName";
 import { CountButton, ListDialog, type ListDialogRow } from "./ListDialog";
-import { Callout, Cell, Name, cx, dataLinkStyles, moreStyles, type Column } from "./ui";
+import { Callout, Cell, Name, cx, dataLinkStyles, moreStyles } from "./ui";
 
-// What the Organization defaults say about the Teams, Rotation bindings and
-// Entra tenants they affect, by the rule for a list in a sentence
+// What the Organization defaults say about the Teams and Entra tenants they
+// affect, by the rule for a list in a sentence
 // (direction.md, Counts that stand for a list): up to three named, more a
 // count that opens the list.
 
@@ -160,200 +158,194 @@ export function TeamsSetTheirOwn({
   );
 }
 
+/** "3 Teams’", "1 Team’s". */
+const teamsPossessive = (n: number) => (n === 1 ? "1 Team’s" : `${String(n)} Teams’`);
+
 /**
- * The warning `Callout` under the settings while a Lock is ticked that
- * clears the values Teams and Rotation bindings set of it (direction.md,
- * Forms and fields). It lists five, one a line, then "and 59 more", which
- * opens them all in a ListDialog (§5.3).
+ * Under the settings, while a default is Locked that wasn't (direction.md,
+ * Forms and fields): the Teams' own values of it that saving clears, if there
+ * are any, then what it leaves alone.
  */
-export function LockClears({
+export function LockCallouts({
   orgSlug,
-  teamDefaults,
-  overrides,
+  field,
+  days,
+  teams,
 }: {
   orgSlug: string;
-  teamDefaults: TeamDefaultOverride[];
-  overrides: RotationOverride[];
+  /** The default's field, such as lifetimeDays. */
+  field: keyof RotationValues;
+  /** What it's Locked at. */
+  days: number;
+  /** The Teams that set their own value of it. */
+  teams: TeamDefaultOverride[];
 }) {
-  const total = teamDefaults.length + overrides.length;
-  if (total === 0) return null;
-  const both = teamDefaults.length > 0 && overrides.length > 0;
-  const name =
-    teamDefaults.length > 0
-      ? "Team defaults and overrides the Lock clears"
-      : "Overrides the Lock clears";
-  const lines = [
-    ...teamDefaults.map((t) => ({
-      key: `team ${t.teamId} ${t.field}`,
-      text: describeTeamDefault(t),
-    })),
-    ...overrides.map((o) => ({
-      key: `${o.kind} ${o.id} ${o.field}`,
-      text: describeOverride(o, o.days),
-    })),
-  ];
+  const name = rotationValueName(field);
+  const value = plural(days, "day");
   return (
-    <Callout
-      tone="warning"
-      className="mt-5"
-      title={`Locking clears ${[
-        teamDefaults.length > 0 ? plural(teamDefaults.length, "Team default") : "",
-        overrides.length > 0 ? plural(overrides.length, "override") : "",
-      ]
-        .filter(Boolean)
-        .join(" and ")}:`}
-    >
-      <ul aria-label={name} className="list-disc pl-4">
-        {(total > LISTED ? lines.slice(0, LISTED) : lines).map((l) => (
-          <li key={l.key}>{l.text}</li>
-        ))}
-      </ul>
-      {total > LISTED && (
-        <p>
-          <LockClearsDialog
+    <>
+      {teams.length > 0 && (
+        <Callout
+          tone="warning"
+          className="mt-5"
+          title={`Locking clears ${teamsPossessive(teams.length)} own ${name}:`}
+        >
+          <TeamValues
             orgSlug={orgSlug}
-            title={name}
-            more={total - LISTED}
-            teamDefaults={teamDefaults}
-            overrides={overrides}
-            noun={
-              both
-                ? "Team default or override"
-                : teamDefaults.length > 0
-                  ? "Team default"
-                  : "override"
-            }
-            plural={both ? "Team defaults and overrides" : undefined}
+            title={`Teams whose own ${name} the Lock clears`}
+            field={field}
+            teams={teams}
           />
-        </p>
+          <p className="mt-1">
+            {teams.length === 1 ? "Its" : "Their"} new Rotation bindings then use {value}. The audit
+            log keeps what {teams.length === 1 ? "it" : "each"} was.
+          </p>
+        </Callout>
       )}
-      <p className="mt-1">
-        {teamDefaults.length > 0
-          ? "Every Team and every Rotation binding then uses the Locked value. The audit log records each value, so it can be set again after unlocking."
-          : "Every Rotation binding then uses the Locked value. The audit log records each override and its value, so it can be set again after unlocking."}
-      </p>
-    </Callout>
+      <Callout tone="info" className="mt-5">
+        <strong className="font-medium">Saving changes no Rotation binding.</strong> From then on a
+        new one, or one whose {name} is edited, must use {value}. One that has another {name} keeps
+        it.
+      </Callout>
+    </>
   );
 }
 
-/** Everything a Lock clears, from the Callout's "and 59 more". */
-function LockClearsDialog({
+/**
+ * Under the settings, while the longest Lifetime is lower than it was: the
+ * Teams whose own Lifetime saving lowers to it, and what then doesn't fit it,
+ * then what it leaves alone.
+ */
+export function LowerLongestCallouts({
+  orgSlug,
+  longest,
+  teamDefaults,
+}: {
+  orgSlug: string;
+  /** The longest Lifetime, as typed. */
+  longest: number;
+  /** Every value that a Team sets of its own. */
+  teamDefaults: TeamDefaultOverride[];
+}) {
+  const teams = teamDefaults
+    .filter((t) => t.field === "lifetimeDays" && t.days > longest)
+    .map((t) => ({
+      ...t,
+      note: doesntFit(
+        teamDefaults.filter((x) => x.teamId === t.teamId),
+        longest,
+      ),
+    }));
+  return (
+    <>
+      {teams.length > 0 && (
+        <Callout
+          tone="warning"
+          className="mt-5"
+          title={`This lowers ${teamsPossessive(teams.length)} default Lifetime to ${plural(longest, "day")}:`}
+        >
+          <TeamValues
+            orgSlug={orgSlug}
+            title={`Teams whose default Lifetime this lowers to ${plural(longest, "day")}`}
+            field="lifetimeDays"
+            teams={teams}
+          />
+          <p className="mt-1">The audit log keeps what {teams.length === 1 ? "it" : "each"} was.</p>
+        </Callout>
+      )}
+      <Callout tone="info" className="mt-5">
+        <strong className="font-medium">Saving changes no Rotation binding.</strong> One with a
+        longer Lifetime keeps it, and keeps rotating.
+      </Callout>
+    </>
+  );
+}
+
+/** What a Team sets, of own, that a Lifetime of longest has no room for, if anything. */
+function doesntFit(own: TeamDefaultOverride[], longest: number): string | undefined {
+  const over = (["headsUpOffsetDays", "rotationThresholdDays"] as const).flatMap((field) =>
+    own
+      .filter((t) => t.field === field && t.days >= longest)
+      .map((t) => `${rotationValueName(field)}, ${plural(t.days, "day")},`),
+  );
+  if (over.length === 0) return undefined;
+  const [verb, those] =
+    over.length === 1 ? ["doesn’t", "that default"] : ["don’t", "those defaults"];
+  return `Its ${over.join(" and ")} then ${verb} fit, so its new Rotation bindings need a number changed until a Team owner changes ${those}.`;
+}
+
+/** A Team's own value, with what else to say of it, if anything. */
+type TeamValue = TeamDefaultOverride & { note?: string };
+
+/**
+ * The Teams' own values of one default, in a Callout: five, one a line, then
+ * "and 59 more", which opens them all in a ListDialog (ui-review-at-scale.md
+ * §5.3).
+ */
+function TeamValues({
   orgSlug,
   title,
-  more,
-  teamDefaults,
-  overrides,
-  noun,
-  plural: nouns,
+  field,
+  teams,
 }: {
   orgSlug: string;
   title: string;
-  more: number;
-  teamDefaults: TeamDefaultOverride[];
-  overrides: RotationOverride[];
-  noun: string;
-  plural: string | undefined;
+  field: keyof RotationValues;
+  teams: TeamValue[];
 }) {
-  const fields = new Set([...teamDefaults, ...overrides].map((x) => x.field));
-  const [onlyField] = fields;
-  // One setting: its name heads the values. Several: a column says which.
-  const severalFields = fields.size > 1 || onlyField === undefined;
-  const locked = teamDefaults.filter((t) => t.locked).length;
-  const head: Column[] = [
-    teamDefaults.length === 0
-      ? "Rotation binding"
-      : overrides.length === 0
-        ? "Team"
-        : "Team or Rotation binding",
-    ...(severalFields ? ["Setting"] : []),
-    { label: severalFields ? "Value" : rotationValueName(onlyField), kind: "num" as const },
-    ...(locked > 0 ? [{ label: "Lock", className: "max-sm:hidden" }] : []),
-  ];
-  const setting = (field: string) =>
-    severalFields && <Cell className="whitespace-nowrap">{rotationValueName(field)}</Cell>;
-  const rows: ListDialogRow[] = [
-    ...teamDefaults.map((t): ListDialogRow => ({
-      key: `team ${t.teamId} ${t.field}`,
-      search: [t.team],
-      cells: (
-        <>
-          <Cell>
-            <Name anywhere className="min-w-32">
-              <TeamDefaultsLink orgSlug={orgSlug} teamId={t.teamId}>
-                {t.team}
-              </TeamDefaultsLink>
-            </Name>
-            {overrides.length > 0 && <span className="block text-xs text-fg-2">Team default</span>}
-            {t.locked && <LockedText className="mt-0.5 flex text-xs sm:hidden" />}
-          </Cell>
-          {setting(t.field)}
-          <Cell num className="whitespace-nowrap">
-            {plural(t.days, "day")}
-          </Cell>
-          {locked > 0 && <Cell className="max-sm:hidden">{t.locked && <LockedText />}</Cell>}
-        </>
-      ),
-    })),
-    ...overrides.map((o): ListDialogRow => ({
-      key: `${o.kind} ${o.id} ${o.field}`,
-      // The vault too, as the cell shows it above the name.
-      search: [bindingVaultName(o), o.keyVaultSecretName, o.appRegistration],
-      cells: (
-        <>
-          <Cell>
-            {/* Its vault above its name, as two can share the name. */}
-            <BindingName
-              binding={{ ...o, keyVaultSecretName: o.keyVaultSecretName ?? "" }}
-              form="stacked"
-            >
-              <Name anywhere className="min-w-32">
-                <Link
-                  to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
-                  params={{ orgSlug, appRegistrationId: o.appRegistrationId, bindingId: o.id }}
-                  // What's seen, then the vault above it, as two can share a name.
-                  aria-label={bindingLinkLabel(
-                    { ...o, keyVaultSecretName: o.keyVaultSecretName ?? "" },
-                    o.keyVaultSecretName ?? `Rotation binding of ${o.appRegistration}`,
-                  )}
-                  className={dataLinkStyles}
-                >
-                  {o.keyVaultSecretName ?? `Rotation binding of ${o.appRegistration}`}
-                </Link>
-              </Name>
-            </BindingName>
-            {/* Without a Key Vault secret's name, the link says it all. */}
-            {o.keyVaultSecretName && (
-              <Name className="text-xs text-fg-2">Rotation binding of {o.appRegistration}</Name>
-            )}
-          </Cell>
-          {setting(o.field)}
-          <Cell num className="whitespace-nowrap">
-            {plural(o.days, "day")}
-          </Cell>
-          {locked > 0 && <Cell className="max-sm:hidden" />}
-        </>
-      ),
-    })),
-  ];
+  const locked = teams.filter((t) => t.locked).length;
   return (
-    <ListDialog
-      trigger={<CountButton>and {more} more</CountButton>}
-      title={title}
-      // What its search looks in.
-      searchLabel={
-        overrides.length === 0
-          ? "Search Teams"
-          : teamDefaults.length === 0
-            ? "Search Key Vault secrets and app registrations"
-            : "Search Teams, Key Vault secrets and app registrations"
-      }
-      placeholder="Name contains…"
-      noun={noun}
-      plural={nouns}
-      qualifiers={locked > 0 ? [`${String(locked)} Locked`] : []}
-      head={head}
-      rows={rows}
-    />
+    <>
+      <ul aria-label={title} className="list-disc pl-4">
+        {teams.slice(0, LISTED).map((t) => (
+          <li key={t.teamId}>
+            {t.team}: {plural(t.days, "day")}
+            {t.locked && ", Locked"}
+            {t.note && `. ${t.note}`}
+          </li>
+        ))}
+      </ul>
+      {teams.length > LISTED && (
+        <p>
+          <ListDialog
+            trigger={<CountButton>and {teams.length - LISTED} more</CountButton>}
+            title={title}
+            searchLabel="Search Teams"
+            placeholder="Team name contains…"
+            noun="Team"
+            qualifiers={locked > 0 ? [`${String(locked)} Locked`] : []}
+            head={[
+              "Team",
+              { label: rotationValueName(field), kind: "num" },
+              ...(locked > 0 ? [{ label: "Lock", className: "max-sm:hidden" }] : []),
+            ]}
+            rows={teams.map((t): ListDialogRow => ({
+              key: t.teamId,
+              search: [t.team],
+              cells: (
+                <>
+                  <Cell>
+                    <Name anywhere className="min-w-32">
+                      <TeamDefaultsLink orgSlug={orgSlug} teamId={t.teamId}>
+                        {t.team}
+                      </TeamDefaultsLink>
+                    </Name>
+                    {t.note && <span className="block text-xs text-fg-2">{t.note}</span>}
+                    {t.locked && <LockedText className="mt-0.5 flex text-xs sm:hidden" />}
+                  </Cell>
+                  <Cell num className="whitespace-nowrap">
+                    {plural(t.days, "day")}
+                  </Cell>
+                  {locked > 0 && (
+                    <Cell className="max-sm:hidden">{t.locked && <LockedText />}</Cell>
+                  )}
+                </>
+              ),
+            }))}
+          />
+        </p>
+      )}
+    </>
   );
 }
 

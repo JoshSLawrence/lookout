@@ -572,6 +572,7 @@ func TestWriteScopeJudgeCatchesStrayWrites(t *testing.T) {
 	h.allowUnregisteredVaults(o.avery, "contoso")
 	res := h.call(o.blake, http.MethodPost, bindingsPath(o.hr.Id), api.CreateRotationBindingRequest{
 		ClientSecretId: new(secretID(t, o.hr, "hr-portal")), VaultUri: new(testVault), KeyVaultSecretName: "hr-portal", AdoptCurrentValue: new(true),
+		Schedule: builtinSchedule(),
 	})
 	wantStatus(t, res, http.StatusCreated)
 	for name, target := range map[string]struct{ objectID, keyID uuid.UUID }{

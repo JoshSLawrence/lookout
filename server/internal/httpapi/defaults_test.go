@@ -193,11 +193,11 @@ func TestOrganizationDefaultsValidation(t *testing.T) {
 	}
 }
 
-// TestLockedDefaultsCantBeOverridden proves that a default an Organization
-// admin Locks through the API refuses a Rotation binding's override, even
-// for a Locked Lifetime with a longest of 730 days, and that only
-// Organization admins can unlock it.
-func TestLockedDefaultsCantBeOverridden(t *testing.T) {
+// TestLockedDefaultsHoldForNewBindings proves that a default an Organization
+// admin Locks through the API refuses another value on a new Rotation
+// binding, even for a Locked Lifetime with a longest of 730 days, and that
+// only Organization admins can unlock it.
+func TestLockedDefaultsHoldForNewBindings(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
@@ -215,7 +215,7 @@ func TestLockedDefaultsCantBeOverridden(t *testing.T) {
 	}
 	wantStatus(t, h.setDefaults(blake, "contoso", builtinDefaults()), http.StatusForbidden)
 
-	// What Rotation bindings resolve against: the defaults as saved.
+	// What a new Rotation binding is checked against: the defaults as saved.
 	svc := tenancy.New(h.pool, nil, slog.New(slog.DiscardHandler))
 	m, err := svc.Membership(t.Context(), avery.accountID, "contoso")
 	if err != nil {
@@ -225,23 +225,23 @@ func TestLockedDefaultsCantBeOverridden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		name string
-		o    rotationpolicy.Overrides
-		rule rotationpolicy.Rule
-	}{
-		{"Locked rotation threshold", rotationpolicy.Overrides{RotationThresholdDays: ptr(60)}, rotationpolicy.RuleLocked},
-		{"Locked Lifetime, to a longer one", rotationpolicy.Overrides{LifetimeDays: ptr(730)}, rotationpolicy.RuleLocked},
-		{"Locked Lifetime, to a shorter one", rotationpolicy.Overrides{LifetimeDays: ptr(90)}, rotationpolicy.RuleLocked},
+	validate := func(set func(*rotationpolicy.Schedule)) error {
+		s := saved.Schedule()
+		set(&s)
+		return rotationpolicy.ValidateSchedule(saved.Defaults, rotationpolicy.TeamDefaults{}, s, nil, rotationpolicy.TenantPolicy{})
+	}
+	for name, set := range map[string]func(*rotationpolicy.Schedule){
+		"Locked rotation threshold":         func(s *rotationpolicy.Schedule) { s.RotationThresholdDays = 35 },
+		"Locked Lifetime, to a longer one":  func(s *rotationpolicy.Schedule) { s.LifetimeDays = 730 },
+		"Locked Lifetime, to a shorter one": func(s *rotationpolicy.Schedule) { s.LifetimeDays = 90 },
 	} {
-		_, err := rotationpolicy.Resolve(saved.Defaults, tc.o, rotationpolicy.TenantPolicy{})
 		var v rotationpolicy.Violations
-		if !errors.As(err, &v) || len(v) != 1 || v[0].Rule != tc.rule {
-			t.Errorf("%s: Resolve = %v, want one %s violation", tc.name, err, tc.rule)
+		if err := validate(set); !errors.As(err, &v) || len(v) != 1 || v[0].Rule != rotationpolicy.RuleLocked {
+			t.Errorf("%s: %v, want one %s violation", name, err, rotationpolicy.RuleLocked)
 		}
 	}
-	if e, err := rotationpolicy.Resolve(saved.Defaults, rotationpolicy.Overrides{LifetimeDays: ptr(180), HeadsUpOffsetDays: ptr(50)}, rotationpolicy.TenantPolicy{}); err != nil || e.LifetimeDays != 180 || e.HeadsUpOffsetDays != 50 {
-		t.Errorf("the Locked Lifetime itself and an unlocked offset: Resolve = %+v, %v", e, err)
+	if err := validate(func(s *rotationpolicy.Schedule) { s.HeadsUpOffsetDays = 50 }); err != nil {
+		t.Errorf("the Locked values themselves and an unlocked offset: %v", err)
 	}
 }
 

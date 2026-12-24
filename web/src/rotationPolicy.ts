@@ -1,10 +1,10 @@
 import type { components } from "./api/schema.gen";
 import { plural } from "./labels";
 
-// The rules for Organization defaults, Team defaults, and the values a
-// Rotation binding takes from them, mirrored from
-// server/internal/rotationpolicy so the UI can check them as people type. The API checks them again and is the
-// authority. Both test suites run server/internal/rotationpolicy/testdata/
+// The rules for Organization defaults, Team defaults, and a Rotation
+// binding's Rotation schedule, mirrored from server/internal/rotationpolicy
+// so the UI can check them as people type. The API checks them again and is
+// the authority. Both test suites run server/internal/rotationpolicy/testdata/
 // vectors.json, so the two can't drift apart: change a rule in both places
 // and in the vectors together. Rule names come from openapi.yaml's
 // ViolationRule enum, so TypeScript refuses any rule the API doesn't
@@ -16,7 +16,8 @@ export type ViolationRule = Schemas["ViolationRule"];
 export type Violation = Schemas["Violation"];
 export type RotationValue = Schemas["RotationValue"];
 export type RotationValues = Schemas["RotationValues"];
-export type ValueSource = RotationValue["source"];
+/** The five values a Rotation binding keeps of its own, in days. */
+export type Schedule = Schemas["RotationSchedule"];
 /** Who Locks a value: the Organization or the Team. Null is nobody. */
 export type LockedBy = RotationValue["lockedBy"];
 
@@ -104,21 +105,12 @@ function strictest(policies: readonly TenantPolicy[]): number | undefined {
   return caps.length > 0 ? Math.min(...caps) : undefined;
 }
 
-/** The values a Rotation binding sets for itself. Missing means the default. */
-export interface Overrides {
-  lifetimeDays?: number;
-  rotationThresholdDays?: number;
-  headsUpOffsetDays?: number;
-  deletionWarningOffsetDays?: number;
-  gracePeriodDays?: number;
-}
-
 /**
- * A Team's defaults for its Rotation bindings: its own value of each of the
- * five, missing to follow the Organization default, and which of them it
+ * A Team's defaults for its new Rotation bindings: its own value of each of
+ * the five, missing to follow the Organization default, and which of them it
  * Locks. A Lock holds only a value the Team sets.
  */
-export interface TeamDefaults extends Overrides {
+export interface TeamDefaults extends Partial<Schedule> {
   /** The Team's name, which messages about its Locks name it by. */
   name?: string;
   locked?: {
@@ -128,15 +120,6 @@ export interface TeamDefaults extends Overrides {
     deletionWarningOffsetDays?: boolean;
     gracePeriodDays?: boolean;
   };
-}
-
-/** A Rotation binding's values once its overrides are resolved. */
-export interface Effective {
-  lifetimeDays: number;
-  rotationThresholdDays: number;
-  headsUpOffsetDays: number;
-  deletionWarningOffsetDays: number;
-  gracePeriodDays: number;
 }
 
 interface FieldNames {
@@ -155,7 +138,7 @@ const defaultsFields: FieldNames = {
   gracePeriod: "gracePeriod.days",
 };
 
-const overrideFields: FieldNames = {
+const scheduleFields: FieldNames = {
   lifetime: "lifetimeDays",
   threshold: "rotationThresholdDays",
   headsUp: "headsUpOffsetDays",
@@ -176,10 +159,18 @@ interface CheckContext {
   deletionWarning: LockedBy;
   /** The longest Lifetime to suggest. */
   maxLifetime: number;
+  /** The fix when every value a rule involves is Locked. Missing, it's to ask whoever Locks one. */
+  ask?: string;
 }
 
 const ASK_ADMIN = "Ask an Organization admin to change the Organization defaults.";
 const ASK_TEAM_OWNER = "Ask a Team owner to change the Team's defaults.";
+/**
+ * The fix instead for a Rotation binding that keeps a value from before a
+ * Lock of it: the Locked values fit together, as the defaults that hold them
+ * had to when they were saved.
+ */
+const USE_LOCKED = "Use the Locked values.";
 
 /**
  * Checks Organization defaults against the rules and the passwordLifetime
@@ -191,7 +182,7 @@ export function validateDefaults(
   d: RotationDefaults,
   policies: readonly TenantPolicy[] = [],
 ): Violation[] {
-  const v = checkValues(effectiveOf(d), policies, {
+  const v = checkValues(scheduleOfDefaults(d), policies, {
     fields: defaultsFields,
     lifetime: null,
     threshold: null,
@@ -381,62 +372,47 @@ export function policyCaps(d: RotationDefaults, policies: readonly TenantPolicy[
 }
 
 /**
- * The rule for which value a Rotation binding uses, for one of the five:
- * the first that applies of the Organization default, Locked; the Team
- * default, Locked; the binding's own value; the Team default; the
- * Organization default. binding_policy_view and rotationpolicy.Layer give
- * the same answer.
+ * What a new Rotation binding of a Team starts with, for one of the five: the
+ * Organization default if it's Locked, else the Team's own if it sets one,
+ * else the Organization default. rotationpolicy.ForTeam gives the same
+ * answer.
  */
 function pick(
   org: { days: number; locked: boolean },
   team: number | undefined,
-  teamLocked: boolean,
-  own: number | undefined,
+  teamLocked: boolean | undefined,
 ): RotationValue {
   if (org.locked) return { days: org.days, source: "organization", lockedBy: "organization" };
-  if (teamLocked && team !== undefined) return { days: team, source: "team", lockedBy: "team" };
-  if (own !== undefined) return { days: own, source: "binding", lockedBy: null };
-  if (team !== undefined) return { days: team, source: "team", lockedBy: null };
-  return { days: org.days, source: "organization", lockedBy: null };
+  if (team === undefined) return { days: org.days, source: "organization", lockedBy: null };
+  return { days: team, source: "team", lockedBy: teamLocked === true ? "team" : null };
 }
 
 /**
- * The values a Rotation binding with overrides o uses, under the
- * Organization defaults d and its Team's defaults t, and where each comes
- * from, without checking them: resolveTeam does.
+ * The values a new Rotation binding of a Team starts with, under the
+ * Organization defaults d and the Team's own t, and whose default each is,
+ * without checking them against the rules.
  */
-export function layer(d: RotationDefaults, t: TeamDefaults, o: Overrides): RotationValues {
+export function forTeam(d: RotationDefaults, t: TeamDefaults): RotationValues {
+  const { locked = {} } = t;
   return {
-    lifetimeDays: pick(d.lifetime, t.lifetimeDays, t.locked?.lifetimeDays === true, o.lifetimeDays),
+    lifetimeDays: pick(d.lifetime, t.lifetimeDays, locked.lifetimeDays),
     rotationThresholdDays: pick(
       d.rotationThreshold,
       t.rotationThresholdDays,
-      t.locked?.rotationThresholdDays === true,
-      o.rotationThresholdDays,
+      locked.rotationThresholdDays,
     ),
-    headsUpOffsetDays: pick(
-      d.headsUpOffset,
-      t.headsUpOffsetDays,
-      t.locked?.headsUpOffsetDays === true,
-      o.headsUpOffsetDays,
-    ),
+    headsUpOffsetDays: pick(d.headsUpOffset, t.headsUpOffsetDays, locked.headsUpOffsetDays),
     deletionWarningOffsetDays: pick(
       d.deletionWarningOffset,
       t.deletionWarningOffsetDays,
-      t.locked?.deletionWarningOffsetDays === true,
-      o.deletionWarningOffsetDays,
+      locked.deletionWarningOffsetDays,
     ),
-    gracePeriodDays: pick(
-      d.gracePeriod,
-      t.gracePeriodDays,
-      t.locked?.gracePeriodDays === true,
-      o.gracePeriodDays,
-    ),
+    gracePeriodDays: pick(d.gracePeriod, t.gracePeriodDays, locked.gracePeriodDays),
   };
 }
 
 /** The days of each of the values. */
-export function effectiveOfValues(v: RotationValues): Effective {
+export function scheduleOf(v: Record<keyof Schedule, { days: number }>): Schedule {
   return {
     lifetimeDays: v.lifetimeDays.days,
     rotationThresholdDays: v.rotationThresholdDays.days,
@@ -447,83 +423,86 @@ export function effectiveOfValues(v: RotationValues): Effective {
 }
 
 /** How messages name the Team whose defaults Lock a value. */
-function teamName(t: TeamDefaults): string {
-  return t.name ? `The ${t.name} Team's defaults` : "The Team's defaults";
+function teamName(name: string | undefined): string {
+  return name ? `The ${name} Team's defaults` : "The Team's defaults";
 }
 
-/**
- * Applies a Rotation binding's overrides to the Organization defaults, for
- * a binding whose Team sets no defaults of its own, as resolveTeam does.
- */
-export function resolve(
-  d: RotationDefaults,
-  o: Overrides,
-  policy: TenantPolicy = {},
-): { effective: Effective; violations: [] } | { effective: undefined; violations: Violation[] } {
-  return resolveTeam(d, {}, o, policy);
-}
+/** What a Rotation schedule is checked against: what a new Rotation binding of the Team uses. */
+export type ScheduleDefaults = Record<keyof Schedule, Pick<RotationValue, "days" | "lockedBy">> & {
+  /** The longest Lifetime the Organization allows. */
+  maxLifetimeDays: number;
+  /** The Team's name, which messages about its Locks name it by. */
+  teamName?: string;
+};
 
 /**
- * Applies a Rotation binding's overrides to its Team's defaults and the
- * Organization defaults, by the rule in pick, and checks the result. An
- * override of a Locked value, the Organization's or the Team's, breaks the
- * `locked` rule unless it equals the value. A Lifetime the Organization
- * doesn't Lock must be at most the longest it allows.
+ * Checks the Rotation schedule s someone saves on a Rotation binding, against
+ * what a new one of its Team uses now and its Entra tenant's policy. saved is
+ * the one the binding has; without it, it's a new binding.
+ *
+ * Every value must be in range, and fit with the others. A Lock (`locked`),
+ * the longest Lifetime (`lifetime_not_allowed`) and the Entra tenant's limit
+ * (`lifetime_policy_cap`) hold only for a value this save changes, which for a
+ * new binding is all of them.
  */
-export function resolveTeam(
-  d: RotationDefaults,
-  t: TeamDefaults,
-  o: Overrides,
+export function validateSchedule(
+  d: ScheduleDefaults,
+  s: Schedule,
+  saved?: Schedule,
   policy: TenantPolicy = {},
-): { effective: Effective; violations: [] } | { effective: undefined; violations: Violation[] } {
-  const values = layer(d, t, o);
-  const e = effectiveOfValues(values);
-  const f = overrideFields;
+): Violation[] {
+  const f = scheduleFields;
   const v: Violation[] = [];
-  const settings: [string, string, RotationValue, number | undefined][] = [
-    [f.lifetime, "Lifetime", values.lifetimeDays, o.lifetimeDays],
-    [f.threshold, "rotation", values.rotationThresholdDays, o.rotationThresholdDays],
-    [f.headsUp, "Heads-up email", values.headsUpOffsetDays, o.headsUpOffsetDays],
-    [
-      f.deletionWarning,
-      "Deletion warning email",
-      values.deletionWarningOffsetDays,
-      o.deletionWarningOffsetDays,
-    ],
-    [f.gracePeriod, "Grace period", values.gracePeriodDays, o.gracePeriodDays],
-  ];
-  for (const [field, name, value, override] of settings) {
-    if (override === undefined || value.lockedBy === null || override === value.days) continue;
-    const days = plural(value.days, "day");
-    const when =
-      field === f.lifetime ? "" : field === f.gracePeriod ? " after expiry" : " before expiry";
+  let offLock = false;
+  for (const [field, name, when] of [
+    ["lifetimeDays", "Lifetime", ""],
+    ["rotationThresholdDays", "rotation", " before expiry"],
+    ["headsUpOffsetDays", "Heads-up email", " before expiry"],
+    ["deletionWarningOffsetDays", "Deletion warning email", " before expiry"],
+    ["gracePeriodDays", "Grace period", " after expiry"],
+  ] as const) {
+    const lock = d[field];
+    if (lock.lockedBy === null || s[field] === lock.days) continue;
+    offLock = true;
+    const was = saved?.[field];
+    if (was === s[field]) continue;
+    const days = plural(lock.days, "day");
     const [who, ask] =
-      value.lockedBy === "team"
-        ? [teamName(t), "ask a Team owner to unlock it"]
+      lock.lockedBy === "team"
+        ? [teamName(d.teamName), "ask a Team owner to unlock it"]
         : ["The Organization defaults", "ask an Organization admin to unlock it"];
+    const leave =
+      was === undefined || was === lock.days
+        ? `Leave it at ${days}`
+        : `Choose ${days}, leave it at ${plural(was, "day")}`;
     v.push({
       field,
       rule: "locked",
-      message: `${who} lock the ${name} to ${days}${when}. Leave it at ${days}, or ${ask}.`,
+      message: `${who} lock the ${name} to ${days}${when}. ${leave}, or ${ask}.`,
     });
   }
 
-  v.push(
-    ...checkValues(e, [policy], {
-      fields: f,
-      lifetime: values.lifetimeDays.lockedBy,
-      threshold: values.rotationThresholdDays.lockedBy,
-      headsUp: values.headsUpOffsetDays.lockedBy,
-      deletionWarning: values.deletionWarningOffsetDays.lockedBy,
-      maxLifetime: d.lifetime.maxDays,
-    }),
-  );
-  if (values.lifetimeDays.lockedBy !== "organization") v.push(...checkAllowed(e.lifetimeDays, d));
-  return v.length > 0 ? { effective: undefined, violations: v } : { effective: e, violations: [] };
+  const values = checkValues(s, [policy], {
+    fields: f,
+    lifetime: d.lifetimeDays.lockedBy,
+    threshold: d.rotationThresholdDays.lockedBy,
+    headsUp: d.headsUpOffsetDays.lockedBy,
+    deletionWarning: d.deletionWarningOffsetDays.lockedBy,
+    maxLifetime: d.maxLifetimeDays,
+    ...(offLock ? { ask: USE_LOCKED } : {}),
+  });
+  if (saved?.lifetimeDays === s.lifetimeDays) {
+    return [...v, ...values.filter((x) => x.rule !== "lifetime_policy_cap")];
+  }
+  const allowed =
+    d.lifetimeDays.lockedBy === "organization"
+      ? []
+      : checkAllowed(s.lifetimeDays, d.maxLifetimeDays);
+  return [...v, ...values, ...allowed];
 }
 
 /**
- * Checks a Team's own values, the overrides in t, against the Organization
+ * Checks a Team's own values, those of t, against the Organization
  * defaults d, as a Team owner saves them. The fields it sets that the
  * Organization Locks to another value come back in lockedByOrganization,
  * before any rule is checked: the API refuses them with 409
@@ -537,7 +516,7 @@ export function validateTeamDefaults(
   t: TeamDefaults,
   policies: readonly TenantPolicy[] = [],
 ): { lockedByOrganization: string[]; violations: Violation[] } {
-  const f = overrideFields;
+  const f = scheduleFields;
   const lockedByOrganization = (
     [
       [f.lifetime, d.lifetime, t.lifetimeDays],
@@ -552,10 +531,10 @@ export function validateTeamDefaults(
   if (lockedByOrganization.length > 0) return { lockedByOrganization, violations: [] };
 
   // The Team's own Locks don't stop its Team owners changing a value.
-  const values = layer(d, { ...t, locked: {} }, {});
-  const e = effectiveOfValues(values);
+  const values = forTeam(d, { ...t, locked: {} });
+  const s = scheduleOf(values);
   const setsLifetime = t.lifetimeDays !== undefined && !d.lifetime.locked;
-  const v = checkValues(e, setsLifetime ? policies : [], {
+  const v = checkValues(s, setsLifetime ? policies : [], {
     fields: f,
     lifetime: values.lifetimeDays.lockedBy,
     threshold: values.rotationThresholdDays.lockedBy,
@@ -563,7 +542,7 @@ export function validateTeamDefaults(
     deletionWarning: values.deletionWarningOffsetDays.lockedBy,
     maxLifetime: d.lifetime.maxDays,
   });
-  if (setsLifetime) v.push(...checkAllowed(e.lifetimeDays, d));
+  if (setsLifetime) v.push(...checkAllowed(s.lifetimeDays, d.lifetime.maxDays));
   // A Lock holds a value the Team sets. One of what the Organization Locks
   // isn't kept, so it holds nothing to check.
   const locks = [
@@ -602,7 +581,7 @@ export function validateTeamDefaults(
       v.push({
         field,
         rule: "lock_needs_value",
-        message: `A Lock holds the value every Rotation binding of the Team uses, so set the ${name} to Lock it, or leave it unlocked to follow the Organization default.`,
+        message: `A Lock holds the value every new Rotation binding of the Team uses, so set the ${name} to Lock it, or leave it unlocked to follow the Organization default.`,
       });
     }
   }
@@ -614,19 +593,18 @@ export function validateTeamDefaults(
  * against the longest it allows. One out of range breaks `lifetime_range`
  * instead.
  */
-function checkAllowed(lifetime: number, d: RotationDefaults): Violation[] {
-  const { maxDays } = d.lifetime;
+function checkAllowed(lifetime: number, maxDays: number): Violation[] {
   if (!inLifetimeRange(lifetime) || lifetime <= maxDays) return [];
   return [
     {
-      field: overrideFields.lifetime,
+      field: scheduleFields.lifetime,
       rule: "lifetime_not_allowed",
       message: `The Organization defaults don't allow a Lifetime of ${String(lifetime)} days. Choose ${String(maxDays)} days or less.`,
     },
   ];
 }
 
-function effectiveOf(d: RotationDefaults): Effective {
+function scheduleOfDefaults(d: RotationDefaults): Schedule {
   return {
     lifetimeDays: d.lifetime.days,
     rotationThresholdDays: d.rotationThreshold.days,
@@ -661,8 +639,13 @@ function lifetimeFix(locked: LockedBy, unavailable: boolean, text: string): Fix 
  * otherwise an Organization admin.
  */
 function fixes(...fs: Fix[]): string {
+  return openFixes(fs) ?? (fs.some((f) => f.locked === "team") ? ASK_TEAM_OWNER : ASK_ADMIN);
+}
+
+/** The fixes that don't change a Locked value, as a sentence, if there are any. */
+function openFixes(fs: readonly Fix[]): string | undefined {
   const open = fs.filter((f) => f.locked === null).map((f) => f.text);
-  if (open.length === 0) return fs.some((f) => f.locked === "team") ? ASK_TEAM_OWNER : ASK_ADMIN;
+  if (open.length === 0) return undefined;
   const s = open.join(" or ");
   return `${s.charAt(0).toUpperCase()}${s.slice(1)}.`;
 }
@@ -671,18 +654,15 @@ function fixes(...fs: Fix[]): string {
  * The rules that hold for any set of values, against each policy, each
  * checked on its own, but nothing is compared with a Lifetime out of range.
  */
-function checkValues(
-  e: Effective,
-  policies: readonly TenantPolicy[],
-  c: CheckContext,
-): Violation[] {
+function checkValues(s: Schedule, policies: readonly TenantPolicy[], c: CheckContext): Violation[] {
   const v: Violation[] = [];
   const f = c.fields;
   const n = String;
-  const lifetime = e.lifetimeDays;
-  const threshold = e.rotationThresholdDays;
-  const headsUp = e.headsUpOffsetDays;
-  const deletion = e.deletionWarningOffsetDays;
+  const fixesFor = (...fs: Fix[]) => openFixes(fs) ?? c.ask ?? fixes(...fs);
+  const lifetime = s.lifetimeDays;
+  const threshold = s.rotationThresholdDays;
+  const headsUp = s.headsUpOffsetDays;
+  const deletion = s.deletionWarningOffsetDays;
 
   const validLifetime = inLifetimeRange(lifetime);
   if (!validLifetime) {
@@ -693,7 +673,7 @@ function checkValues(
     v.push({
       field: f.lifetime,
       rule: "lifetime_range",
-      message: `A Lifetime must be ${n(MIN_LIFETIME_DAYS)} to ${n(MAX_LIFETIME_DAYS)} days. ${fixes({ locked: c.lifetime, text })}`,
+      message: `A Lifetime must be ${n(MIN_LIFETIME_DAYS)} to ${n(MAX_LIFETIME_DAYS)} days. ${fixesFor({ locked: c.lifetime, text })}`,
     });
   }
   // The longest Lifetime that would do, within the strictest of all the
@@ -705,7 +685,7 @@ function checkValues(
     v.push({
       field: f.lifetime,
       rule: "lifetime_policy_cap",
-      message: `${limits(p, limit)}, so a Lifetime of ${n(lifetime)} days would be refused. ${fixes(
+      message: `${limits(p, limit)}, so a Lifetime of ${n(lifetime)} days would be refused. ${fixesFor(
         // Only if some Lifetime meets every policy.
         lifetimeFix(
           c.lifetime,
@@ -729,7 +709,7 @@ function checkValues(
         message: `The ${name} must be at least 1 day before expiry.`,
       });
   }
-  if (e.gracePeriodDays < 0 || e.gracePeriodDays > MAX_GRACE_PERIOD_DAYS) {
+  if (s.gracePeriodDays < 0 || s.gracePeriodDays > MAX_GRACE_PERIOD_DAYS) {
     v.push({
       field: f.gracePeriod,
       rule: "grace_period_range",
@@ -749,7 +729,7 @@ function checkValues(
     v.push({
       field: f.threshold,
       rule: "threshold_below_lifetime",
-      message: `The rotation must come after the client secret is created: fewer than ${n(lifetime)} days before expiry, its Lifetime. ${fixes(
+      message: `The rotation must come after the client secret is created: fewer than ${n(lifetime)} days before expiry, its Lifetime. ${fixesFor(
         { locked: c.threshold, text: "rotate later" },
         longerLifetime(threshold),
       )}`,
@@ -759,7 +739,7 @@ function checkValues(
     v.push({
       field: f.headsUp,
       rule: "heads_up_above_threshold",
-      message: `The Heads-up email must go out before the rotation: more than ${plural(threshold, "day")} before expiry. ${fixes(
+      message: `The Heads-up email must go out before the rotation: more than ${plural(threshold, "day")} before expiry. ${fixesFor(
         { locked: c.headsUp, text: "send the Heads-up email earlier" },
         { locked: c.threshold, text: "rotate later" },
       )}`,
@@ -769,7 +749,7 @@ function checkValues(
     v.push({
       field: f.headsUp,
       rule: "heads_up_below_lifetime",
-      message: `The Heads-up email must go out after the client secret is created: fewer than ${n(lifetime)} days before expiry, its Lifetime. ${fixes(
+      message: `The Heads-up email must go out after the client secret is created: fewer than ${n(lifetime)} days before expiry, its Lifetime. ${fixesFor(
         { locked: c.headsUp, text: "send the Heads-up email later" },
         longerLifetime(headsUp),
       )}`,
@@ -779,7 +759,7 @@ function checkValues(
     v.push({
       field: f.deletionWarning,
       rule: "deletion_warning_below_threshold",
-      message: `The Deletion warning email must go out after the rotation: fewer than ${plural(threshold, "day")} before expiry. ${fixes(
+      message: `The Deletion warning email must go out after the rotation: fewer than ${plural(threshold, "day")} before expiry. ${fixesFor(
         { locked: c.deletionWarning, text: "send the Deletion warning email later" },
         { locked: c.threshold, text: "rotate earlier" },
       )}`,

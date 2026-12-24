@@ -62,12 +62,13 @@ func TestDueForRotationIgnoresTheSessionTimeZone(t *testing.T) {
 		var id uuid.UUID
 		if err := d.App.QueryRow(ctx, `
 			WITH b AS (
-				INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name)
-				VALUES ($1, $2, 'https://contoso.vault.azure.net/', $3) RETURNING id, app_registration_id
+				INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name,
+					lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+				VALUES ($1, $2, 'https://contoso.vault.azure.net/', $3, 730, $5, $5, 1, 0) RETURNING id, app_registration_id
 			)
 			INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at)
 			SELECT id, app_registration_id, gen_random_uuid(), 'current', $4 FROM b
-			RETURNING binding_id`, org, app, name, endAt).Scan(&id); err != nil {
+			RETURNING binding_id`, org, app, name, endAt, days).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		return id
@@ -83,9 +84,7 @@ func TestDueForRotationIgnoresTheSessionTimeZone(t *testing.T) {
 	if _, err := conn.Exec(ctx, "SET TIME ZONE '"+zone+"'"); err != nil {
 		t.Fatal(err)
 	}
-	due, err := dbq.New(conn).ListBindingsDueForRotation(ctx, dbq.ListBindingsDueForRotationParams{
-		BuiltinThresholdDays: int32(days), RetryFailingSecs: 3600,
-	})
+	due, err := dbq.New(conn).ListBindingsDueForRotation(ctx, 3600)
 	if err != nil {
 		t.Fatal(err)
 	}

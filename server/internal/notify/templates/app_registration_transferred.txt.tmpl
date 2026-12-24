@@ -2,10 +2,6 @@
 
 {{- define "body" -}}
 {{.TransferredBy}} transferred the app registration {{.AppRegistrationName}} from the {{.FromTeam}} Team to the {{.ToTeam}} Team, {{.Moved}}. Nothing changed in Entra or Key Vault. {{.Manages}}
-{{- if .Changed}}
-
-{{.Changed}}
-{{- end}}
 
 {{deflist
   (row "From" "text" (printf "%s Team" .FromTeam))

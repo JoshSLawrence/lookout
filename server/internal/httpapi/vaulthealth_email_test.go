@@ -992,7 +992,7 @@ func TestHealthEmailCountsRotations(t *testing.T) {
 		e.NextRotationAt == nil || !e.NextRotationAt.Equal(end.AddDate(0, 0, -rotationpolicy.Builtin().RotationThreshold.Days)) {
 		t.Errorf("%s", e.raw)
 	}
-	// Its own threshold, unless the Organization's is locked.
+	// Its own threshold, whatever the Organization's is, Locked or not.
 	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 10 WHERE id = $1`, b.Id)
 	if e := fail("its own threshold"); e.NextRotationAt == nil || !e.NextRotationAt.Equal(end.AddDate(0, 0, -10)) {
 		t.Errorf("%s", e.raw)
@@ -1006,8 +1006,7 @@ func TestHealthEmailCountsRotations(t *testing.T) {
 	d = h.defaults(sc.avery, "contoso")
 	d.RotationThreshold = api.DaysDefault{Days: 20, Locked: true}
 	wantStatus(t, h.setDefaults(sc.avery, "contoso", d), http.StatusOK)
-	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 10 WHERE id = $1`, b.Id)
-	if e := fail("a locked default"); e.NextRotationAt == nil || !e.NextRotationAt.Equal(end.AddDate(0, 0, -20)) {
+	if e := fail("a locked default"); e.NextRotationAt == nil || !e.NextRotationAt.Equal(end.AddDate(0, 0, -10)) {
 		t.Errorf("%s", e.raw)
 	}
 	// Another connection's aren't its own.

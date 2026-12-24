@@ -491,8 +491,9 @@ Entra tenants, settings, notifications and audit log.
    name and a URL slug, such as `Contoso` and `contoso`. You become its first
    **Organization admin**. Being a Platform operator gives no access to any
    other Organization.
-3. Optionally, adjust the **Organization defaults**, such as the rotation
-   threshold, Lifetime and notification offsets.
+3. Optionally, adjust the **Organization defaults**: what a new Rotation
+   binding starts with, such as its Lifetime. Changing them later changes no
+   Rotation binding that exists.
 
 To let other people in, invite them by their UPN (user principal name) with
 **Invite** on the **Members** page, as Organization members or Organization
@@ -1395,6 +1396,29 @@ roll back with `helm rollback`, once you've seen why.
 
 Or upgrade as usual, and expect those errors from the old `api` pods until
 they're rolled.
+
+### Upgrading to Rotation bindings that keep their numbers
+
+A Rotation binding now has its own Lifetime, Rotation, Grace period and email
+timings, and no change to a default, a Lock or the longest Lifetime changes
+one that exists
+([ADR-0016](adr/0016-bindings-keep-their-rotation-schedule.md)). Migration
+00089 gives each one the values it uses that day, so none rotates at another
+time. The exception is a binding that a lowered longest Lifetime had stopped:
+it rotates again, with its own Lifetime.
+
+The migration drops what an old `api` and `worker` read those values from.
+From `migrate` finishing to their own restart, an old `api` fails to list app
+registrations and to save some Rotation bindings, defaults and Transfers, and
+an old `worker` starts no due rotation, email or clean-up; the new one does
+them. A rotation already in progress can fail at its last step, with its
+client secret written to Key Vault: the new `worker` finds it there and
+records it. So upgrade as usual, and expect those errors until both are
+replaced, or stop `api` and `worker` before step 3 of [Upgrading](#upgrading).
+
+The API changes in ways its clients have to follow: a Rotation binding has
+`schedule` and `defaults` in place of `overrides`, `effective` and `sources`,
+and creating or changing one takes all five values, in `schedule`.
 
 ### Upgrading to separate database roles
 

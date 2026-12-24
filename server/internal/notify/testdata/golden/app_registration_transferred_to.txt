@@ -10,8 +10,6 @@ Platform Engineering Team to the Payments Team, with 3 Rotation bindings
 and 1 exemption. Nothing changed in Entra or Key Vault. The Payments
 Team manages it from now on, and gets its email.
 
-2 Rotation bindings now use the Payments Team’s defaults.
-
   From            Platform Engineering Team
   To              Payments Team
   Transferred by  Alex Morgan

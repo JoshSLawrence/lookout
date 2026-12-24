@@ -117,10 +117,6 @@ type AppRegistrationTransferredData struct {
 	// exemptions moved with it.
 	Bindings   int `json:"bindings"`
 	Exemptions int `json:"exemptions"`
-	// ChangedBindings is how many of the bindings now rotate with other
-	// settings, under the receiving Team's defaults, which only its email
-	// says.
-	ChangedBindings int `json:"changedBindings,omitempty"`
 	// AppRegistrationURL is the app registration's page.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 }
@@ -144,19 +140,6 @@ func (d AppRegistrationTransferredData) Manages() string {
 		return "The " + d.ToTeam + " Team manages it from now on, and gets its email."
 	}
 	return "The " + d.FromTeam + " Team no longer manages it or gets its email."
-}
-
-// Changed says how many bindings now use the receiving Team's defaults:
-// "2 Rotation bindings now use the Payments Team’s defaults", or "" if
-// none does.
-func (d AppRegistrationTransferredData) Changed() string {
-	switch {
-	case !d.Receiving || d.ChangedBindings == 0:
-		return ""
-	case d.ChangedBindings == 1:
-		return "1 Rotation binding now uses the " + d.ToTeam + " Team’s defaults."
-	}
-	return many(d.ChangedBindings, "Rotation binding") + " now use the " + d.ToTeam + " Team’s defaults."
 }
 
 // TransferRequestSubmittedData is what the email to the receiving Team's

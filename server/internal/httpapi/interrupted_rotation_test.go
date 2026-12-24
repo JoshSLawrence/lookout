@@ -466,7 +466,7 @@ func TestInterruptedRotationEnabledVersion(t *testing.T) {
 func (o *waitingOrg) move() {
 	o.h.t.Helper()
 	wantStatus(o.h.t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
-		api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName}), http.StatusOK)
+		api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName, Schedule: o.b.Schedule}), http.StatusOK)
 	o.h.exec(`UPDATE rotation_bindings SET rotation_started_at = now() - make_interval(secs => $1) WHERE rotation_started_at IS NOT NULL`, crashedFor.Seconds())
 }
 
@@ -837,7 +837,7 @@ func TestInterruptedRotationMovedBeforeItCreated(t *testing.T) {
 			h.hooks.afterAddPassword = func(string) {
 				h.hooks.afterAddPassword = nil
 				wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
-					api.UpdateRotationBindingRequest{RegisteredVaultId: &vault, KeyVaultSecretName: o.b.KeyVaultSecretName}), http.StatusOK)
+					api.UpdateRotationBindingRequest{RegisteredVaultId: &vault, KeyVaultSecretName: o.b.KeyVaultSecretName, Schedule: o.b.Schedule}), http.StatusOK)
 			}
 			key := o.crash(crashWritten)
 			if len(o.waits) != 0 {
@@ -991,7 +991,7 @@ func TestInterruptedRotationMovedAsItTookItsLease(t *testing.T) {
 	o.share(vault, allTeams())
 	o.requestRotation()
 	finish := o.callAsARotationTakesItsLease(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
-		api.UpdateRotationBindingRequest{RegisteredVaultId: &vault, KeyVaultSecretName: o.b.KeyVaultSecretName})
+		api.UpdateRotationBindingRequest{RegisteredVaultId: &vault, KeyVaultSecretName: o.b.KeyVaultSecretName, Schedule: o.b.Schedule})
 	h.hooks.afterAddPassword = func(string) {
 		h.hooks.afterAddPassword = nil
 		wantStatus(t, finish(), http.StatusOK)

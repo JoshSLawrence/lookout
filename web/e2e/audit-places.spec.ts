@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { axeInBothThemes } from "./axe";
 import {
+  builtInSchedule,
   allowUnregisteredVaults,
   createOrganization,
   csrf,
@@ -30,9 +31,8 @@ interface AppRegistrations {
 /**
  * Signs Avery in to a new Organization with two Teams, Payments, with Dana
  * as a Team member, and Billing, and a synced copy of fake Contoso. Billing
- * claimed HR Portal, bound it with its own rotation threshold, and Locked
- * its own, clearing it, before HR Portal went to Payments. Payments changed
- * its defaults; Avery wrote a Note on a client secret of Payroll API, and
+ * claimed HR Portal and bound it, before HR Portal went to Payments, which
+ * changed its defaults; Avery wrote a Note on a client secret of Payroll API, and
  * asked for Build Pipeline for Payments, and denied it. It returns Dana's
  * page, signed in.
  */
@@ -82,28 +82,20 @@ async function setUp(page: Page, browser: Parameters<typeof inviteDana>[1]) {
   const payroll = find("Contoso Payroll API");
   const pipeline = find("Contoso Build Pipeline");
 
-  // Billing's Lock clears HR Portal's binding's own rotation threshold.
+  // Billing gives HR Portal, with its Rotation binding, to Payments.
   await created(`/app-registrations/${hr.id}/claim`, { teamId: billing }, 200);
   await created(`/app-registrations/${hr.id}/bindings`, {
     clientSecretId: hr.secret.id,
     vaultUri: `https://kv-p-${org.suffix}`.slice(0, 32).replace(/-+$/, "") + ".vault.azure.net/",
     keyVaultSecretName: "contoso-hr-portal",
     adoptCurrentValue: true,
-    overrides: { rotationThresholdDays: 25 },
+    schedule: builtInSchedule,
   });
-  await put(`/teams/${billing}/rotation-defaults`, {
-    own: { rotationThresholdDays: 21 },
-    locked: {
-      lifetimeDays: false,
-      rotationThresholdDays: true,
-      headsUpOffsetDays: false,
-      deletionWarningOffsetDays: false,
-      gracePeriodDays: false,
-    },
-    version: 0,
-  });
-  await created(`/app-registrations/${hr.id}/release`, {}, 200);
-  await created(`/app-registrations/${hr.id}/claim`, { teamId: payments }, 200);
+  const transfer = `/app-registrations/${hr.id}/transfer`;
+  const preview = await page.request.get(`${api}${transfer}-preview?teamId=${payments}`);
+  expect(preview.status()).toBe(200);
+  const { fingerprint } = (await preview.json()) as { fingerprint: string };
+  await created(transfer, { teamId: payments, fingerprint }, 200);
 
   await put(`/teams/${payments}/rotation-defaults`, {
     own: { rotationThresholdDays: 20 },
@@ -198,24 +190,17 @@ test("audit entries open the places that show what they name, and who wrote them
   });
 
   await test.step("a row with three links and Who fits a phone", async () => {
-    const locked = row(
-      /Locking the Billing Team’s defaults cleared overrides on Contoso HR Portal/,
-    );
+    const moved = row(/Transferred Contoso HR Portal from Billing to Payments/);
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 720 });
-      await expect(locked.getByRole("link")).toHaveText([
+      await expect(moved.getByRole("link")).toHaveText([
         "Avery Operator",
-        "Billing",
-        "defaults",
         "Contoso HR Portal",
+        "Billing",
+        "Payments",
       ]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      await expectStacked(
-        page,
-        page.getByRole("table", { name: "Audit log" }),
-        locked,
-        "Audit log",
-      );
+      await expectStacked(page, page.getByRole("table", { name: "Audit log" }), moved, "Audit log");
     }
     await page.setViewportSize({ width: 1280, height: 720 });
   });
@@ -244,15 +229,14 @@ test("audit entries open the places that show what they name, and who wrote them
     );
   });
 
-  await test.step("and not another Team's, which aren't its to see", async () => {
+  await test.step("and another Team by its page, any member's to see", async () => {
     await dana.goto(`${p.o}/app-registrations/${p.hr.id}?tab=activity`);
-    const locked = dana
+    const moved = dana
       .getByRole("tabpanel", { name: "Activity" })
       .getByRole("row")
-      .filter({ hasText: /Locking the Billing Team’s defaults cleared overrides/ });
-    await expect(locked).toBeVisible();
-    // Billing's page is any member's; its Defaults are its Team members'.
-    await expect(locked.getByRole("link")).toHaveText(["Billing"]);
+      .filter({ hasText: /Transferred Contoso HR Portal from Billing to Payments/ });
+    await expect(moved).toBeVisible();
+    await expect(moved.getByRole("link")).toHaveText(["Billing", "Payments"]);
   });
   await dana.context().close();
 });

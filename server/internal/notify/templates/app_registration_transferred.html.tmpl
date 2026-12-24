@@ -4,9 +4,6 @@
 {{template "eyebrow" (eyebrow (pill "accent" "Transferred") (printf "%s Team · %s" .ToTeam .AppRegistrationName))}}
 {{template "title" (printf "%s now belongs to the %s Team" .AppRegistrationName .ToTeam)}}
 {{template "lede" (rich (printf "%s transferred the app registration " .TransferredBy) (strong .AppRegistrationName) (printf " from the %s Team to the %s Team, %s. Nothing changed in Entra or Key Vault. %s" .FromTeam .ToTeam .Moved .Manages))}}
-{{- if .Changed}}
-{{template "callout" (callout "neutral" "Settings" .Changed)}}
-{{- end}}
 {{template "deftable" (deftable "Transfer"
   (row "From" "text" (printf "%s Team" .FromTeam))
   (row "To" "text" (printf "%s Team" .ToTeam))

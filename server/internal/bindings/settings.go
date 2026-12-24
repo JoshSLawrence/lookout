@@ -3,7 +3,6 @@ package bindings
 import (
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
@@ -39,9 +38,9 @@ type Settings struct {
 	RegisteredVaultID  *uuid.UUID
 	VaultURI           *string
 	KeyVaultSecretName string
-	// Overrides are the binding's own values; nil takes the Organization
-	// default.
-	Overrides       rotationpolicy.Overrides
+	// Schedule is its Rotation schedule: all five values, which it keeps
+	// until someone edits them.
+	Schedule        rotationpolicy.Schedule
 	ExtraRecipients []string
 	// OverwriteExisting confirms that a Key Vault secret that already
 	// exists, which Lookout didn't write, may be overwritten. It's needed
@@ -53,7 +52,7 @@ type Settings struct {
 type cleaned struct {
 	vault      vaultChoice
 	name       string
-	overrides  rotationpolicy.Overrides
+	schedule   rotationpolicy.Schedule
 	recipients []string
 	overwrite  bool
 }
@@ -77,7 +76,7 @@ func (s Settings) clean(suffixes []string) (cleaned, error) {
 	if err != nil {
 		return cleaned{}, err
 	}
-	return cleaned{vault: vault, name: name, overrides: s.Overrides, recipients: recipients, overwrite: s.OverwriteExisting}, nil
+	return cleaned{vault: vault, name: name, schedule: s.Schedule, recipients: recipients, overwrite: s.OverwriteExisting}, nil
 }
 
 // cleanRecipients checks that each extra address is one bare email
@@ -113,37 +112,34 @@ func cleanRecipients(in []string) ([]string, error) {
 	return out, nil
 }
 
-// overridesOf reads a binding's overrides from its columns.
-func overridesOf(lifetime, threshold, headsUp, deletion, gracePeriod *int32) rotationpolicy.Overrides {
-	return rotationpolicy.Overrides{
-		LifetimeDays:              intPtr(lifetime),
-		RotationThresholdDays:     intPtr(threshold),
-		HeadsUpOffsetDays:         intPtr(headsUp),
-		DeletionWarningOffsetDays: intPtr(deletion),
-		GracePeriodDays:           intPtr(gracePeriod),
+// scheduleOf is the Rotation schedule b keeps.
+func scheduleOf(b dbq.RotationBinding) rotationpolicy.Schedule {
+	return scheduleFrom(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays, b.GracePeriodDays)
+}
+
+// scheduleFrom is a binding's Rotation schedule, from its columns.
+func scheduleFrom(lifetime, threshold, headsUp, deletionWarning, gracePeriod int32) rotationpolicy.Schedule {
+	return rotationpolicy.Schedule{
+		LifetimeDays:              int(lifetime),
+		RotationThresholdDays:     int(threshold),
+		HeadsUpOffsetDays:         int(headsUp),
+		DeletionWarningOffsetDays: int(deletionWarning),
+		GracePeriodDays:           int(gracePeriod),
 	}
 }
 
-func intPtr(x *int32) *int {
-	if x == nil {
-		return nil
+// int32Of converts one of a Rotation schedule's days for the database.
+// ValidateSchedule has already checked it; one out of range becomes -1, which
+// the table refuses.
+func int32Of(days int) int32 {
+	if days < 0 || days > rotationpolicy.MaxLifetimeDays {
+		return -1
 	}
-	v := int(*x)
-	return &v
+	return int32(days)
 }
 
-// int32Ptr converts an override for the database. Resolve has already
-// checked it's a number of days, far inside int32.
-func int32Ptr(x *int) *int32 {
-	if x == nil || *x < math.MinInt32 || *x > math.MaxInt32 {
-		return nil
-	}
-	v := int32(*x)
-	return &v
-}
-
-// tenantPolicy is the Entra tenant's passwordLifetime policy, as Resolve
-// takes it, if Lookout knows one.
+// tenantPolicy is the Entra tenant's passwordLifetime policy, if Lookout
+// knows one.
 func tenantPolicy(name, status string, days *int32) rotationpolicy.TenantPolicy {
 	p := rotationpolicy.TenantPolicy{EntraTenant: name}
 	if status == string(azure.PasswordLifetimeSet) && days != nil {

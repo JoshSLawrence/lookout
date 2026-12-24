@@ -191,7 +191,7 @@ func TestEveryRotationChecksKeyVaultTags(t *testing.T) {
 			wantStatus(o.h.t, res, http.StatusCreated)
 			b := decode[api.RotationBinding](o.h.t, res)
 			res = o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-				VaultUri: new(testVault), KeyVaultSecretName: movedName,
+				VaultUri: new(testVault), KeyVaultSecretName: movedName, Schedule: b.Schedule,
 			})
 			wantStatus(o.h.t, res, http.StatusOK)
 			b = decode[api.RotationBinding](o.h.t, res)
@@ -397,7 +397,7 @@ func TestRotationRefusesAnUntaggedKeyVaultSecret(t *testing.T) {
 	// version is refused again.
 	h.keyVault.SeedSecret(vault, "hand-made", nil)
 	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-		VaultUri: new(testVault), KeyVaultSecretName: "hand-made", OverwriteExisting: new(true),
+		VaultUri: new(testVault), KeyVaultSecretName: "hand-made", OverwriteExisting: new(true), Schedule: b.Schedule,
 	}), http.StatusOK)
 	o.mustRotate()
 	if got := o.binding(o.hr.Id, b.Id); got.State != api.Active {
@@ -596,7 +596,7 @@ func TestBindingTakesItsOwnAppIDInAnyForm(t *testing.T) {
 			ci := decode[api.RotationBinding](t, res)
 			h.keyVault.SeedSecret(vault, "ci-tagged", map[string]string{azure.TagAppID: appIDForms(o.build.AppId)[name]})
 			wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.build.Id, ci.Id), api.UpdateRotationBindingRequest{
-				VaultUri: new(testVault), KeyVaultSecretName: "ci-tagged",
+				VaultUri: new(testVault), KeyVaultSecretName: "ci-tagged", Schedule: ci.Schedule,
 			}), http.StatusOK)
 
 			if n := h.count(`SELECT count(*) FROM audit_entries WHERE action IN ('rotation_binding.rotation_refused', 'rotation_binding.rotation_failed')`); n != 0 {
@@ -658,7 +658,7 @@ func TestBindingRefusesAnotherAppsOrANonAppIDTag(t *testing.T) {
 			KeyVaultSecretName: secretName, OverwriteExisting: new(true),
 		}))
 		wantAPIMessage("moving", h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-			VaultUri: new(testVault), KeyVaultSecretName: secretName, OverwriteExisting: new(true),
+			VaultUri: new(testVault), KeyVaultSecretName: secretName, OverwriteExisting: new(true), Schedule: b.Schedule,
 		}))
 
 		// Rotating into the binding's own Key Vault secret, now so tagged.

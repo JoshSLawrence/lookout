@@ -392,7 +392,7 @@ func TestLiveRotation(t *testing.T) {
 
 	// Bind it, with a real Key Vault pre-check, and rotate.
 	res := h.call(avery, http.MethodPost, "/api/v1/orgs/live/app-registrations/"+app.Id.String()+"/bindings", api.CreateRotationBindingRequest{
-		ClientSecretId: new(old.Id), VaultUri: new(vaultURI.String()), KeyVaultSecretName: name,
+		ClientSecretId: new(old.Id), VaultUri: new(vaultURI.String()), KeyVaultSecretName: name, Schedule: builtinSchedule(),
 	})
 	wantStatus(t, res, http.StatusCreated)
 	binding := decode[api.RotationBinding](t, res)
@@ -481,8 +481,9 @@ func TestLiveRotation(t *testing.T) {
 	missing := "https://lookout-e2e-" + hex.EncodeToString(suffix) + "x.vault.azure.net/"
 	var brokenID uuid.UUID
 	if err := h.pool.QueryRow(t.Context(), `INSERT INTO rotation_bindings
-		(organization_id, app_registration_id, vault_uri, key_vault_secret_name, rotation_requested_at)
-		SELECT organization_id, id, $2, $3, now() FROM app_registrations WHERE id = $1 RETURNING id`,
+		(organization_id, app_registration_id, vault_uri, key_vault_secret_name, rotation_requested_at,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		SELECT organization_id, id, $2, $3, now(), 180, 40, 30, 15, 0 FROM app_registrations WHERE id = $1 RETURNING id`,
 		app.Id, missing, name).Scan(&brokenID); err != nil {
 		t.Fatal(err)
 	}

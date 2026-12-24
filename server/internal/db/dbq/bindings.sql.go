@@ -789,9 +789,7 @@ INSERT INTO rotation_bindings (
 ) VALUES (
     $1, $2, $3, $4::uuid, $5::uuid,
     $6::uuid, $7,
-    $8::integer, $9::integer,
-    $10::integer, $11::integer,
-    $12::integer,
+    $8, $9, $10, $11, $12,
     $13::text[], CASE WHEN $14::boolean THEN now() END, $15
 )
 RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by, rotation_write_now_forced, rotation_lease_secs, grace_period_days
@@ -805,11 +803,11 @@ type InsertBindingParams struct {
 	VaultEntraTenantID        *uuid.UUID
 	VaultKeyVaultConnectionID *uuid.UUID
 	KeyVaultSecretName        string
-	LifetimeDays              *int32
-	RotationThresholdDays     *int32
-	HeadsUpOffsetDays         *int32
-	DeletionWarningOffsetDays *int32
-	GracePeriodDays           *int32
+	LifetimeDays              int32
+	RotationThresholdDays     int32
+	HeadsUpOffsetDays         int32
+	DeletionWarningOffsetDays int32
+	GracePeriodDays           int32
 	ExtraRecipients           []string
 	RequestRotation           bool
 	CreatedBy                 *uuid.UUID
@@ -1068,12 +1066,10 @@ func (q *Queries) ListBindingClientSecretsOf(ctx context.Context, bindingIds []u
 const listBindingSchedules = `-- name: ListBindingSchedules :many
 SELECT b.id, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.grace_period_days,
     b.failing_since, b.consecutive_failures, b.rotation_requested_at,
-    e.display_name AS entra_tenant_name, e.password_lifetime_status, e.password_lifetime_days,
-    c.team_id
+    e.display_name AS entra_tenant_name, e.password_lifetime_status, e.password_lifetime_days
 FROM rotation_bindings b
 JOIN app_registrations a ON a.id = b.app_registration_id
 JOIN entra_tenants e ON e.tenant_id = a.entra_tenant_id
-LEFT JOIN claims c ON c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
 WHERE b.organization_id = $1 AND b.id = ANY ($2::uuid[])
 `
 
@@ -1084,24 +1080,22 @@ type ListBindingSchedulesParams struct {
 
 type ListBindingSchedulesRow struct {
 	ID                        uuid.UUID
-	LifetimeDays              *int32
-	RotationThresholdDays     *int32
-	HeadsUpOffsetDays         *int32
-	DeletionWarningOffsetDays *int32
-	GracePeriodDays           *int32
+	LifetimeDays              int32
+	RotationThresholdDays     int32
+	HeadsUpOffsetDays         int32
+	DeletionWarningOffsetDays int32
+	GracePeriodDays           int32
 	FailingSince              *time.Time
 	ConsecutiveFailures       int32
 	RotationRequestedAt       *time.Time
 	EntraTenantName           string
 	PasswordLifetimeStatus    string
 	PasswordLifetimeDays      *int32
-	TeamID                    *uuid.UUID
 }
 
 // Some of an Organization's Rotation bindings, on any of its app
-// registrations: their overrides and how their rotations go, with the
-// policy of each one's Entra tenant, as GetEntraTenantPolicy reads it, and
-// the Team that claims its app registration, whose defaults it follows.
+// registrations: their Rotation schedules and how their rotations go, with
+// the policy of each one's Entra tenant, as GetEntraTenantPolicy reads it.
 func (q *Queries) ListBindingSchedules(ctx context.Context, arg ListBindingSchedulesParams) ([]ListBindingSchedulesRow, error) {
 	rows, err := q.db.Query(ctx, listBindingSchedules, arg.OrganizationID, arg.Ids)
 	if err != nil {
@@ -1124,7 +1118,6 @@ func (q *Queries) ListBindingSchedules(ctx context.Context, arg ListBindingSched
 			&i.EntraTenantName,
 			&i.PasswordLifetimeStatus,
 			&i.PasswordLifetimeDays,
-			&i.TeamID,
 		); err != nil {
 			return nil, err
 		}
@@ -1140,25 +1133,20 @@ const listBindingsDueForCleanup = `-- name: ListBindingsDueForCleanup :many
 SELECT DISTINCT b.id
 FROM rotation_bindings b
 JOIN binding_client_secrets s ON s.binding_id = b.id AND s.role = 'superseded'
-JOIN LATERAL (SELECT
-    coalesce(p.grace_period_days, $1::integer) AS grace_period_days
-    FROM binding_policy_view p WHERE p.binding_id = b.id
-) e ON true
 WHERE b.paused_at IS NULL
   AND (s.cleanup_requested_at IS NOT NULL
        -- Never before it expires, which also lets the index on end_at narrow it.
-       OR (b.broken_at IS NULL AND s.end_at <= $2::timestamptz
-           AND s.end_at + make_interval(hours => e.grace_period_days * 24) <= $2::timestamptz))
+       OR (b.broken_at IS NULL AND s.end_at <= $1::timestamptz
+           AND s.end_at + make_interval(hours => b.grace_period_days * 24) <= $1::timestamptz))
   AND (s.cleanup_attempted_at IS NULL
-       OR s.cleanup_attempted_at <= $2::timestamptz - make_interval(secs => $3::integer)
+       OR s.cleanup_attempted_at <= $1::timestamptz - make_interval(secs => $2::integer)
        OR s.cleanup_requested_at > s.cleanup_attempted_at)
 ORDER BY b.id
 `
 
 type ListBindingsDueForCleanupParams struct {
-	BuiltinGracePeriodDays int32
-	Now                    time.Time
-	RetrySecs              int32
+	Now       time.Time
+	RetrySecs int32
 }
 
 // Bindings with a superseded client secret to clean up: one whose Grace
@@ -1167,7 +1155,7 @@ type ListBindingsDueForCleanupParams struct {
 // only those forced. One whose last cleanup failed is tried again at most
 // once per retry_secs, unless someone forced it since.
 func (q *Queries) ListBindingsDueForCleanup(ctx context.Context, arg ListBindingsDueForCleanupParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listBindingsDueForCleanup, arg.BuiltinGracePeriodDays, arg.Now, arg.RetrySecs)
+	rows, err := q.db.Query(ctx, listBindingsDueForCleanup, arg.Now, arg.RetrySecs)
 	if err != nil {
 		return nil, err
 	}
@@ -1190,36 +1178,27 @@ const listBindingsDueForRotation = `-- name: ListBindingsDueForRotation :many
 SELECT b.id
 FROM rotation_bindings b
 LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-JOIN binding_policy_view p ON p.binding_id = b.id
 WHERE (
         b.rotation_requested_at IS NOT NULL
-        OR (c.end_at IS NOT NULL AND c.end_at <= now() + make_interval(hours => 24 *
-            coalesce(p.rotation_threshold_days, $1::integer)))
+        OR (c.end_at IS NOT NULL AND c.end_at <= now() + make_interval(hours => 24 * b.rotation_threshold_days))
     )
   AND b.paused_at IS NULL
   AND (b.broken_at IS NULL OR b.rotation_requested_at > b.broken_at)
   AND (b.failing_since IS NULL OR b.last_attempt_at IS NULL
-       OR b.last_attempt_at <= now() - make_interval(secs => $2::integer)
+       OR b.last_attempt_at <= now() - make_interval(secs => $1::integer)
        OR b.rotation_requested_at > b.last_attempt_at)
 ORDER BY b.id
 `
 
-type ListBindingsDueForRotationParams struct {
-	BuiltinThresholdDays int32
-	RetryFailingSecs     int32
-}
-
 // Bindings a rotation is due for: one was asked for, or the current client
-// secret expires within the binding's effective rotation threshold, as
-// binding_policy_view resolves it; builtin_threshold_days is the built-in
-// default, for Organizations that never saved theirs. A failing binding is tried again at most once per
-// retry_failing_secs, unless someone asked for a rotation since its last
-// attempt. A paused binding never is due; a broken one only once someone
-// has asked for a rotation since it broke, which repairs it. The threshold
-// is in 24-hour days: interval days follow summer time in the session's
-// time zone.
-func (q *Queries) ListBindingsDueForRotation(ctx context.Context, arg ListBindingsDueForRotationParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listBindingsDueForRotation, arg.BuiltinThresholdDays, arg.RetryFailingSecs)
+// secret expires within the binding's rotation threshold. A failing binding
+// is tried again at most once per retry_failing_secs, unless someone asked
+// for a rotation since its last attempt. A paused binding never is due; a
+// broken one only once someone has asked for a rotation since it broke,
+// which repairs it. The threshold is in 24-hour days: interval days follow
+// summer time in the session's time zone.
+func (q *Queries) ListBindingsDueForRotation(ctx context.Context, retryFailingSecs int32) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listBindingsDueForRotation, retryFailingSecs)
 	if err != nil {
 		return nil, err
 	}
@@ -1567,18 +1546,13 @@ func (q *Queries) ListRotationsInProgress(ctx context.Context, bindingIds []uuid
 const listSupersededClientSecrets = `-- name: ListSupersededClientSecrets :many
 SELECT m.binding_id, m.app_registration_id, m.key_id, m.end_at, m.superseded_at,
     m.cleanup_requested_at, m.cleanup_attempted_at, s.display_name, s.hint,
-    coalesce(p.grace_period_days, $1::integer)::integer AS grace_period_days
+    b.grace_period_days
 FROM binding_client_secrets m
-JOIN binding_policy_view p ON p.binding_id = m.binding_id
+JOIN rotation_bindings b ON b.id = m.binding_id
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
-WHERE m.binding_id = $2 AND m.role = 'superseded'
+WHERE m.binding_id = $1 AND m.role = 'superseded'
 ORDER BY m.superseded_at, m.key_id
 `
-
-type ListSupersededClientSecretsParams struct {
-	BuiltinGracePeriodDays int32
-	BindingID              uuid.UUID
-}
 
 type ListSupersededClientSecretsRow struct {
 	BindingID          uuid.UUID
@@ -1594,10 +1568,10 @@ type ListSupersededClientSecretsRow struct {
 }
 
 // A binding's superseded client secrets, with Lookout's mirror of each if
-// it has it, and the binding's Grace period in force: how many days after
-// it expires cleanup deletes it. Oldest first.
-func (q *Queries) ListSupersededClientSecrets(ctx context.Context, arg ListSupersededClientSecretsParams) ([]ListSupersededClientSecretsRow, error) {
-	rows, err := q.db.Query(ctx, listSupersededClientSecrets, arg.BuiltinGracePeriodDays, arg.BindingID)
+// it has it, and the binding's Grace period: how many days after it expires
+// cleanup deletes it. Oldest first.
+func (q *Queries) ListSupersededClientSecrets(ctx context.Context, bindingID uuid.UUID) ([]ListSupersededClientSecretsRow, error) {
+	rows, err := q.db.Query(ctx, listSupersededClientSecrets, bindingID)
 	if err != nil {
 		return nil, err
 	}
@@ -1815,10 +1789,10 @@ type LockBindingForRotationRow struct {
 	AppRegistrationID            uuid.UUID
 	VaultUri                     string
 	KeyVaultSecretName           string
-	LifetimeDays                 *int32
-	RotationThresholdDays        *int32
-	HeadsUpOffsetDays            *int32
-	DeletionWarningOffsetDays    *int32
+	LifetimeDays                 int32
+	RotationThresholdDays        int32
+	HeadsUpOffsetDays            int32
+	DeletionWarningOffsetDays    int32
 	ExtraRecipients              []string
 	FailingSince                 *time.Time
 	ConsecutiveFailures          int32
@@ -1848,7 +1822,7 @@ type LockBindingForRotationRow struct {
 	RotationWriteNowUsedBy       *uuid.UUID
 	RotationWriteNowForced       bool
 	RotationLeaseSecs            int32
-	GracePeriodDays              *int32
+	GracePeriodDays              int32
 	LeaseActive                  bool
 	ObjectID                     uuid.UUID
 	AppID                        uuid.UUID
@@ -2698,11 +2672,11 @@ UPDATE rotation_bindings SET
     vault_entra_tenant_id = $3::uuid,
     vault_key_vault_connection_id = $4::uuid,
     key_vault_secret_name = $5,
-    lifetime_days = $6::integer,
-    rotation_threshold_days = $7::integer,
-    heads_up_offset_days = $8::integer,
-    deletion_warning_offset_days = $9::integer,
-    grace_period_days = $10::integer,
+    lifetime_days = $6,
+    rotation_threshold_days = $7,
+    heads_up_offset_days = $8,
+    deletion_warning_offset_days = $9,
+    grace_period_days = $10,
     extra_recipients = $11::text[],
     rotation_requested_at = CASE WHEN $12::boolean THEN clock_timestamp() ELSE rotation_requested_at END,
     -- A new vault or name hasn't been written to yet.
@@ -2720,11 +2694,11 @@ type UpdateBindingParams struct {
 	VaultEntraTenantID        *uuid.UUID
 	VaultKeyVaultConnectionID *uuid.UUID
 	KeyVaultSecretName        string
-	LifetimeDays              *int32
-	RotationThresholdDays     *int32
-	HeadsUpOffsetDays         *int32
-	DeletionWarningOffsetDays *int32
-	GracePeriodDays           *int32
+	LifetimeDays              int32
+	RotationThresholdDays     int32
+	HeadsUpOffsetDays         int32
+	DeletionWarningOffsetDays int32
+	GracePeriodDays           int32
 	ExtraRecipients           []string
 	RequestRotation           bool
 	ID                        uuid.UUID

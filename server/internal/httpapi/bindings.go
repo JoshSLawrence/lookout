@@ -38,7 +38,7 @@ func (s *Server) CreateRotationBinding(ctx context.Context, req api.CreateRotati
 			message: "startFrom must be existing, to start from one of the app registration's client secrets, or new, to start with a new one. Check it against openapi.yaml."}, nil
 	}
 	n := bindings.NewBinding{
-		Settings:   settingsFromJSON(b.RegisteredVaultId, b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting),
+		Settings:   settingsFromJSON(b.RegisteredVaultId, b.VaultUri, b.KeyVaultSecretName, b.Schedule, b.ExtraRecipients, b.OverwriteExisting),
 		StartFresh: b.StartFrom != nil && *b.StartFrom == api.New,
 	}
 	if b.ClientSecretId != nil {
@@ -92,7 +92,7 @@ func (s *Server) UpdateRotationBinding(ctx context.Context, req api.UpdateRotati
 	}
 	b := req.Body
 	updated, err := s.Bindings.Update(ctx, m, req.AppRegistrationId, req.BindingId,
-		settingsFromJSON(b.RegisteredVaultId, b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting))
+		settingsFromJSON(b.RegisteredVaultId, b.VaultUri, b.KeyVaultSecretName, b.Schedule, b.ExtraRecipients, b.OverwriteExisting))
 	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
 		return api.UpdateRotationBinding422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_rotation_binding", v)}, nil
 	}
@@ -275,8 +275,8 @@ func (s *Server) SetRotationBindingNote(ctx context.Context, req api.SetRotation
 	return api.SetRotationBindingNote200JSONResponse(noteJSON(n)), nil
 }
 
-func settingsFromJSON(registeredVault *uuid.UUID, vault *string, name string, o *api.BindingOverrides, recipients *api.ExtraRecipients, overwrite *bool) bindings.Settings {
-	s := bindings.Settings{RegisteredVaultID: registeredVault, VaultURI: vault, KeyVaultSecretName: name, Overrides: overridesFromJSON(o)}
+func settingsFromJSON(registeredVault *uuid.UUID, vault *string, name string, schedule api.RotationSchedule, recipients *api.ExtraRecipients, overwrite *bool) bindings.Settings {
+	s := bindings.Settings{RegisteredVaultID: registeredVault, VaultURI: vault, KeyVaultSecretName: name, Schedule: scheduleFromJSON(schedule)}
 	if recipients != nil {
 		s.ExtraRecipients = *recipients
 	}
@@ -329,25 +329,6 @@ func keyVaultSecretWritten(b bindings.Binding) bool {
 	return b.KeyVaultSecretWritten()
 }
 
-func overridesFromJSON(o *api.BindingOverrides) rotationpolicy.Overrides {
-	if o == nil {
-		return rotationpolicy.Overrides{}
-	}
-	return rotationpolicy.Overrides{
-		LifetimeDays: o.LifetimeDays, RotationThresholdDays: o.RotationThresholdDays,
-		HeadsUpOffsetDays: o.HeadsUpOffsetDays, DeletionWarningOffsetDays: o.DeletionWarningOffsetDays,
-		GracePeriodDays: o.GracePeriodDays,
-	}
-}
-
-func overridesJSON(o rotationpolicy.Overrides) api.BindingOverrides {
-	return api.BindingOverrides{
-		LifetimeDays: o.LifetimeDays, RotationThresholdDays: o.RotationThresholdDays,
-		HeadsUpOffsetDays: o.HeadsUpOffsetDays, DeletionWarningOffsetDays: o.DeletionWarningOffsetDays,
-		GracePeriodDays: o.GracePeriodDays,
-	}
-}
-
 // bindingJSON is a binding with its Note.
 func (s *Server) bindingJSON(ctx context.Context, m tenancy.Membership, b bindings.Binding) (api.RotationBinding, error) {
 	list, err := s.Notes.List(ctx, m, b.AppRegistrationID)
@@ -374,7 +355,9 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 		AppRegistrationId:         b.AppRegistrationID,
 		VaultUri:                  b.VaultUri,
 		KeyVaultSecretName:        b.KeyVaultSecretName,
-		Overrides:                 overridesJSON(b.Overrides()),
+		Schedule:                  scheduleJSON(b.Schedule()),
+		Defaults:                  bindingDefaultsJSON(b),
+		InvalidReason:             invalidReason(b.Invalid),
 		ExtraRecipients:           b.ExtraRecipients,
 		State:                     api.BindingState(b.State),
 		FailingSince:              b.FailingSince,
@@ -405,12 +388,6 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 		out.RegisteredVault = &api.BindingRegisteredVault{Id: v.ID, Name: v.Name}
 	}
 	out.Warning = bindingWarning(b)
-	out.Effective = effectiveJSON(b.Effective)
-	out.Sources = rotationValuesJSON(b.Values)
-	if len(b.Invalid) > 0 {
-		reason := b.Invalid.Error()
-		out.InvalidReason = &reason
-	}
 	out.CurrentClientSecret = currentJSON(b.Current)
 	out.Rotation = rotationJSON(b.Rotation)
 	for i, cs := range b.Superseded {
@@ -419,16 +396,45 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 	return out
 }
 
-// effectiveJSON are the values a binding rotates with. It's nil if they no
-// longer resolve.
-func effectiveJSON(e *rotationpolicy.Effective) *api.EffectiveValues {
-	if e == nil {
+// scheduleJSON is a binding's Rotation schedule as the API answers it.
+func scheduleJSON(s rotationpolicy.Schedule) api.RotationSchedule {
+	return api.RotationSchedule{
+		LifetimeDays: s.LifetimeDays, RotationThresholdDays: s.RotationThresholdDays, HeadsUpOffsetDays: s.HeadsUpOffsetDays,
+		DeletionWarningOffsetDays: s.DeletionWarningOffsetDays, GracePeriodDays: s.GracePeriodDays,
+	}
+}
+
+func scheduleFromJSON(s api.RotationSchedule) rotationpolicy.Schedule {
+	return rotationpolicy.Schedule{
+		LifetimeDays: s.LifetimeDays, RotationThresholdDays: s.RotationThresholdDays, HeadsUpOffsetDays: s.HeadsUpOffsetDays,
+		DeletionWarningOffsetDays: s.DeletionWarningOffsetDays, GracePeriodDays: s.GracePeriodDays,
+	}
+}
+
+// invalidReason is why a binding can't rotate with its values. It's nil if it
+// can.
+func invalidReason(v rotationpolicy.Violations) *string {
+	if len(v) == 0 {
 		return nil
 	}
-	return &api.EffectiveValues{
-		LifetimeDays: e.LifetimeDays, RotationThresholdDays: e.RotationThresholdDays,
-		HeadsUpOffsetDays: e.HeadsUpOffsetDays, DeletionWarningOffsetDays: e.DeletionWarningOffsetDays,
-		GracePeriodDays: e.GracePeriodDays,
+	reason := v.Error()
+	return &reason
+}
+
+// bindingDefaultsJSON are what a new binding of b's Team would start with.
+func bindingDefaultsJSON(b bindings.Binding) api.BindingDefaults {
+	one := func(v rotationpolicy.Value) api.BindingDefault {
+		out := api.BindingDefault{Days: v.Days}
+		if v.LockedBy != rotationpolicy.LockedByNobody {
+			by := api.BindingDefaultLockedBy(v.LockedBy)
+			out.LockedBy = &by
+		}
+		return out
+	}
+	d := b.Defaults
+	return api.BindingDefaults{
+		LifetimeDays: one(d.Lifetime), RotationThresholdDays: one(d.RotationThreshold), HeadsUpOffsetDays: one(d.HeadsUpOffset),
+		DeletionWarningOffsetDays: one(d.DeletionWarningOffset), GracePeriodDays: one(d.GracePeriod), MaxLifetimeDays: b.MaxLifetimeDays,
 	}
 }
 

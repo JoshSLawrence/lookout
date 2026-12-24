@@ -130,64 +130,31 @@ func TestBindingEntriesRecordTheirVault(t *testing.T) {
 	}
 }
 
-// TestLockedOverridesNameTheirVault covers the overrides a Lock would clear,
-// which the Defaults page and a Team's Defaults tab list, and the audit
-// entry for those it cleared: each names its binding's vault, and the entry
-// on the app registration leaves its Registered vault out for a later Team,
-// as it does every binding's (audit.TeamDetails).
-func TestLockedOverridesNameTheirVault(t *testing.T) {
+// TestOldClearedOverridesNameTheirVault covers the entries of overrides a
+// Lock cleared, from before a Rotation binding kept its own values: each
+// names its binding's vault, and leaves its Registered vault out for a later
+// Team, as every binding's entries do (audit.TeamDetails).
+func TestOldClearedOverridesNameTheirVault(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
-	threshold := 20
-	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
-		AdoptCurrentValue: new(true), RegisteredVaultId: &v.Id,
-		Overrides: &api.BindingOverrides{RotationThresholdDays: &threshold},
-	})
-	wantStatus(t, res, http.StatusCreated)
-	build := o.detail(o.build.Id).AppRegistration
-	res = o.createBinding(o.blake, build, "ci", api.CreateRotationBindingRequest{
-		AdoptCurrentValue: new(true), VaultUri: new(otherVault),
-		Overrides: &api.BindingOverrides{RotationThresholdDays: &threshold},
-	})
-	wantStatus(t, res, http.StatusCreated)
-
-	wantVaults := func(what string, os []api.RotationOverride) {
-		t.Helper()
-		if len(os) != 2 {
-			t.Fatalf("%s: %d overrides, want 2: %+v", what, len(os), os)
-		}
-		for _, x := range os {
-			switch x.AppRegistrationId {
-			case o.hr.Id:
-				if x.VaultUri != testVault || x.RegisteredVault == nil || *x.RegisteredVault != (api.BindingRegisteredVault{Id: v.Id, Name: v.Name}) {
-					t.Errorf("%s: hr-portal's is %+v", what, x)
-				}
-			case o.build.Id:
-				if x.VaultUri != otherVault || x.RegisteredVault != nil {
-					t.Errorf("%s: ci's is %+v", what, x)
-				}
-			default:
-				t.Errorf("%s: %+v", what, x)
-			}
-		}
+	b := o.onVault(v)
+	if err := audit.Record(t.Context(), dbqOf(h), audit.Entry{
+		Organization: &o.orgID, Actor: audit.Account(o.avery.accountID, audit.RoleOrganizationAdmin), Action: audit.AppRegistrationOverridesCleared,
+		TargetType: audit.TargetAppRegistration, TargetID: o.hr.Id.String(),
+		Details: map[string]any{"appRegistrationId": o.hr.Id.String(), "appRegistration": o.hr.DisplayName, "cleared": []map[string]any{{
+			"kind": "rotation_binding", "id": b.Id.String(), "keyVaultSecretName": b.KeyVaultSecretName, "vaultUri": testVault,
+			"registeredVaultId": v.Id.String(), "registeredVault": v.Name, "field": "rotationThresholdDays", "old": 20,
+		}}},
+		Related: audit.ForAppRegistration(o.hr.Id, o.contoso, &o.payments.Id),
+	}); err != nil {
+		t.Fatal(err)
 	}
-	res = h.get(o.avery.Client, "/api/v1/orgs/contoso/defaults/overrides")
-	wantStatus(t, res, http.StatusOK)
-	wantVaults("the Organization's", decode[api.RotationOverrides](t, res).Overrides)
-	res = h.get(o.blake.Client, teamPath("contoso", o.payments.Id)+"/rotation-defaults/overrides")
-	wantStatus(t, res, http.StatusOK)
-	wantVaults("the Team's", decode[api.TeamRotationOverrides](t, res).Overrides)
 
-	// Locking the Organization's threshold clears both, and the entry on
-	// each app registration records the binding's vault.
-	d := h.defaults(o.avery, "contoso")
-	d.RotationThreshold = api.DaysDefault{Days: d.RotationThreshold.Days, Locked: true}
-	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
-	cleared := func(br *browser, app uuid.UUID) map[string]any {
+	cleared := func(br *browser) map[string]any {
 		t.Helper()
-		res := h.get(br.Client, appPath(app)+"/activity?limit=100")
+		res := h.get(br.Client, appPath(o.hr.Id)+"/activity?limit=100")
 		wantStatus(t, res, http.StatusOK)
 		for _, e := range decode[api.AuditPage](t, res).Entries {
 			if audit.Action(e.Action) != audit.AppRegistrationOverridesCleared {
@@ -203,29 +170,22 @@ func TestLockedOverridesNameTheirVault(t *testing.T) {
 		t.Fatal("no entry for the overrides the Lock cleared")
 		return nil
 	}
-	if got := cleared(o.blake, o.hr.Id); got["vaultUri"] != testVault || got["registeredVault"] != v.Name || got["registeredVaultId"] != v.Id.String() {
+	if got := cleared(o.blake); got["vaultUri"] != testVault || got["registeredVault"] != v.Name || got["registeredVaultId"] != v.Id.String() {
 		t.Errorf("hr-portal's cleared override: %v", got)
-	}
-	// On an unregistered vault, null for both, as other entries record it.
-	got := cleared(o.blake, o.build.Id)
-	vault, hasVault := got["registeredVault"]
-	vaultID, hasID := got["registeredVaultId"]
-	if got["vaultUri"] != otherVault || !hasVault || !hasID || vault != nil || vaultID != nil {
-		t.Errorf("ci's cleared override: %v", got)
 	}
 
 	// Once Operations claims HR Portal, its Team owner reads the entry
 	// without the Registered vault, and with the rest.
 	wantStatus(t, h.release(o.blake, o.hr.Id), http.StatusOK)
 	wantStatus(t, h.claim(o.avery, o.hr.Id, o.ops.Id), http.StatusOK)
-	got = cleared(o.dana, o.hr.Id)
+	got := cleared(o.dana)
 	if _, ok := got["registeredVault"]; ok {
 		t.Errorf("the later Team reads the Registered vault: %v", got)
 	}
 	if _, ok := got["registeredVaultId"]; ok {
 		t.Errorf("the later Team reads the Registered vault's ID: %v", got)
 	}
-	if got["vaultUri"] != testVault || got["keyVaultSecretName"] != "contoso-hr-portal-client-secret" {
+	if got["vaultUri"] != testVault || got["keyVaultSecretName"] != b.KeyVaultSecretName {
 		t.Errorf("the later Team reads %v", got)
 	}
 }

@@ -12,9 +12,9 @@ export interface ScheduleRow {
   value: string;
   /** The days in force, where its point goes: null while what's typed isn't a number. */
   days: number | null;
-  /** What it follows, such as "Organization default", if it isn't set here. */
+  /** What a Team's follows, such as "Organization default", if it isn't set here. */
   inherited?: string | false;
-  /** Who Locks it, a sentence, when a level above does: it can't be changed here. */
+  /** Who Locks it, in sentences, when a level above does: it can't be typed here. */
   lockedAbove?: ReactNode;
   /** This level's own Lock. */
   lock?: Omit<SettingLock, "label">;
@@ -22,9 +22,9 @@ export interface ScheduleRow {
   changed?: boolean;
   errors?: ReactNode[];
   warnings?: ReactNode[];
-  /** Where its value comes from, after its help. */
+  /** What it's instead of, after its help. */
   source?: ReactNode;
-  /** The link that goes back to the level above's value, while it has its own. */
+  /** The link that uses the level above's value, or what a new Rotation binding does, while it has another. */
   follow?: { text: string; onPress: () => void } | false;
   placeholder?: string;
   /** The width of its box, a Tailwind max-width class, if it isn't a number's. */
@@ -220,17 +220,20 @@ export function RotationScheduleFields({
     lockColumn,
     children: row.children,
   });
-  /** The link back to the level above's value. It goes once pressed, so focus goes to its box. */
+  /** The link that uses the other value. It goes once pressed, so focus goes to its box, or to what says it's Locked. */
   const follow = (key: keyof typeof names, row: ScheduleRow, id: string) =>
     row.follow && (
       <button
         type="button"
         className={cx("cursor-pointer text-left text-[13px]", linkStyles)}
         // Named for its row, as each row can have one.
-        aria-label={`${row.follow.text} for ${inSentence(key)}`}
+        aria-label={`${row.follow.text} for the ${names[key].label}`}
         onClick={() => {
           if (row.follow) row.follow.onPress();
-          document.getElementById(id)?.focus();
+          const locked = row.lockedAbove !== undefined;
+          const next = document.getElementById(locked ? `${id}-help` : id);
+          if (locked && next) next.tabIndex = -1;
+          next?.focus();
         }}
       >
         {row.follow.text}

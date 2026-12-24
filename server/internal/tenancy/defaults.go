@@ -96,11 +96,13 @@ func (s *Service) Defaults(ctx context.Context, m Membership) (OrganizationDefau
 // Lookout knows, fail with
 // rotationpolicy.Violations. Either way nothing changes. A change is
 // audited with the old and new values; saving the same ones again changes
-// and records nothing. Locking a default clears the Rotation bindings'
-// overrides of it; the audit entry lists each with its old value, and each app registration whose overrides it
-// cleared gets an entry of its own, for its Activity and its Team's. It
-// clears each Team's own value of it too, and its Lock: the entry lists
-// those in clearedTeamDefaults, and each Team gets an entry of its own.
+// and records nothing.
+//
+// No Rotation binding changes: each keeps its own values. Locking a default
+// clears each Team's own value of it, and its Lock, and lowering the longest
+// Lifetime allowed lowers each Team's own Lifetime that's over it. The audit
+// entry lists those in clearedTeamDefaults and loweredTeamDefaults, with what
+// each was, and each Team gets an entry of its own, for its Activity.
 func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationDefaults) (OrganizationDefaults, error) {
 	if !m.IsAdmin() {
 		return OrganizationDefaults{}, ErrForbidden
@@ -137,8 +139,7 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 		if old.Equal(d) {
 			return nil
 		}
-		var cleared []RotationOverride
-		var clearedTeams []TeamDefaultValue
+		var cleared, lowered []TeamDefaultValue
 		if !old.Defaults.Equal(d.Defaults) {
 			row, err := defaultsRow(m.OrgID, d.Defaults)
 			if err != nil {
@@ -147,11 +148,13 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 			if err := q.UpsertOrganizationDefaults(ctx, row); err != nil {
 				return fmt.Errorf("save the Organization defaults: %w", err)
 			}
-			if cleared, err = clearLockedOverrides(ctx, q, m.OrgID, d.Defaults); err != nil {
+			if cleared, err = clearLockedTeamDefaults(ctx, q, m, d.Defaults); err != nil {
 				return err
 			}
-			if clearedTeams, err = clearLockedTeamDefaults(ctx, q, m, d.Defaults); err != nil {
-				return err
+			if d.Lifetime.MaxDays < old.Lifetime.MaxDays {
+				if lowered, err = lowerTeamLifetimes(ctx, q, m, d.Defaults); err != nil {
+					return err
+				}
 			}
 		}
 		if old.SyncIntervalSeconds != d.SyncIntervalSeconds {
@@ -178,10 +181,10 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 		}
 		details := map[string]any{"from": old, "to": d}
 		if len(cleared) > 0 {
-			details["clearedOverrides"] = clearedJSON(cleared)
+			details["clearedTeamDefaults"] = oldTeamDefaultsJSON(cleared)
 		}
-		if len(clearedTeams) > 0 {
-			details["clearedTeamDefaults"] = clearedTeamJSON(clearedTeams)
+		if len(lowered) > 0 {
+			details["loweredTeamDefaults"] = oldTeamDefaultsJSON(lowered)
 		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID,
@@ -193,10 +196,10 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 		}); err != nil {
 			return err
 		}
-		if err := auditClearedOverrides(ctx, q, m.OrgID, m.actor(), cleared, nil); err != nil {
+		if err := auditClearedTeamDefaults(ctx, q, m.OrgID, m.actor(), cleared); err != nil {
 			return err
 		}
-		return auditClearedTeamDefaults(ctx, q, m.OrgID, m.actor(), clearedTeams)
+		return auditLoweredTeamLifetimes(ctx, q, m.OrgID, m.actor(), lowered, d.Lifetime.MaxDays)
 	})
 	if err != nil {
 		return OrganizationDefaults{}, err
@@ -220,7 +223,7 @@ func tenantPolicies(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) ([]rot
 }
 
 // LoadDefaults reads the Organization's defaults through q, which may be
-// the caller's transaction: package bindings resolves a Rotation binding's
+// the caller's transaction: package bindings checks a Rotation binding's
 // values against them under the Organization's lock.
 func LoadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (OrganizationDefaults, error) {
 	return loadDefaults(ctx, q, orgID)

@@ -394,10 +394,9 @@ WITH apps AS (
     FROM rotation_bindings b
     JOIN apps a ON a.id = b.app_registration_id
     JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-    JOIN binding_policy_view p ON p.binding_id = b.id
     WHERE b.organization_id = $4
       AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
-      AND c.end_at - make_interval(hours => 24 * coalesce(p.rotation_threshold_days, $6::integer))
+      AND c.end_at - make_interval(hours => 24 * b.rotation_threshold_days)
           <= $5::timestamptz
 ), bindings AS (
     SELECT b.app_registration_id, b.state
@@ -445,12 +444,11 @@ SELECT
 `
 
 type GetAppRegistrationSummaryParams struct {
-	Now                  time.Time
-	AttentionStates      []string
-	TeamID               *uuid.UUID
-	OrganizationID       uuid.UUID
-	Until                time.Time
-	BuiltinThresholdDays int32
+	Now             time.Time
+	AttentionStates []string
+	TeamID          *uuid.UUID
+	OrganizationID  uuid.UUID
+	Until           time.Time
 }
 
 type GetAppRegistrationSummaryRow struct {
@@ -539,7 +537,6 @@ func (q *Queries) GetAppRegistrationSummary(ctx context.Context, arg GetAppRegis
 		arg.TeamID,
 		arg.OrganizationID,
 		arg.Until,
-		arg.BuiltinThresholdDays,
 	)
 	var i GetAppRegistrationSummaryRow
 	err := row.Scan(
@@ -730,16 +727,11 @@ func (q *Queries) ListEntraTenantsToReread(ctx context.Context) ([]uuid.UUID, er
 
 const listGracePeriodsOf = `-- name: ListGracePeriodsOf :many
 SELECT m.app_registration_id, m.key_id,
-    coalesce(p.grace_period_days, $1::integer)::integer AS grace_period_days
+    b.grace_period_days
 FROM binding_client_secrets m
-JOIN binding_policy_view p ON p.binding_id = m.binding_id
-WHERE m.app_registration_id = ANY ($2::uuid[]) AND m.role = 'superseded'
+JOIN rotation_bindings b ON b.id = m.binding_id
+WHERE m.app_registration_id = ANY ($1::uuid[]) AND m.role = 'superseded'
 `
-
-type ListGracePeriodsOfParams struct {
-	BuiltinGracePeriodDays int32
-	AppRegistrationIds     []uuid.UUID
-}
 
 type ListGracePeriodsOfRow struct {
 	AppRegistrationID uuid.UUID
@@ -747,11 +739,11 @@ type ListGracePeriodsOfRow struct {
 	GracePeriodDays   int32
 }
 
-// The Grace period in force on each superseded client secret of the Rotation
+// The Grace period of each superseded client secret of the Rotation
 // bindings of some app registrations: how many days after it expires
 // cleanup deletes it. A connection's own superseded ones have none.
-func (q *Queries) ListGracePeriodsOf(ctx context.Context, arg ListGracePeriodsOfParams) ([]ListGracePeriodsOfRow, error) {
-	rows, err := q.db.Query(ctx, listGracePeriodsOf, arg.BuiltinGracePeriodDays, arg.AppRegistrationIds)
+func (q *Queries) ListGracePeriodsOf(ctx context.Context, appRegistrationIds []uuid.UUID) ([]ListGracePeriodsOfRow, error) {
+	rows, err := q.db.Query(ctx, listGracePeriodsOf, appRegistrationIds)
 	if err != nil {
 		return nil, err
 	}

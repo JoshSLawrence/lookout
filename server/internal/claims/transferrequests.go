@@ -100,8 +100,8 @@ func (s *Service) submitTransfer(ctx context.Context, tx pgx.Tx, q *dbq.Queries,
 }
 
 // PreviewTransferRequest works out what accepting a pending Transfer
-// request would do, as of now, with every setting that changes under the
-// receiving Team's defaults: what PreviewTransfer shows someone who can
+// request would do, as of now, with whether each binding's vault is shared
+// with the receiving Team: what PreviewTransfer shows someone who can
 // manage both Teams, which Accept confirms with its fingerprint. Only
 // someone who may accept it can ask: a Team owner of the receiving Team or
 // an Organization admin. Anyone else who sees it is refused with
@@ -144,8 +144,7 @@ func (s *Service) PreviewTransferRequest(ctx context.Context, m tenancy.Membersh
 // is transferred to the receiving Team exactly as a transfer at once
 // would, with the preview worked out again under the Organization's lock
 // and compared with fingerprint, the one PreviewTransferRequest gave the
-// person (ErrTransferChanged), and refused if a binding blocks it
-// (*TransferBlockedError). A Team owner of the receiving Team or an
+// person (ErrTransferChanged). A Team owner of the receiving Team or an
 // Organization admin may; anyone else who sees it is refused with
 // tenancy.ErrForbidden.
 func (s *Service) AcceptTransfer(ctx context.Context, m tenancy.Membership, requestID uuid.UUID, fingerprint string) (Transferred, error) {

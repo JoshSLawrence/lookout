@@ -505,7 +505,7 @@ describe("Team defaults", () => {
     ).toBe("Changed the Payments Team’s defaults: Rotation 21 days → Organization default");
   });
 
-  it("says what a Team Lock changed, and the overrides it cleared", () => {
+  it("says what a Team Lock changed, and the overrides it cleared in an older entry", () => {
     expect(
       describeAuditEntry(
         entry("team.rotation_defaults_changed", {
@@ -660,6 +660,35 @@ describe("Team defaults", () => {
       ),
     ).toBe(
       "Changed the Organization defaults: Rotation. Locking cleared 1 Team default: the Payments Team’s Rotation, 45 days, Locked",
+    );
+  });
+
+  it("says which Teams' Lifetimes a lower longest one lowered, and from what", () => {
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Identity",
+          reason: "longest_lifetime_lowered",
+          from: { lifetimeDays: 365 },
+          to: { lifetimeDays: 200 },
+        }),
+      ),
+    ).toBe(
+      "Lowering the longest Lifetime in the Organization defaults changed the Identity Team’s defaults: Lifetime 365 days → 200 days",
+    );
+    expect(
+      describeAuditEntry(
+        entry("organization_defaults.changed", {
+          from: { lifetime: { days: 180, locked: false, maxDays: 365 } },
+          to: { lifetime: { days: 180, locked: false, maxDays: 200 } },
+          loweredTeamDefaults: [
+            { teamId: "t1", team: "Identity", field: "lifetimeDays", old: 365, locked: false },
+            { teamId: "t2", team: "Fabrikam Apps", field: "lifetimeDays", old: 300, locked: false },
+          ],
+        }),
+      ),
+    ).toBe(
+      "Changed the Organization defaults: Lifetime. A lower longest Lifetime lowered 2 Team defaults: the Identity Team’s Lifetime, 365 days; the Fabrikam Apps Team’s Lifetime, 300 days",
     );
   });
 });

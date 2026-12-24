@@ -123,20 +123,18 @@ func (q *Queries) CountRegisteredVaultBindingsByTeam(ctx context.Context, arg Co
 const countRotationsReaching = `-- name: CountRotationsReaching :one
 SELECT count(*)::bigint AS bindings,
     count(*) FILTER (WHERE b.registered_vault_id IS NULL)::bigint AS unregistered,
-    coalesce(min(c.end_at - make_interval(hours => 24 * coalesce(p.rotation_threshold_days, $1::integer)))
+    coalesce(min(c.end_at - make_interval(hours => 24 * b.rotation_threshold_days))
         FILTER (WHERE b.paused_at IS NULL AND b.broken_at IS NULL), '0001-01-01 00:00:00+00')::timestamptz AS next_rotation_at
 FROM rotation_bindings b
 LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
 LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-JOIN binding_policy_view p ON p.binding_id = b.id
-WHERE b.organization_id = $2
-  AND (b.registered_vault_id = $3::uuid
-    OR v.key_vault_connection_id = $4::uuid
-    OR b.vault_key_vault_connection_id = $4::uuid)
+WHERE b.organization_id = $1
+  AND (b.registered_vault_id = $2::uuid
+    OR v.key_vault_connection_id = $3::uuid
+    OR b.vault_key_vault_connection_id = $3::uuid)
 `
 
 type CountRotationsReachingParams struct {
-	BuiltinThresholdDays int32
 	OrganizationID       uuid.UUID
 	RegisteredVaultID    *uuid.UUID
 	KeyVaultConnectionID *uuid.UUID
@@ -153,12 +151,7 @@ type CountRotationsReachingRow struct {
 // it, counted, and when the first of them is due to rotate, as
 // ListDueHeadsUps: none while paused or broken, and the zero time if none is.
 func (q *Queries) CountRotationsReaching(ctx context.Context, arg CountRotationsReachingParams) (CountRotationsReachingRow, error) {
-	row := q.db.QueryRow(ctx, countRotationsReaching,
-		arg.BuiltinThresholdDays,
-		arg.OrganizationID,
-		arg.RegisteredVaultID,
-		arg.KeyVaultConnectionID,
-	)
+	row := q.db.QueryRow(ctx, countRotationsReaching, arg.OrganizationID, arg.RegisteredVaultID, arg.KeyVaultConnectionID)
 	var i CountRotationsReachingRow
 	err := row.Scan(&i.Bindings, &i.Unregistered, &i.NextRotationAt)
 	return i, err

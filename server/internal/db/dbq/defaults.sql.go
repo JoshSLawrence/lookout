@@ -11,48 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const clearLockedBindingOverrides = `-- name: ClearLockedBindingOverrides :execrows
-UPDATE rotation_bindings SET
-    lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE lifetime_days END,
-    rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE rotation_threshold_days END,
-    heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE heads_up_offset_days END,
-    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE deletion_warning_offset_days END,
-    grace_period_days = CASE WHEN $5::boolean THEN NULL ELSE grace_period_days END
-WHERE organization_id = $6
-  AND (($1::boolean AND lifetime_days IS NOT NULL)
-    OR ($2::boolean AND rotation_threshold_days IS NOT NULL)
-    OR ($3::boolean AND heads_up_offset_days IS NOT NULL)
-    OR ($4::boolean AND deletion_warning_offset_days IS NOT NULL)
-    OR ($5::boolean AND grace_period_days IS NOT NULL))
-`
-
-type ClearLockedBindingOverridesParams struct {
-	LifetimeLocked              bool
-	RotationThresholdLocked     bool
-	HeadsUpOffsetLocked         bool
-	DeletionWarningOffsetLocked bool
-	GracePeriodLocked           bool
-	OrganizationID              uuid.UUID
-}
-
-// Clears the Organization's Rotation bindings' overrides of the defaults
-// that are Locked: a Locked default is what every binding uses, so Lookout
-// keeps no override of one.
-func (q *Queries) ClearLockedBindingOverrides(ctx context.Context, arg ClearLockedBindingOverridesParams) (int64, error) {
-	result, err := q.db.Exec(ctx, clearLockedBindingOverrides,
-		arg.LifetimeLocked,
-		arg.RotationThresholdLocked,
-		arg.HeadsUpOffsetLocked,
-		arg.DeletionWarningOffsetLocked,
-		arg.GracePeriodLocked,
-		arg.OrganizationID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const getOrganizationDefaults = `-- name: GetOrganizationDefaults :one
 SELECT organization_id, lifetime_days, lifetime_locked, rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked, deletion_warning_offset_days, deletion_warning_offset_locked, unmanaged_expiry_warning_offset_days, updated_at, max_lifetime_days, grace_period_days, grace_period_locked FROM organization_defaults WHERE organization_id = $1
 `
@@ -126,76 +84,6 @@ func (q *Queries) ListEntraTenantPasswordLifetimes(ctx context.Context, organiza
 	for rows.Next() {
 		var i ListEntraTenantPasswordLifetimesRow
 		if err := rows.Scan(&i.DisplayName, &i.PasswordLifetimeDays); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRotationOverrides = `-- name: ListRotationOverrides :many
-SELECT 'rotation_binding'::text AS kind, b.id, b.app_registration_id, a.display_name AS app_registration_name,
-    a.team_id, a.entra_tenant_id, b.key_vault_secret_name::text AS key_vault_secret_name, f.field::text AS field, f.days::integer AS days,
-    b.vault_uri, b.registered_vault_id, v.name AS registered_vault_name
-FROM rotation_bindings b
-JOIN app_registration_view a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
-LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
-CROSS JOIN LATERAL (VALUES
-    ('lifetimeDays', b.lifetime_days),
-    ('rotationThresholdDays', b.rotation_threshold_days),
-    ('headsUpOffsetDays', b.heads_up_offset_days),
-    ('deletionWarningOffsetDays', b.deletion_warning_offset_days),
-    ('gracePeriodDays', b.grace_period_days)
-) f (field, days)
-WHERE b.organization_id = $1 AND f.days IS NOT NULL
-ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays', 'gracePeriodDays'], field)
-`
-
-type ListRotationOverridesRow struct {
-	Kind                string
-	ID                  uuid.UUID
-	AppRegistrationID   uuid.UUID
-	AppRegistrationName string
-	TeamID              *uuid.UUID
-	EntraTenantID       uuid.UUID
-	KeyVaultSecretName  string
-	Field               string
-	Days                int32
-	VaultUri            string
-	RegisteredVaultID   *uuid.UUID
-	RegisteredVaultName *string
-}
-
-// Every override the Organization's Rotation bindings keep, one row per
-// value: what locking a default would clear. Each binding's vault names it,
-// with its Key Vault secret's name: its Registered vault, if it's on one,
-// and its vault URI.
-func (q *Queries) ListRotationOverrides(ctx context.Context, organizationID uuid.UUID) ([]ListRotationOverridesRow, error) {
-	rows, err := q.db.Query(ctx, listRotationOverrides, organizationID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListRotationOverridesRow
-	for rows.Next() {
-		var i ListRotationOverridesRow
-		if err := rows.Scan(
-			&i.Kind,
-			&i.ID,
-			&i.AppRegistrationID,
-			&i.AppRegistrationName,
-			&i.TeamID,
-			&i.EntraTenantID,
-			&i.KeyVaultSecretName,
-			&i.Field,
-			&i.Days,
-			&i.VaultUri,
-			&i.RegisteredVaultID,
-			&i.RegisteredVaultName,
-		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

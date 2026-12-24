@@ -13,7 +13,7 @@ import type {
 import { rotationBindingQuery } from "../../api/queries";
 import { ROTATION_REFRESH_MS, formatTimeOfDay } from "../../rotation";
 import { builtinDefaults } from "../../rotationPolicy";
-import { contoso, handlers, organizationSources, testMeWithOrgs } from "../../test/handlers";
+import { bindingValues, contoso, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -109,16 +109,7 @@ const healthy: RotationBinding = {
   registeredVault: null,
   vaultUri: "https://kv-contoso-pay-prod.vault.azure.net/",
   keyVaultSecretName: name,
-  overrides: {},
-  effective: {
-    lifetimeDays: 180,
-    rotationThresholdDays: 30,
-    headsUpOffsetDays: 40,
-    deletionWarningOffsetDays: 15,
-    gracePeriodDays: 0,
-  },
-  invalidReason: null,
-  sources: organizationSources(),
+  ...bindingValues(),
   extraRecipients: [],
   blockedExtraRecipients: [],
   state: "active",
@@ -387,11 +378,7 @@ describe("a healthy binding's page", () => {
     const end = new Date(currentSecret.endAt).getTime();
     // Made by hand for longer than the Lifetime in force.
     const startAt = new Date(end - 365 * day).toISOString();
-    if (!healthy.effective) throw new Error("incomplete fixtures");
-    await show(
-      { ...healthy, effective: { ...healthy.effective, gracePeriodDays: 3 } },
-      createdAt(startAt),
-    );
+    await show({ ...healthy, ...bindingValues({ gracePeriodDays: 3 }) }, createdAt(startAt));
     const names = [...document.querySelectorAll("[data-point-name]")];
     expect(names.map((n) => n.querySelector("time")?.dateTime)).toEqual([
       startAt,
@@ -966,10 +953,9 @@ describe("a binding's page, when it needs attention", () => {
     expect(edit()).toBeNull();
   });
 
-  it("says why its values no longer resolve, and that its vault isn't verified", async () => {
+  it("says why its values no longer fit, and that its vault isn't verified", async () => {
     const main = await show({
       ...healthy,
-      effective: null,
       invalidReason: "The Lifetime is over the Entra tenant’s limit.",
       warning: "Lookout hasn't written to this Key Vault secret yet.",
     });

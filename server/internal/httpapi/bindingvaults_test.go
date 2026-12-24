@@ -94,11 +94,14 @@ func (o *bindingsOrg) onHR(b *browser, req api.CreateRotationBindingRequest) *re
 }
 
 // putHR changes hr-portal's binding, keeping its Key Vault secret name
-// unless req has one.
+// and its schedule unless req has one.
 func (o *bindingsOrg) putHR(br *browser, b api.RotationBinding, req api.UpdateRotationBindingRequest) *response {
 	o.h.t.Helper()
 	if req.KeyVaultSecretName == "" {
 		req.KeyVaultSecretName = b.KeyVaultSecretName
+	}
+	if req.Schedule == (api.RotationSchedule{}) {
+		req.Schedule = b.Schedule
 	}
 	return o.h.call(br, http.MethodPut, bindingPath(o.hr.Id, b.Id), req)
 }
@@ -230,7 +233,7 @@ func TestBindingNamesOneVault(t *testing.T) {
 	for what, res := range map[string]*response{
 		"create with both": o.createBinding(o.blake, o.build, build, api.CreateRotationBindingRequest{VaultUri: new(testVault), RegisteredVaultId: &v.Id}),
 		"create with neither": h.call(o.blake, http.MethodPost, bindingsPath(o.build.Id), map[string]any{
-			"clientSecretId": o.build.ClientSecrets[0].Id, "keyVaultSecretName": "ci",
+			"clientSecretId": o.build.ClientSecrets[0].Id, "keyVaultSecretName": "ci", "schedule": builtinSchedule(),
 		}),
 		"update with both":    o.putHR(o.blake, b, api.UpdateRotationBindingRequest{VaultUri: new(testVault), RegisteredVaultId: &v.Id}),
 		"update with neither": o.putHR(o.blake, b, api.UpdateRotationBindingRequest{}),
@@ -335,7 +338,7 @@ func TestMoveBindingToVault(t *testing.T) {
 			o.otherRegisteredVault(sharing)
 			before, checks, audited := o.hrBinding(), h.keyVault.Checks(), h.lastAuditID()
 
-			req := api.UpdateRotationBindingRequest{KeyVaultSecretName: tc.secret, Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)}}
+			req := api.UpdateRotationBindingRequest{KeyVaultSecretName: tc.secret, Schedule: days{Rotation: new(21)}.in(builtinSchedule())}
 			if tc.uri != "" {
 				req.VaultUri = &tc.uri
 			}
@@ -360,7 +363,7 @@ func TestMoveBindingToVault(t *testing.T) {
 			if tc.want.on != "" {
 				on = new(o.vaultNamed(tc.want.on))
 			}
-			if !onID(got, on) || got.VaultUri != tc.want.at || got.Effective.RotationThresholdDays != 21 || (tc.secret != "" && got.KeyVaultSecretName != tc.secret) {
+			if !onID(got, on) || got.VaultUri != tc.want.at || got.Schedule.RotationThresholdDays != 21 || (tc.secret != "" && got.KeyVaultSecretName != tc.secret) {
 				t.Errorf("saved %+v at %s as %s", got.RegisteredVault, got.VaultUri, got.KeyVaultSecretName)
 			}
 			// Only a move is checked, rotated, and no longer verified.
@@ -574,7 +577,7 @@ func TestBindingMovedWhileMoving(t *testing.T) {
 	// Registered vault: its vault URI is still that vault's, so it stays
 	// there.
 	wantStatus(t, o.putHR(o.avery, b, api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id}), http.StatusOK)
-	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{VaultUri: new(testVault), Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)}}), http.StatusOK)
+	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{VaultUri: new(testVault), Schedule: days{Rotation: new(21)}.in(b.Schedule)}), http.StatusOK)
 	if got := o.hrBinding(); !onID(got, &v.Id) {
 		t.Errorf("an edit that moved nothing took it off its vault: %+v", got.RegisteredVault)
 	}
@@ -696,7 +699,7 @@ func TestVaultSuffixNoLongerAllowed(t *testing.T) {
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
 	h.exec(`UPDATE rotation_bindings SET registered_vault_id = $2, vault_uri = $3 WHERE id = $1`, b.Id, gone, uri)
-	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{RegisteredVaultId: &gone, Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)}}), http.StatusOK)
+	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{RegisteredVaultId: &gone, Schedule: days{Rotation: new(21)}.in(b.Schedule)}), http.StatusOK)
 	if h.keyVault.Checks() != checks+1 {
 		t.Errorf("%d vault calls, want only the unregistered one's", h.keyVault.Checks()-checks)
 	}

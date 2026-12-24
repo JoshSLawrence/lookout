@@ -216,8 +216,9 @@ func TestBindingCountsStayInTheOrganization(t *testing.T) {
 	if len(theirs) == 0 {
 		t.Fatal("Northwind has no app registrations")
 	}
-	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, paused_at)
-		VALUES ($1, $2, 'https://northwind.vault.azure.net/', 'theirs', now())`, org.Id, theirs[0].Id)
+	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, paused_at,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		VALUES ($1, $2, 'https://northwind.vault.azure.net/', 'theirs', now(), 180, 40, 30, 15, 0)`, org.Id, theirs[0].Id)
 
 	ids := []uuid.UUID{o.hr.Id, o.build.Id, theirs[0].Id}
 	for slug, want := range map[string]map[uuid.UUID][3]int{

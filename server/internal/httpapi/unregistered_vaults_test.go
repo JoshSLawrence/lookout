@@ -472,7 +472,7 @@ func TestUnregisteredVaultsSetting(t *testing.T) {
 			b = begin()
 			checks := h.keyVault.Checks()
 			for _, edit := range []api.UpdateRotationBindingRequest{
-				{VaultUri: new(start), Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)}},
+				{VaultUri: new(start), Schedule: days{Rotation: new(21)}.in(builtinSchedule())},
 				{VaultUri: new("https://CONTOSO-start.vault.azure.net"), KeyVaultSecretName: strings.ToUpper(name)},
 			} {
 				wantStatus(t, o.putHR(o.blake, b, edit), http.StatusOK)
@@ -574,7 +574,7 @@ func TestRecordedConnection(t *testing.T) {
 	// neither does an edit that moves nothing.
 	put := func(uri, name string) *response {
 		t.Helper()
-		return h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{VaultUri: &uri, KeyVaultSecretName: name})
+		return h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{VaultUri: &uri, KeyVaultSecretName: name, Schedule: b.Schedule})
 	}
 	for _, to := range []struct {
 		setting    api.UnregisteredVaults
@@ -622,7 +622,7 @@ func TestRecordedConnection(t *testing.T) {
 	h.keyVault.SetVaultTenant(vault.Name, o.contoso)
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
 	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id),
-		api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: "orders-2"}), http.StatusOK)
+		api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: "orders-2", Schedule: b.Schedule}), http.StatusOK)
 	o.wantRecorded("on a Registered vault", b.Id, nil)
 }
 
@@ -642,11 +642,11 @@ func TestOwnTenantIsNeverRecorded(t *testing.T) {
 	// Moved there from a vault another connection reaches, too.
 	o.set(api.UnregisteredVaultsAllowed, &o.contoso)
 	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(orders.Id, fabr.Id),
-		api.UpdateRotationBindingRequest{VaultUri: new(otherVault), KeyVaultSecretName: "orders"}), http.StatusOK)
+		api.UpdateRotationBindingRequest{VaultUri: new(otherVault), KeyVaultSecretName: "orders", Schedule: fabr.Schedule}), http.StatusOK)
 	o.wantRecorded("moved", fabr.Id, &o.contoso)
 	o.set(api.UnregisteredVaultsAllowed, &o.fabr)
 	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(orders.Id, fabr.Id),
-		api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: "orders"}), http.StatusOK)
+		api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: "orders", Schedule: fabr.Schedule}), http.StatusOK)
 	o.wantRecorded("moved back", fabr.Id, nil)
 
 	o.set(api.UnregisteredVaultsAllowed, nil)
@@ -735,8 +735,9 @@ func TestEntraTenantUsedByUnregisteredVaults(t *testing.T) {
 			INSERT INTO claims (organization_id, app_registration_id, team_id, method, claimed_by)
 			SELECT $1, apps.id, owned.id, 'organization_admin', $3 FROM apps JOIN owned ON owned.name = 'Team of ' || apps.display_name
 		)
-		INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, vault_entra_tenant_id, key_vault_secret_name, extra_recipients, created_by)
-		SELECT $1, id, $4, $5, replace(display_name, ' ', '-'), '{}', $3 FROM apps`,
+		INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, vault_entra_tenant_id, key_vault_secret_name, extra_recipients, created_by,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		SELECT $1, id, $4, $5, replace(display_name, ' ', '-'), '{}', $3, 180, 40, 30, 15, 0 FROM apps`,
 		o.orgID, o.contoso, o.avery.accountID, thirdVault, o.fabr)
 	refused("bindings of many Teams", "9 Rotation bindings on app registrations in other Entra tenants, Contoso Build Pipeline, Contoso Data Export, Contoso HR Portal, Extra A, Extra B and 4 more, "+
 		"reach unregistered vaults with this Entra tenant's Entra connection. By Team: Payments 2, Operations 1, Team of Extra A 1, Team of Extra B 1, Team of Extra C 1 and 3 more. "+
@@ -1053,7 +1054,7 @@ func TestChosenConnectionAdvice(t *testing.T) {
 		{azure.KeyVaultConnection, "couldn't get a token"},
 	} {
 		h.keyVault.FailVault(vault.Name, tc.problem)
-		res := h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: "again"})
+		res := h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: "again", Schedule: b.Schedule})
 		wantStatus(t, res, http.StatusBadGateway)
 		check("the pre-check of "+string(tc.problem), decode[api.Error](t, res).Message, chosen, tc.says)
 		// And from the first call of a rotation, or the last.
@@ -1113,7 +1114,7 @@ func TestRecordedConnectionIsForAdmins(t *testing.T) {
 	b := decode[api.RotationBinding](t, res)
 	o.mustRotate()
 	o.set(api.UnregisteredVaultsAllowed, &o.contoso)
-	moved := h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{VaultUri: new(otherVault), KeyVaultSecretName: "orders"})
+	moved := h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{VaultUri: new(otherVault), KeyVaultSecretName: "orders", Schedule: b.Schedule})
 	wantStatus(t, moved, http.StatusOK)
 	h.keyVault.FailVault(vaultURI(t, otherVault).Name, azure.KeyVaultForbidden)
 	if o.rotateNow(b.Id) == nil {
@@ -1183,7 +1184,7 @@ func TestBindingConnectionAudit(t *testing.T) {
 	orders := o.orders()
 	put := func(req api.UpdateRotationBindingRequest, b api.RotationBinding) {
 		t.Helper()
-		req.KeyVaultSecretName = "orders"
+		req.KeyVaultSecretName, req.Schedule = "orders", b.Schedule
 		wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), req), http.StatusOK)
 	}
 	// Reached with its own Entra tenant's connection, then the one chosen,
@@ -1350,8 +1351,9 @@ func TestUnregisteredVaults(t *testing.T) {
 	// 25 a page unless asked, the most used first and then by URI, with the
 	// totals of them all on every page; every one is reached once, in
 	// order, page by page.
-	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, extra_recipients, created_by)
-		SELECT organization_id, app_registration_id, 'https://kv-' || lpad(n::text, 3, '0') || '.vault.azure.net/', 's', '{}', created_by
+	h.exec(`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name, extra_recipients, created_by,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		SELECT organization_id, app_registration_id, 'https://kv-' || lpad(n::text, 3, '0') || '.vault.azure.net/', 's', '{}', created_by, 180, 40, 30, 15, 0
 		FROM rotation_bindings, generate_series(1, 250) n WHERE app_registration_id = $1`, o.hr.Id)
 	got = list()
 	if len(got.Vaults) != keyvaults.DefaultLimit || got.Total != 252 || got.BindingsTotal != 254 || got.NextCursor == nil {

@@ -340,9 +340,10 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.BindingRecovered:          "TestFalseBrokenClearsItself",
 	audit.BindingPaused:             "TestDeletedInEntraPausesBindings",
 	audit.BindingResumed:            "TestDeletedInEntraPausesBindings",
-	// Locking a default clears its overrides (#131), and migration 00029
-	// cleared those a Lock had already overridden.
-	audit.AppRegistrationOverridesCleared: "TestLockingClearsOverrides",
+	// Nothing writes AppRegistrationOverridesCleared since a Rotation binding
+	// keeps its own values (ADR-0016); older entries keep it, as do
+	// migration 00029's of the overrides a Lock had already overridden.
+	audit.AppRegistrationOverridesCleared: "TestOldClearedOverridesNameTheirVault",
 	audit.OrganizationOverridesCleared:    "TestMigrationClearsLockedOverrides",
 	// An Organization Lock clears the Teams' own values of it too (#336).
 	audit.TeamRotationDefaultsCleared: "TestOrganizationLockClearsTeamDefaults",

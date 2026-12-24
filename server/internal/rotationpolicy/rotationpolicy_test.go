@@ -11,7 +11,6 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy/policytest"
 )
 
 // The vectors in testdata/vectors.json are shared with the web client's
@@ -24,24 +23,21 @@ type vectors struct {
 		Policies []rotationpolicy.TenantPolicy `json:"policies"`
 		expectation
 	} `json:"validateDefaults"`
-	Resolve []struct {
-		Name      string                      `json:"name"`
-		Defaults  json.RawMessage             `json:"defaults"`
-		Overrides rotationpolicy.Overrides    `json:"overrides"`
-		Policy    rotationpolicy.TenantPolicy `json:"policy"`
-		Effective *rotationpolicy.Effective   `json:"effective"`
+	ForTeam []struct {
+		Name     string                      `json:"name"`
+		Defaults json.RawMessage             `json:"defaults"`
+		Team     rotationpolicy.TeamDefaults `json:"team"`
+		Values   rotationpolicy.Values       `json:"values"`
+	} `json:"forTeam"`
+	ValidateSchedule []struct {
+		Name     string                      `json:"name"`
+		Defaults json.RawMessage             `json:"defaults"`
+		Team     rotationpolicy.TeamDefaults `json:"team"`
+		Saved    json.RawMessage             `json:"saved"`
+		Schedule json.RawMessage             `json:"schedule"`
+		Policy   rotationpolicy.TenantPolicy `json:"policy"`
 		expectation
-	} `json:"resolve"`
-	ResolveTeam []struct {
-		Name      string                      `json:"name"`
-		Defaults  json.RawMessage             `json:"defaults"`
-		Team      rotationpolicy.TeamDefaults `json:"team"`
-		Overrides rotationpolicy.Overrides    `json:"overrides"`
-		Policy    rotationpolicy.TenantPolicy `json:"policy"`
-		Values    rotationpolicy.Values       `json:"values"`
-		Effective *rotationpolicy.Effective   `json:"effective"`
-		expectation
-	} `json:"resolveTeam"`
+	} `json:"validateSchedule"`
 	ValidateTeamDefaults []struct {
 		Name                 string                        `json:"name"`
 		Defaults             json.RawMessage               `json:"defaults"`
@@ -111,7 +107,7 @@ func loadVectors(t *testing.T) vectors {
 	if err := dec.Decode(&v); err != nil {
 		t.Fatalf("decode testdata/vectors.json: %v", err)
 	}
-	if len(v.ValidateDefaults) == 0 || len(v.Resolve) == 0 || len(v.ResolveTeam) == 0 || len(v.ValidateTeamDefaults) == 0 {
+	if len(v.ValidateDefaults) == 0 || len(v.ForTeam) == 0 || len(v.ValidateSchedule) == 0 || len(v.ValidateTeamDefaults) == 0 {
 		t.Fatal("testdata/vectors.json has no vectors")
 	}
 	return v
@@ -167,41 +163,77 @@ func TestValidateDefaultsVectors(t *testing.T) {
 	}
 }
 
-func TestResolveVectors(t *testing.T) {
-	for _, tc := range loadVectors(t).Resolve {
+// scheduleFrom applies the values a vector gives over from.
+func scheduleFrom(t *testing.T, from rotationpolicy.Schedule, patch json.RawMessage) rotationpolicy.Schedule {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(patch))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&from); err != nil {
+		t.Fatalf("vector schedule %s: %v", patch, err)
+	}
+	return from
+}
+
+func TestForTeamVectors(t *testing.T) {
+	for _, tc := range loadVectors(t).ForTeam {
 		t.Run(tc.Name, func(t *testing.T) {
-			got, err := rotationpolicy.Resolve(defaultsFrom(t, tc.Defaults), tc.Overrides, tc.Policy)
-			tc.check(t, err)
-			if err != nil {
-				return
-			}
-			if tc.Effective == nil {
-				t.Fatal("a vector with no violations needs an effective result")
-			}
-			if got != *tc.Effective {
-				t.Errorf("effective = %+v, want %+v", got, *tc.Effective)
+			if got := rotationpolicy.ForTeam(defaultsFrom(t, tc.Defaults), tc.Team); got != tc.Values {
+				t.Errorf("values = %+v, want %+v", got, tc.Values)
 			}
 		})
 	}
 }
 
-func TestResolveTeamVectors(t *testing.T) {
-	for _, tc := range loadVectors(t).ResolveTeam {
+func TestValidateScheduleVectors(t *testing.T) {
+	for _, tc := range loadVectors(t).ValidateSchedule {
 		t.Run(tc.Name, func(t *testing.T) {
 			d := defaultsFrom(t, tc.Defaults)
-			if got := rotationpolicy.Layer(d, tc.Team, tc.Overrides); got != tc.Values {
-				t.Errorf("values = %+v, want %+v", got, tc.Values)
+			from := rotationpolicy.ForTeam(d, tc.Team).Schedule()
+			var saved *rotationpolicy.Schedule
+			if tc.Saved != nil {
+				from = scheduleFrom(t, rotationpolicy.Builtin().Schedule(), tc.Saved)
+				saved = &from
 			}
-			got, err := rotationpolicy.ResolveTeam(d, tc.Team, tc.Overrides, tc.Policy)
-			tc.check(t, err)
-			if err != nil {
-				return
+			tc.check(t, rotationpolicy.ValidateSchedule(d, tc.Team, scheduleFrom(t, from, tc.Schedule), saved, tc.Policy))
+		})
+	}
+}
+
+// TestScheduleCheck covers what a rotation holds its binding to: the order
+// of its own values and the Entra tenant's limit. It takes no defaults, so no
+// Lock or longest Lifetime can stop one.
+func TestScheduleCheck(t *testing.T) {
+	limit := rotationpolicy.TenantPolicy{EntraTenant: "Contoso", MaxPasswordLifetimeDays: new(365)}
+	for _, tc := range []struct {
+		name  string
+		with  func(*rotationpolicy.Schedule)
+		rules []rotationpolicy.Rule
+	}{
+		{"the built-in defaults", func(*rotationpolicy.Schedule) {}, nil},
+		{"a Lifetime of the Entra tenant's limit", func(s *rotationpolicy.Schedule) { s.LifetimeDays = 365 }, nil},
+		{
+			"a Lifetime over it", func(s *rotationpolicy.Schedule) { s.LifetimeDays = 366 },
+			[]rotationpolicy.Rule{rotationpolicy.RuleLifetimePolicyCap},
+		},
+		{
+			"values out of order", func(s *rotationpolicy.Schedule) { s.HeadsUpOffsetDays, s.DeletionWarningOffsetDays = 20, 35 },
+			[]rotationpolicy.Rule{rotationpolicy.RuleHeadsUpAboveThreshold, rotationpolicy.RuleDeletionWarningBelowThreshold},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := rotationpolicy.Builtin().Schedule()
+			tc.with(&s)
+			err := s.Check(limit)
+			var v rotationpolicy.Violations
+			if err != nil && !errors.As(err, &v) {
+				t.Fatalf("error %v isn't Violations", err)
 			}
-			if tc.Effective == nil {
-				t.Fatal("a vector with no violations needs an effective result")
+			var rules []rotationpolicy.Rule
+			for _, x := range v {
+				rules = append(rules, x.Rule)
 			}
-			if got != *tc.Effective {
-				t.Errorf("effective = %+v, want %+v", got, *tc.Effective)
+			if !slices.Equal(rules, tc.rules) {
+				t.Errorf("rules broken = %q, want %q", rules, tc.rules)
 			}
 		})
 	}
@@ -221,39 +253,6 @@ func TestValidateTeamDefaultsVectors(t *testing.T) {
 				t.Fatalf("err = %v, want the Organization to Lock %q", err, tc.LockedByOrganization)
 			}
 			tc.check(t, err)
-		})
-	}
-}
-
-// TestLayerEveryCombination checks the precedence in every combination of
-// an Organization Lock, a Team value and Lock, and a binding's own value,
-// for each of the five values, against the rule written out: the first of
-// an Organization Lock, a Team Lock, the binding's own, the Team's, the
-// Organization's. ResolveTeam agrees, wherever the values resolve, and
-// refuses an override of a Locked value that differs from it.
-func TestLayerEveryCombination(t *testing.T) {
-	for _, c := range policytest.Combinations() {
-		t.Run(c.String(), func(t *testing.T) {
-			want := c.Want()
-			got := c.Layer()
-			if got != want {
-				t.Fatalf("Layer = %+v, want %+v", got, want)
-			}
-			e, err := rotationpolicy.ResolveTeam(c.Defaults, c.Team, c.Overrides, rotationpolicy.TenantPolicy{})
-			var v rotationpolicy.Violations
-			switch {
-			case errors.As(err, &v):
-				refusedLock := slices.ContainsFunc(v, func(x rotationpolicy.Violation) bool { return x.Rule == rotationpolicy.RuleLocked })
-				if refusedLock != c.OverridesALock() {
-					t.Errorf("refused an override of a Locked value: %v, want %v: %v", refusedLock, c.OverridesALock(), err)
-				}
-			case err != nil:
-				t.Fatal(err)
-			case c.OverridesALock():
-				t.Error("an override of a Locked value that differs from it resolved")
-			case e != want.Effective():
-				t.Errorf("effective = %+v, want %+v", e, want.Effective())
-			}
 		})
 	}
 }
@@ -294,12 +293,7 @@ func TestVectorsCoverEveryRule(t *testing.T) {
 			seen[p[1]] = true
 		}
 	}
-	for _, tc := range v.Resolve {
-		for _, p := range tc.Violations {
-			seen[p[1]] = true
-		}
-	}
-	for _, tc := range v.ResolveTeam {
+	for _, tc := range v.ValidateSchedule {
 		for _, p := range tc.Violations {
 			seen[p[1]] = true
 		}
@@ -349,54 +343,5 @@ func TestNormalizedAndEqual(t *testing.T) {
 func TestBuiltinIsValid(t *testing.T) {
 	if err := rotationpolicy.ValidateDefaults(rotationpolicy.Builtin(), nil); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestResolveUnderLocks covers Resolve with every default Locked but the
-// deletion-warning offset: an override that differs from a Locked default
-// is refused, one that equals it changes nothing, and WithoutLocked drops
-// exactly the overrides of Locked defaults, so what it keeps resolves.
-func TestResolveUnderLocks(t *testing.T) {
-	d := rotationpolicy.Builtin()
-	d.Lifetime.Locked = true
-	d.RotationThreshold = rotationpolicy.DaysDefault{Days: 30, Locked: true}
-	d.HeadsUpOffset = rotationpolicy.DaysDefault{Days: 40, Locked: true}
-	locked := rotationpolicy.Effective{LifetimeDays: 180, RotationThresholdDays: 30, HeadsUpOffsetDays: 40, DeletionWarningOffsetDays: 15}
-
-	stale := rotationpolicy.Overrides{
-		LifetimeDays: new(90), RotationThresholdDays: new(21), HeadsUpOffsetDays: new(35), DeletionWarningOffsetDays: new(10),
-	}
-	_, err := rotationpolicy.Resolve(d, stale, rotationpolicy.TenantPolicy{})
-	var v rotationpolicy.Violations
-	if !errors.As(err, &v) {
-		t.Fatalf("Resolve(stale) err = %v, want Violations", err)
-	}
-	var fields []string
-	for _, x := range v {
-		if x.Rule == rotationpolicy.RuleLocked {
-			fields = append(fields, x.Field)
-		}
-	}
-	slices.Sort(fields)
-	if want := []string{"headsUpOffsetDays", "lifetimeDays", "rotationThresholdDays"}; !slices.Equal(fields, want) {
-		t.Errorf("locked violations on %q, want %q", fields, want)
-	}
-
-	same := rotationpolicy.Overrides{LifetimeDays: new(180), RotationThresholdDays: new(30), HeadsUpOffsetDays: new(40)}
-	if got, err := rotationpolicy.Resolve(d, same, rotationpolicy.TenantPolicy{}); err != nil || got != locked {
-		t.Errorf("Resolve(same) = %+v, %v; want %+v", got, err, locked)
-	}
-
-	kept := stale.WithoutLocked(d)
-	if kept != (rotationpolicy.Overrides{DeletionWarningOffsetDays: stale.DeletionWarningOffsetDays}) {
-		t.Errorf("WithoutLocked = %+v, want only the deletion-warning offset", kept)
-	}
-	want := locked
-	want.DeletionWarningOffsetDays = 10
-	if got, err := rotationpolicy.Resolve(d, kept, rotationpolicy.TenantPolicy{}); err != nil || got != want {
-		t.Errorf("Resolve(WithoutLocked) = %+v, %v; want %+v", got, err, want)
-	}
-	if got := stale.WithoutLocked(rotationpolicy.Builtin()); got != stale {
-		t.Errorf("WithoutLocked with nothing Locked = %+v, want %+v", got, stale)
 	}
 }

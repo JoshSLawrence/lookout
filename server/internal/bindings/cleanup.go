@@ -82,7 +82,7 @@ type cleanupTarget struct {
 // Cleanup deletes from Entra, through Graph's removePassword, each of a
 // binding's superseded client secrets that's due: expired by r.Now, with
 // the binding's Grace period passed since, or forced by someone. The Grace
-// period is the one in force now, by binding_policy_view. It then stops
+// period is the binding's own, as it is now. It then stops
 // tracking each one deleted, drops it from the mirror, writes an audit entry
 // as the system and emits Deleted.
 //
@@ -176,11 +176,9 @@ func (r *Rotator) Cleanup(ctx context.Context, bindingID uuid.UUID) (CleanupResu
 }
 
 // listSuperseded lists the binding's superseded client secrets, each with
-// the Grace period in force on it.
+// the binding's Grace period.
 func listSuperseded(ctx context.Context, q *dbq.Queries, bindingID uuid.UUID) ([]dbq.ListSupersededClientSecretsRow, error) {
-	rows, err := q.ListSupersededClientSecrets(ctx, dbq.ListSupersededClientSecretsParams{
-		BindingID: bindingID, BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays,
-	})
+	rows, err := q.ListSupersededClientSecrets(ctx, bindingID)
 	if err != nil {
 		return nil, fmt.Errorf("list superseded client secrets: %w", err)
 	}
@@ -525,7 +523,7 @@ func (w *ScheduleCleanupsWorker) Work(ctx context.Context, _ *river.Job[Schedule
 // as of now, as the scheduler queues them.
 func DueCleanups(ctx context.Context, q *dbq.Queries, now time.Time) ([]uuid.UUID, error) {
 	ids, err := q.ListBindingsDueForCleanup(ctx, dbq.ListBindingsDueForCleanupParams{
-		Now: now, RetrySecs: int32(RetryCleanupEvery / time.Second), BuiltinGracePeriodDays: rotationpolicy.BuiltinGracePeriodDays,
+		Now: now, RetrySecs: int32(RetryCleanupEvery / time.Second),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list Rotation bindings due a cleanup: %w", err)

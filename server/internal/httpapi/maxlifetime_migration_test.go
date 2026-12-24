@@ -22,7 +22,7 @@ func TestMaxLifetimeMigration(t *testing.T) {
 	d.Lifetime = api.LifetimeDefault{Days: 90, MaxDays: 365}
 	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
 	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(365)}), http.StatusOK)
-	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{Overrides: &api.BindingOverrides{LifetimeDays: new(180)}})
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{Schedule: days{Lifetime: new(180)}.in(builtinSchedule())})
 	wantStatus(t, res, http.StatusCreated)
 	latest := schemaOf(t, h.db.Owner)
 

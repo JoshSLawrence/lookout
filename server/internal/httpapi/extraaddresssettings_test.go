@@ -418,6 +418,7 @@ func TestBindingExtraAddressGuardrails(t *testing.T) {
 		t.Helper()
 		return h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
 			VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName, ExtraRecipients: &recipients,
+			Schedule: b.Schedule,
 		})
 	}
 	wantError(t, update("vendor@contoso.example", "new@contoso.example"), http.StatusBadRequest, "domain_not_allowed")

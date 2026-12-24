@@ -2,6 +2,8 @@
 
 **Status: approved, D1–D9 as recommended. Built: slices 1 and 2 (§12), and 3 to 5 (§13).** Spike for #336.
 
+**Changed since, 24 Dec 2026** ([Defaults never break bindings](defaults-grandfathering.md), [ADR-0016](../../adr/0016-bindings-keep-their-rotation-schedule.md)): a default is only what a new Rotation binding starts with, and a Lock clears no binding's value. The precedence, and what this page says about bindings that follow a default, no longer apply; the default Key Vault does.
+
 **Mockup:** [`team-defaults/mock.html`](team-defaults/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the precedence, the Team's Defaults tab for a Team owner and a Team member, the binding dialog, Organization defaults, the app registration and binding pages, and Activity.
 
 Code references are `path:line` in this worktree, at `da6a7a07`. A sentence marked *(inference)* is my reasoning, not something I read in the code.

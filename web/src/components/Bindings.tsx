@@ -8,12 +8,10 @@ import {
   ValidationFailedError,
   type AppRegistration,
   type AppRegistrationDetail,
-  type BindingOverrides,
   type ManagedClientSecret,
   type OrganizationDefaults,
   type RotationBinding,
   type RotationValue,
-  type RotationValues,
   type TeamKeyVaultList,
   type TeamRotationDefaults,
 } from "../api/client";
@@ -47,12 +45,13 @@ import { keptUnregistered, keptVault, startingVault, vaultHost, vaultRequest } f
 import { describeExpiry, inGracePeriod, plural } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import {
-  layer,
-  resolveTeam,
-  type Overrides,
+  forTeam,
+  validateSchedule,
+  type Schedule,
   type TeamDefaults,
   type TenantPolicy,
 } from "../rotationPolicy";
+import { newBindingsUse } from "../rotationValues";
 import { BindingName } from "./BindingName";
 import { NoVaultShared, VaultPicker } from "./KeyVaults";
 import { useOpen, type OpenedBy } from "./openedBy";
@@ -1306,7 +1305,7 @@ export function EditBindingDialog({
   );
 }
 
-/** The five values a binding may override, in days, as people type them. */
+/** A binding's five values, in days, as people type them. */
 interface Days {
   lifetime: string;
   threshold: string;
@@ -1325,30 +1324,6 @@ const dayFields = [
 
 const wholeDays = /^\d{1,4}$/;
 
-/** A value a binding follows unless it sets its own, and whether it's Locked. */
-interface Base {
-  days: number;
-  locked: boolean;
-}
-
-/**
- * What a binding of the Team uses for each value unless it sets its own:
- * its Team's default, or the Organization's, and whether either Locks it.
- */
-function inheritedValues(v: RotationValues): Record<keyof Days, Base> {
-  const base = (x: RotationValues[keyof RotationValues]) => ({
-    days: x.days,
-    locked: x.lockedBy !== null,
-  });
-  return {
-    lifetime: base(v.lifetimeDays),
-    threshold: base(v.rotationThresholdDays),
-    headsUp: base(v.headsUpOffsetDays),
-    deletionWarning: base(v.deletionWarningOffsetDays),
-    gracePeriod: base(v.gracePeriodDays),
-  };
-}
-
 /** A Team's own values and Locks, as the rules take them. */
 function teamDefaultsOf(t: TeamRotationDefaults, name: string | null): TeamDefaults {
   const own: TeamDefaults = name ? { name } : {};
@@ -1360,29 +1335,19 @@ function teamDefaultsOf(t: TeamRotationDefaults, name: string | null): TeamDefau
   return own;
 }
 
-/**
- * The overrides a binding sends: each
- * value that differs from what it would otherwise use, base. A value equal
- * to an unlocked base follows it, and a Locked one is never sent: every
- * binding uses it, whatever the form says.
- */
-function overridesOf(days: Days, org: Record<keyof Days, Base>) {
-  const overrides: Overrides & BindingOverrides = {};
+/** The Rotation schedule a binding sends, or what's wrong with what's typed. */
+function scheduleOfDays(days: Days): { schedule: Schedule; errors: Record<string, string[]> } {
+  const schedule = {} as Schedule;
   const errors: Record<string, string[]> = {};
   for (const [key, field] of dayFields) {
-    if (org[key].locked) continue;
     const text = days[key].trim();
-    if (!wholeDays.test(text)) {
-      errors[field] = ["Enter a whole number of days."];
-      continue;
-    }
-    const n = Number(text);
-    if (n !== org[key].days) overrides[field] = n;
+    if (wholeDays.test(text)) schedule[field] = Number(text);
+    else errors[field] = ["Enter a whole number of days."];
   }
-  return { overrides, errors };
+  return { schedule, errors };
 }
 
-/** The violations the API, or resolve, found, by field. */
+/** The violations the API, or validateSchedule, found, by field. */
 function addViolations(
   errors: Record<string, string[]>,
   violations: { field: string; message: string }[],
@@ -1539,20 +1504,16 @@ function BindingForm({
   const keptUri = keptUnregistered(team, binding);
   // A new binding with no vault it may be created on.
   const nowhere = !binding && vaults.length === 0 && !unregisteredVaultsAllowed;
-  // What each value is unless the binding sets its own: the Team's
-  // default, or the Organization's, by the rule the API applies.
-  const teamOwn = teamDefaultsOf(teamDefaults, app.teamName);
-  const inherited = layer(defaults, teamOwn, {});
-  const org = inheritedValues(inherited);
+  // What a new binding of the Team starts with, by the rule the API applies.
+  const startsWith = forTeam(defaults, teamDefaultsOf(teamDefaults, app.teamName));
   const unmanaged = app.clientSecrets.filter((s) => !s.managed);
   const teamPrefix = app.teamName ? `${app.teamName} ` : "";
-  /** Who Locks a value, if the Organization or the Team does. */
+  /** Who Locks a value: "Locked by the Organization defaults". */
   const lockedBy = (v: RotationValue): ReactNode => {
-    if (v.lockedBy === null) return undefined;
-    if (v.lockedBy === "organization") return "Locked by the Organization defaults.";
+    if (v.lockedBy === "organization") return "Locked by the Organization defaults";
     const whose = `${teamPrefix}Team’s defaults`;
     // Those who may lift the Lock find it on the Team's Defaults tab.
-    if (!teamDefaults.canManage || !app.teamId) return `Locked by the ${whose}.`;
+    if (!teamDefaults.canManage || !app.teamId) return `Locked by the ${whose}`;
     return (
       <>
         Locked by the{" "}
@@ -1564,43 +1525,56 @@ function BindingForm({
         >
           {whose}
         </Link>
-        .
       </>
     );
   };
   /**
-   * A value's row: whose default it follows, or that it's the binding's
-   * own, and what it would otherwise be. A value typed equal to the
-   * default follows it. One Locked above, even since the form opened, is
-   * the Lock's, and what was typed is kept in case the Lock goes.
+   * What a value's box has. One that's Locked, even since the form opened, is
+   * the Lock's on a new binding, and on one that exists the value it keeps,
+   * or the Lock's once chosen. What was typed is kept in case the Lock goes.
    */
-  const row = (key: keyof Days, field: (typeof dayFields)[number][1]) => {
-    const base = inherited[field];
-    const whose = base.source === "team" ? `${teamPrefix}Team default` : "Organization default";
-    const value = org[key].locked ? String(base.days) : days[key];
+  const shown = (key: keyof Days, field: keyof Schedule): string => {
+    const { days: now, lockedBy } = startsWith[field];
+    if (lockedBy === null) return days[key];
+    if (!binding || days[key].trim() === String(now)) return String(now);
+    return String(binding.schedule[field]);
+  };
+  /**
+   * A value's row. Beside one that differs from what a new binding starts
+   * with, it says what that is, with a link that uses it.
+   */
+  const row = (key: keyof Days, field: keyof Schedule) => {
+    const now = startsWith[field];
+    const value = shown(key, field);
     const text = value.trim();
     const typed = wholeDays.test(text) ? Number(text) : null;
-    const follows = typed === base.days;
-    const theDefault = `The ${whose} is ${plural(base.days, "day")}.`;
+    const differs = typed !== now.days;
+    const use = newBindingsUse(now);
+    const longest = defaults.lifetime.maxDays;
+    const keeps = typed !== null && typed === binding?.schedule[field];
     return {
       value,
       days: typed,
-      inherited: follows && whose,
-      lockedAbove: lockedBy(base),
+      lockedAbove:
+        now.lockedBy === null ? undefined : differs ? (
+          <>
+            {use}, {lockedBy(now)}. This binding can keep {plural(typed ?? 0, "day")}.
+          </>
+        ) : (
+          <>{lockedBy(now)}.</>
+        ),
       errors: errors[field],
-      source: (
+      source: differs && (
         <span className="block">
-          {follows
-            ? `${whose}.`
-            : typed === null
-              ? theDefault
-              : `This binding’s own. ${theDefault}`}
+          {key === "lifetime" && keeps && typed > longest
+            ? `${use}, and ${String(longest)} at most. This binding can keep ${plural(typed, "day")}; to change it, choose ${String(longest)} or less.`
+            : `${use}.`}
         </span>
       ),
-      follow: !follows && {
-        text: `Use the ${whose}`,
+      follow: differs && {
+        text: `Use ${plural(now.days, "day")}`,
         onPress: () => {
-          change(key, String(base.days));
+          change(key, String(now.days));
         },
       },
       onChange: (text) => {
@@ -1608,11 +1582,8 @@ function BindingForm({
       },
     } satisfies ScheduleRow;
   };
-  const start = (key: keyof Days, field: (typeof dayFields)[number][1]): string => {
-    if (org[key].locked) return String(org[key].days);
-    const own = binding?.overrides[field];
-    return String(own ?? org[key].days);
-  };
+  const start = (field: keyof Schedule): string =>
+    String(binding ? binding.schedule[field] : startsWith[field].days);
   const [clientSecretId, setClientSecretId] = useState(unmanaged.at(0)?.id ?? "");
   // What a new binding starts with: one of the unmanaged client secrets
   // while there is one, and otherwise a new one, which its first rotation
@@ -1631,11 +1602,11 @@ function BindingForm({
     binding?.keyVaultSecretName ?? defaultKeyVaultSecretName(app.displayName),
   );
   const [days, setDays] = useState<Days>({
-    lifetime: start("lifetime", "lifetimeDays"),
-    threshold: start("threshold", "rotationThresholdDays"),
-    headsUp: start("headsUp", "headsUpOffsetDays"),
-    deletionWarning: start("deletionWarning", "deletionWarningOffsetDays"),
-    gracePeriod: start("gracePeriod", "gracePeriodDays"),
+    lifetime: start("lifetimeDays"),
+    threshold: start("rotationThresholdDays"),
+    headsUp: start("headsUpOffsetDays"),
+    deletionWarning: start("deletionWarningOffsetDays"),
+    gracePeriod: start("gracePeriodDays"),
   });
   const [recipients, setRecipients] = useState((binding?.extraRecipients ?? []).join(", "));
   const [note, setNote] = useState("");
@@ -1649,7 +1620,7 @@ function BindingForm({
       const body = {
         ...vaultRequest(choice, vaultUri),
         keyVaultSecretName: name.trim(),
-        overrides,
+        schedule,
         extraRecipients: parseRecipients(recipients),
         ...(overwrite ? { overwriteExisting: true } : {}),
       };
@@ -1698,9 +1669,20 @@ function BindingForm({
 
   // Inline validation: the API's rules, as people type. The API checks
   // again, and has the last word.
-  const { overrides, errors } = overridesOf(days, org);
+  const { schedule, errors } = scheduleOfDays({
+    lifetime: shown("lifetime", "lifetimeDays"),
+    threshold: shown("threshold", "rotationThresholdDays"),
+    headsUp: shown("headsUp", "headsUpOffsetDays"),
+    deletionWarning: shown("deletionWarning", "deletionWarningOffsetDays"),
+    gracePeriod: shown("gracePeriod", "gracePeriodDays"),
+  });
   if (Object.keys(errors).length === 0) {
-    addViolations(errors, resolveTeam(defaults, teamOwn, overrides, policy).violations);
+    const against = {
+      ...startsWith,
+      maxLifetimeDays: defaults.lifetime.maxDays,
+      ...(app.teamName ? { teamName: app.teamName } : {}),
+    };
+    addViolations(errors, validateSchedule(against, schedule, binding?.schedule, policy));
   }
   if (choice === null) errors.vault = ["Choose a Key Vault."];
   if (choice?.kind === "uri" && keptUri === undefined) {
@@ -1744,7 +1726,8 @@ function BindingForm({
   // as it is, once whoever the message names has done something about it. A
   // Lock the form has loaded since is what the value now is.
   if (save.error instanceof ValidationFailedError) {
-    const loaded = (field: string) => dayFields.some(([key, f]) => f === field && org[key].locked);
+    const loaded = (field: string) =>
+      dayFields.some(([, f]) => f === field && startsWith[f].lockedBy !== null);
     addViolations(
       errors,
       save.error.violations.filter((v) => v.rule !== "locked" || !loaded(v.field)),

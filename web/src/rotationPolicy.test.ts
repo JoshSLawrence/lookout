@@ -5,17 +5,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   builtinDefaults,
-  layer,
+  forTeam,
   policyCaps,
-  resolve,
-  resolveTeam,
   sameLifetime,
+  scheduleOf,
   validateDefaults,
+  validateSchedule,
   validateTeamDefaults,
-  type Effective,
   type OrganizationDefaults,
-  type Overrides,
   type RotationValue,
+  type Schedule,
   type TeamDefaults,
   type TenantPolicy,
   type Violation,
@@ -35,25 +34,25 @@ interface Vectors {
     defaults: Partial<OrganizationDefaults>;
     policies?: TenantPolicy[];
   })[];
-  resolve: (Expectation & {
-    name: string;
-    defaults: Partial<OrganizationDefaults>;
-    overrides: Overrides;
-    policy?: TenantPolicy;
-    effective?: Effective;
-  })[];
-  resolveTeam: (Expectation & {
+  forTeam: {
     name: string;
     defaults: Partial<OrganizationDefaults>;
     team: TeamDefaults;
-    overrides: Overrides;
-    policy?: TenantPolicy;
     /** As the Go side writes them: lockedBy is missing when nobody Locks it. */
     values: Record<
       string,
       Omit<RotationValue, "lockedBy"> & { lockedBy?: RotationValue["lockedBy"] }
     >;
-    effective?: Effective;
+  }[];
+  validateSchedule: (Expectation & {
+    name: string;
+    defaults: Partial<OrganizationDefaults>;
+    team?: TeamDefaults;
+    /** What differs from the built-in defaults. Missing, the binding is new. */
+    saved?: Partial<Schedule>;
+    /** What differs from saved, or for a new binding from what forTeam gives. */
+    schedule: Partial<Schedule>;
+    policy?: TenantPolicy;
   })[];
   validateTeamDefaults: (Expectation & {
     name: string;
@@ -96,7 +95,8 @@ function check(violations: Violation[], want: Expectation) {
 describe("the shared rotation policy vectors", () => {
   it("has vectors", () => {
     expect(vectors.validateDefaults.length).toBeGreaterThan(0);
-    expect(vectors.resolve.length).toBeGreaterThan(0);
+    expect(vectors.forTeam.length).toBeGreaterThan(0);
+    expect(vectors.validateSchedule.length).toBeGreaterThan(0);
   });
 
   describe("validateDefaults", () => {
@@ -105,24 +105,28 @@ describe("the shared rotation policy vectors", () => {
     });
   });
 
-  describe("resolve", () => {
-    it.each(vectors.resolve.map((v) => [v.name, v] as const))("%s", (_, v) => {
-      const got = resolve(defaultsFrom(v.defaults), v.overrides, v.policy);
-      check(got.violations, v);
-      if (v.violations.length === 0) expect(got.effective).toEqual(v.effective);
-    });
-  });
-
-  describe("resolveTeam", () => {
-    it.each(vectors.resolveTeam.map((v) => [v.name, v] as const))("%s", (_, v) => {
-      const d = defaultsFrom(v.defaults);
+  describe("forTeam", () => {
+    it.each(vectors.forTeam.map((v) => [v.name, v] as const))("%s", (_, v) => {
       const want = Object.fromEntries(
         Object.entries(v.values).map(([k, x]) => [k, { ...x, lockedBy: x.lockedBy ?? null }]),
       );
-      expect(layer(d, v.team, v.overrides)).toEqual(want);
-      const got = resolveTeam(d, v.team, v.overrides, v.policy);
-      check(got.violations, v);
-      if (v.violations.length === 0) expect(got.effective).toEqual(v.effective);
+      expect(forTeam(defaultsFrom(v.defaults), v.team)).toEqual(want);
+    });
+  });
+
+  describe("validateSchedule", () => {
+    it.each(vectors.validateSchedule.map((v) => [v.name, v] as const))("%s", (_, v) => {
+      const d = defaultsFrom(v.defaults);
+      const team = v.team ?? {};
+      const values = forTeam(d, team);
+      const saved = v.saved && { ...scheduleOf(forTeam(builtinDefaults(), {})), ...v.saved };
+      const got = validateSchedule(
+        { ...values, maxLifetimeDays: d.lifetime.maxDays, teamName: team.name },
+        { ...(saved ?? scheduleOf(values)), ...v.schedule },
+        saved,
+        v.policy,
+      );
+      check(got, v);
     });
   });
 

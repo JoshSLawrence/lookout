@@ -97,11 +97,11 @@ _Avoid_: Adopt, associate, take ownership
 A Team's request to claim an app registration that it cannot claim directly. It waits for an Organization admin to approve or deny it.
 
 **Transfer**:
-To move a claimed app registration from the Team that claims it to another Team, with its Rotation bindings, exemptions and Notes. Nothing is rebuilt and nothing changes in Entra or Key Vault; from then on the receiving Team manages it, its Rotation bindings use that Team's defaults, and it gets its email. A Team owner of both Teams, or an Organization admin, transfers at once; a Team owner of the claiming Team alone sends a **Transfer request**.
+To move a claimed app registration from the Team that claims it to another Team, with its Rotation bindings, exemptions and Notes. Nothing is rebuilt and nothing changes in Entra or Key Vault; from then on the receiving Team manages it and gets its email. Its Rotation bindings keep their Rotation schedules, whatever that Team's defaults and Locks. A Team owner of both Teams, or an Organization admin, transfers at once; a Team owner of the claiming Team alone sends a **Transfer request**.
 _Avoid_: Move, reassign, hand over
 
 **Transfer request**:
-A Team owner's request that another Team, which they can't manage, take an app registration their Team claims. It waits for one of that Team's Team owners, or an Organization admin, to accept or decline it; accepting transfers it. It doesn't expire: its sender, a Team owner of the claiming Team or an Organization admin cancels it, and Lookout does when the app registration is released or either Team is deleted. Its sender doesn't see what the receiving Team's defaults would change; whoever accepts it does.
+A Team owner's request that another Team, which they can't manage, take an app registration their Team claims. It waits for one of that Team's Team owners, or an Organization admin, to accept or decline it; accepting transfers it. It doesn't expire: its sender, a Team owner of the claiming Team or an Organization admin cancels it, and Lookout does when the app registration is released or either Team is deleted. Its sender doesn't see which of its Registered vaults aren't shared with the receiving Team; whoever accepts it does.
 _Avoid_: Approve, deny (for a Transfer request: it's accepted or declined, as an Invitation is)
 
 **Request**:
@@ -204,7 +204,7 @@ Lookout rotating the client secret of its own Entra connection, Mail connection 
 _Avoid_: Auto-rotation, connection rotation binding
 
 **Rotation schedule**:
-The five values that say when things happen in the life of a managed client secret, in time order, each a whole number of days: **Lifetime**; **Heads-up email**, **Rotation** and **Deletion warning email**, counted back from its expiry; and **Grace period**, counted on from it. The API and the code call the middle three `headsUpOffset`, `rotationThreshold` and `deletionWarningOffset`.
+The five values that say when things happen in the life of a managed client secret, in time order, each a whole number of days: **Lifetime**; **Heads-up email**, **Rotation** and **Deletion warning email**, counted back from its expiry; and **Grace period**, counted on from it. The API and the code call the middle three `headsUpOffset`, `rotationThreshold` and `deletionWarningOffset`. A Rotation binding has all five of its own, which change only when someone changes them on it.
 _Avoid_: Timeline
 
 **Lifetime**:
@@ -212,11 +212,18 @@ How long a newly generated client secret stays valid: a whole number of days, fr
 _Avoid_: Duration, TTL
 
 **Organization default**:
-A value that applies when neither a Team nor a Rotation binding sets its own. It can be **Locked**, so that no Team and no binding can.
+A value of the **Rotation schedule** that a new Rotation binding starts with, unless its Team sets its own. Changing it changes no binding that exists. The Organization can **Lock** it. Lookout's own connections rotate by the Organization defaults, live.
 
 **Team default**:
-A value of the **Rotation schedule** that a Team's owners set for the Team's Rotation bindings: the Lifetime, Heads-up email, Rotation, Deletion warning email or Grace period. A binding that doesn't set its own uses it, live: change it, and the bindings that follow it change too. Where the Team sets none, its bindings use the Organization default. The Team can **Lock** it, unless the Organization has, and then every binding of the Team uses it. A Team also has a default Key Vault, where a new binding starts; Locked, every new or moved binding of the Team writes there, and bindings already elsewhere stay. A default Key Vault that's no longer shared with the Team, or removed, is cleared, with its Lock.
+A value of the **Rotation schedule** that a Team's owners set for the Team's new Rotation bindings to start with: the Lifetime, Heads-up email, Rotation, Deletion warning email or Grace period. Changing it changes no binding that exists. Where the Team sets none, its new bindings start with the Organization default, live. The Team can **Lock** it, unless the Organization has. A Team also has a default Key Vault, where a new binding starts; Locked, every new or moved binding of the Team writes there, and bindings already elsewhere stay. A default Key Vault that's no longer shared with the Team, or removed, is cleared, with its Lock.
 _Avoid_: Team policy, Team template, app registration default
+
+**Lock**:
+A rule on an Organization default or a Team default: a new Rotation binding must use it, and so must an existing one whose value of it is edited. A binding that already has another value keeps it. An Organization Lock also holds for Teams: it clears each Team's own default of that value.
+_Avoid_: Override (for a binding's own value), enforce
+
+**Longest Lifetime**:
+The most days a Team default Lifetime, or the Lifetime of a new or edited Rotation binding, may be, set in the Organization defaults. A binding that already has a longer one keeps it, and keeps rotating.
 
 ## Notifications
 

@@ -2178,16 +2178,16 @@ export const orgDefaultsQuery = (orgSlug: string) =>
   });
 
 /**
- * Every override of the Organization defaults that Rotation bindings keep,
- * and every Team default: what locking a default would clear. Organization
- * admins only.
+ * Every value a Team sets of its own: what locking an Organization default
+ * would clear, or a lower longest Lifetime would lower. Organization admins
+ * only.
  */
-export const rotationOverridesQuery = (orgSlug: string) =>
+export const teamDefaultOverridesQuery = (orgSlug: string) =>
   queryOptions({
     queryKey: ["orgs", orgSlug, "defaults", "overrides"],
     queryFn: async () =>
       unwrap(
-        "Loading the overrides of the Organization defaults",
+        "Loading the Teams’ own defaults",
         await api.GET("/api/v1/orgs/{orgSlug}/defaults/overrides", {
           params: { path: { orgSlug } },
         }),
@@ -2195,9 +2195,8 @@ export const rotationOverridesQuery = (orgSlug: string) =>
   });
 
 /**
- * A Team's defaults for its Rotation bindings, for its Team members and
- * Organization admins: its own values, and what its bindings use unless
- * they set their own.
+ * A Team's defaults for its new Rotation bindings, for its Team members and
+ * Organization admins: its own values, and what a new binding starts with.
  */
 export const teamRotationDefaultsQuery = (orgSlug: string, teamId: string) =>
   queryOptions({
@@ -2206,23 +2205,6 @@ export const teamRotationDefaultsQuery = (orgSlug: string, teamId: string) =>
       unwrap(
         "Loading the Team’s defaults",
         await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", {
-          params: { path: { orgSlug, teamId } },
-        }),
-      ),
-  });
-
-/**
- * Every value a Team's Rotation bindings set for themselves: what locking
- * one of its defaults would clear. Its Team owners and Organization admins
- * only.
- */
-export const teamRotationOverridesQuery = (orgSlug: string, teamId: string) =>
-  queryOptions({
-    queryKey: ["orgs", orgSlug, "teams", teamId, "rotation-defaults", "overrides"],
-    queryFn: async () =>
-      unwrap(
-        "Loading the overrides of the Team’s defaults",
-        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", {
           params: { path: { orgSlug, teamId } },
         }),
       ),

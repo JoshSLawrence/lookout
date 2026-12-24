@@ -427,11 +427,14 @@ SELECT b.id, coalesce(
 FROM binds b;
 
 INSERT INTO rotation_bindings (id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, registered_vault_id,
-  lifetime_days, rotation_threshold_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at,
+  lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at,
   last_rotated_at, vault_verified_at, created_by, created_at, broken_at, paused_at)
 SELECT b.id, c.org, b.app, rv.vault_uri, b.secret_name, rv.id,
-  CASE WHEN b.r < 0.3 THEN 90 WHEN b.r < 0.5 THEN 180 END,
-  CASE WHEN b.r < 0.3 THEN 14 END,
+  CASE WHEN b.r < 0.3 THEN 90 ELSE 180 END,
+  CASE WHEN b.r < 0.3 THEN 21 ELSE 40 END,
+  CASE WHEN b.r < 0.3 THEN 14 ELSE 30 END,
+  CASE WHEN b.r < 0.3 THEN 7 ELSE 15 END,
+  0,
   CASE WHEN b.r > 0.9 THEN ARRAY['payments-oncall@contoso.example', 'platform-alerts-with-a-very-long-distribution-list-name@contoso.example'] ELSE '{}' END,
   CASE WHEN b.r BETWEEN 0.70 AND 0.80 THEN now() - (random() * 5 + 1) * interval '1 day' END,
   CASE WHEN b.r BETWEEN 0.70 AND 0.80 THEN 2 + floor(random() * 6)::int ELSE 0 END,
@@ -453,7 +456,7 @@ JOIN app_registrations a ON a.id = b.app, ctx c;
 -- its lifetime, and for about half a superseded one, waiting for cleanup.
 CREATE TEMP TABLE bind_secrets AS
 SELECT b.id AS binding_id, b.app, gen_random_uuid() AS cur_key, gen_random_uuid() AS old_key, b.secret_name,
-  rb.last_rotated_at, coalesce(rb.lifetime_days, 180) * interval '1 day' AS lifetime, random() AS r, rb.state
+  rb.last_rotated_at, rb.lifetime_days * interval '1 day' AS lifetime, random() AS r, rb.state
 FROM binds b JOIN rotation_bindings rb ON rb.id = b.id;
 
 INSERT INTO client_secrets (app_registration_id, key_id, display_name, hint, start_at, end_at)

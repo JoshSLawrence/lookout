@@ -92,7 +92,8 @@ test("transfer an app registration to another Team, with its Rotation binding, a
   await expect(dialog).toContainText(
     `Transfer it from the ${from} Team to the ${to} Team? Its 1 Rotation binding and its Notes go with it`,
   );
-  await expect(dialog.getByRole("row", { name: new RegExp(kvName) })).toContainText("No change.");
+  await expect(dialog.getByRole("row", { name: new RegExp(kvName) })).toBeVisible();
+  await expect(dialog).toContainText("Its Rotation bindings keep their values.");
   expect(await axeViolations(page)).toEqual([]);
   await dialog.getByRole("button", { name: "Transfer", exact: true }).click();
   // The toast, in the Notifications region.
@@ -163,10 +164,9 @@ test("a Team owner of the giving Team alone sends a Transfer request, which the 
   await expect(dialog).toContainText(
     `Ask the ${to} Team to take it from the ${from} Team? Its 1 Rotation binding and its Notes would go with it.`,
   );
-  // None of the receiving Team's settings: only that they may change.
   const table = dialog.getByRole("table", { name: "Rotation bindings that move" });
   await expect(table.getByRole("columnheader")).toHaveText(["Rotation binding", "State"]);
-  await expect(dialog).toContainText(`Their settings may change under the ${to} Team’s defaults.`);
+  await expect(dialog).toContainText("Its Rotation bindings keep their values.");
   await dialog
     .getByRole("textbox", { name: `Note for the ${to} Team (optional)` })
     .fill("The binding is set up and rotating.");
@@ -197,7 +197,7 @@ test("a Team owner of the giving Team alone sends a Transfer request, which the 
   await expect(accept).toContainText("The binding is set up and rotating.");
   await expect(
     accept.getByRole("table", { name: "Rotation bindings that move" }).getByRole("columnheader"),
-  ).toHaveText(["Rotation binding", "State", `Under ${to}`]);
+  ).toHaveText(["Rotation binding", "State"]);
   expect(await axeViolations(page)).toEqual([]);
   await accept.getByRole("button", { name: "Accept", exact: true }).click();
   await expect(page.getByRole("region", { name: "Notifications" })).toContainText(

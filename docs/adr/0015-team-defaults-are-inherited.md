@@ -1,5 +1,7 @@
 # Team defaults are inherited, and a default Key Vault is a starting point
 
+**Superseded by [ADR-0016](0016-bindings-keep-their-rotation-schedule.md)**: a Rotation binding stores its own five values, and a default is only what a new one starts with. The Team's default Key Vault works as described here.
+
 A Team's owners set defaults for its Rotation bindings: a Lifetime, a rotation threshold, a heads-up offset, a deletion-warning offset and a grace period (#336). They're a layer between the Organization defaults and each binding's own values, and they work as the Organization defaults always have: **inherited, live**. A binding stores only the values it sets itself. One that sets none uses its Team's, and where the Team sets none, the Organization's. Changing a Team default changes every binding of the Team that follows it, from its next rotation or notification.
 
 For each of the five values, the first of these that applies wins:

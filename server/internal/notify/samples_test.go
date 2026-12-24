@@ -314,13 +314,13 @@ func samples() []sample {
 	// nothing with it.
 	transferredTo := AppRegistrationTransferredData{
 		OrganizationName: "Contoso", AppRegistrationName: "Fabrikam Connector", FromTeam: "Platform Engineering", ToTeam: "Payments",
-		Receiving: true, TransferredBy: "Alex Morgan", Bindings: 3, Exemptions: 1, ChangedBindings: 2,
+		Receiving: true, TransferredBy: "Alex Morgan", Bindings: 3, Exemptions: 1,
 		AppRegistrationURL: sampleAppRegURL,
 	}
 	transferredFrom := transferredTo
 	transferredFrom.Receiving = false
 	transferredBare := transferredTo
-	transferredBare.Bindings, transferredBare.Exemptions, transferredBare.ChangedBindings = 0, 0, 0
+	transferredBare.Bindings, transferredBare.Exemptions = 0, 0
 
 	// A Transfer request, with a note and without one, and how it ends
 	// without a transfer: declined with a reason, or cancelled by Lookout.

@@ -93,8 +93,10 @@ func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps in
 		// soonest-to-expire client secret is superseded and the next one
 		// current, so the expiry columns and filters leave superseded ones
 		// out at scale.
-		`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name)
-		SELECT @org, c.app_registration_id, 'https://perf.vault.azure.net/', 'perf-' || row_number() OVER (ORDER BY c.app_registration_id)
+		`INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, key_vault_secret_name,
+			lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+		SELECT @org, c.app_registration_id, 'https://perf.vault.azure.net/', 'perf-' || row_number() OVER (ORDER BY c.app_registration_id),
+			180, 40, 30, 15, 0
 		FROM claims c WHERE c.organization_id = @org`,
 		`INSERT INTO binding_client_secrets (binding_id, app_registration_id, key_id, role, end_at, superseded_at)
 		SELECT b.id, s.app_registration_id, s.key_id, CASE WHEN s.n = 1 THEN 'superseded' ELSE 'current' END, s.end_at,

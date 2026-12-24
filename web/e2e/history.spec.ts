@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 import {
+  builtInSchedule,
   allowUnregisteredVaults,
   createOrganization,
   csrf,
@@ -460,6 +461,7 @@ test.describe("tabs that open entries", () => {
         clientSecretId: secret.id,
         vaultUri: `https://kv-h-${p.org.suffix}.vault.azure.net/`.replace(/-+\./, "."),
         keyVaultSecretName: "contoso-payroll",
+        schedule: builtInSchedule,
         adoptCurrentValue: true,
       },
     });
@@ -982,6 +984,7 @@ test("an app registration's “needs attention” filter changes the entry it's 
       clientSecretId: secret.id,
       vaultUri: `https://kv-h-${p.org.suffix}.vault.azure.net/`.replace(/-+\./, "."),
       keyVaultSecretName: "contoso-payroll",
+      schedule: builtInSchedule,
       adoptCurrentValue: true,
     },
   });

@@ -89,7 +89,7 @@ func (q *Queries) CountAppRegistrationsByEntraTenant(ctx context.Context, organi
 
 const countRotationsUsingEntraConnection = `-- name: CountRotationsUsingEntraConnection :one
 WITH b AS (
-    SELECT b.paused_at, b.broken_at, p.rotation_threshold_days, c.end_at,
+    SELECT b.paused_at, b.broken_at, b.rotation_threshold_days, c.end_at,
         a.entra_tenant_id = $1::uuid AS in_tenant,
         coalesce(v.entra_tenant_id = $1::uuid, false) AS on_vault,
         (b.registered_vault_id IS NULL AND b.vault_key_vault_connection_id IS NULL
@@ -98,10 +98,9 @@ WITH b AS (
     JOIN app_registrations a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
     LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
     LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-    JOIN binding_policy_view p ON p.binding_id = b.id
     WHERE b.organization_id = $2
 ), due AS (
-    SELECT b.paused_at, b.broken_at, b.rotation_threshold_days, b.end_at, b.in_tenant, b.on_vault, b.on_unregistered, b.end_at - make_interval(hours => 24 * coalesce(b.rotation_threshold_days, $3::integer)) AS rotate_at,
+    SELECT b.paused_at, b.broken_at, b.rotation_threshold_days, b.end_at, b.in_tenant, b.on_vault, b.on_unregistered, b.end_at - make_interval(hours => 24 * b.rotation_threshold_days) AS rotate_at,
         b.paused_at IS NULL AND b.broken_at IS NULL AS rotates
     FROM b
     WHERE b.in_tenant OR b.on_vault OR b.on_unregistered
@@ -115,9 +114,8 @@ FROM due
 `
 
 type CountRotationsUsingEntraConnectionParams struct {
-	TenantID             uuid.UUID
-	OrganizationID       uuid.UUID
-	BuiltinThresholdDays int32
+	TenantID       uuid.UUID
+	OrganizationID uuid.UUID
 }
 
 type CountRotationsUsingEntraConnectionRow struct {
@@ -135,7 +133,7 @@ type CountRotationsUsingEntraConnectionRow struct {
 // of them, and of those on its vaults, is due to rotate, as
 // CountRotationsReaching, or the zero time if none is.
 func (q *Queries) CountRotationsUsingEntraConnection(ctx context.Context, arg CountRotationsUsingEntraConnectionParams) (CountRotationsUsingEntraConnectionRow, error) {
-	row := q.db.QueryRow(ctx, countRotationsUsingEntraConnection, arg.TenantID, arg.OrganizationID, arg.BuiltinThresholdDays)
+	row := q.db.QueryRow(ctx, countRotationsUsingEntraConnection, arg.TenantID, arg.OrganizationID)
 	var i CountRotationsUsingEntraConnectionRow
 	err := row.Scan(
 		&i.Bindings,

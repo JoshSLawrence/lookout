@@ -145,22 +145,22 @@ function rotationBinding(overrides: object) {
     id: "4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d",
     registeredVault: null,
     vaultUri: "https://contoso-payments.vault.azure.net/",
-    overrides: {},
-    effective: {
+    schedule: {
       lifetimeDays: 180,
-      rotationThresholdDays: 30,
       headsUpOffsetDays: 40,
+      rotationThresholdDays: 30,
       deletionWarningOffsetDays: 15,
       gracePeriodDays: 0,
     },
-    invalidReason: null,
-    sources: {
-      lifetimeDays: { days: 180, source: "organization", lockedBy: null },
-      rotationThresholdDays: { days: 30, source: "organization", lockedBy: null },
-      headsUpOffsetDays: { days: 40, source: "organization", lockedBy: null },
-      deletionWarningOffsetDays: { days: 15, source: "organization", lockedBy: null },
-      gracePeriodDays: { days: 0, source: "organization", lockedBy: null },
+    defaults: {
+      lifetimeDays: { days: 180, lockedBy: null },
+      headsUpOffsetDays: { days: 40, lockedBy: null },
+      rotationThresholdDays: { days: 30, lockedBy: null },
+      deletionWarningOffsetDays: { days: 15, lockedBy: null },
+      gracePeriodDays: { days: 0, lockedBy: null },
+      maxLifetimeDays: 730,
     },
+    invalidReason: null,
     extraRecipients: [],
     blockedExtraRecipients: [],
     state: "active",
@@ -264,13 +264,14 @@ function vaultBinding(n: number, name: string, team: string, overrides: object =
     consecutiveFailures: 0,
     rotationQueued: false,
     rotation: null,
-    effective: {
+    schedule: {
       lifetimeDays: 180,
-      rotationThresholdDays: 30,
       headsUpOffsetDays: 40,
+      rotationThresholdDays: 30,
       deletionWarningOffsetDays: 15,
       gracePeriodDays: 0,
     },
+    invalidReason: null,
     currentClientSecret: managedSecret(
       {
         id: `5d6e7f80-0000-4000-8000-00000000000${String(n)}`,
@@ -1557,7 +1558,6 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         (route) =>
           route.fulfill({
             json: {
-              overrides: [],
               teamDefaults: names.map((team, i) => ({
                 teamId: `a0a0a0a0-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
                 team,

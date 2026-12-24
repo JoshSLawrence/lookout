@@ -61,8 +61,10 @@ func insertObjectRows(t testing.TB, pool *pgxpool.Pool, org uuid.UUID, r objectR
 		{`INSERT INTO app_registrations (id, organization_id, entra_tenant_id, object_id, app_id, display_name)
 			SELECT id, $1, ($3::uuid[])[1], gen_random_uuid(), gen_random_uuid(), 'App ' || id FROM unnest($2::uuid[]) AS id`,
 			[]any{org, r.apps, r.tenants}},
-		{`INSERT INTO rotation_bindings (id, organization_id, app_registration_id, vault_uri, key_vault_secret_name)
-			SELECT id, $1, ($3::uuid[])[1 + (n - 1) % cardinality($3::uuid[])], 'https://contoso.vault.azure.net/', 'secret-' || n
+		{`INSERT INTO rotation_bindings (id, organization_id, app_registration_id, vault_uri, key_vault_secret_name,
+				lifetime_days, heads_up_offset_days, rotation_threshold_days, deletion_warning_offset_days, grace_period_days)
+			SELECT id, $1, ($3::uuid[])[1 + (n - 1) % cardinality($3::uuid[])], 'https://contoso.vault.azure.net/', 'secret-' || n,
+				180, 40, 30, 15, 0
 			FROM unnest($2::uuid[]) WITH ORDINALITY AS b (id, n)`, []any{org, r.bindings, r.apps}},
 		{`INSERT INTO key_vault_connections (id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version)
 			SELECT id, $1, 'Writer ' || id, gen_random_uuid(), gen_random_uuid(), '\x00', 1 FROM unnest($2::uuid[]) AS id`,

@@ -104,7 +104,8 @@ import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { PalettePicker } from "../components/PalettePicker";
 import { RotationSchedule } from "../components/RotationSchedule";
 import { RotationScheduleFields, type ScheduleRow } from "../components/RotationScheduleFields";
-import { RotationValueList } from "../components/RotationValues";
+import { BindingValue, RotationValueList } from "../components/RotationValues";
+import { rotationValueNames } from "../labels";
 import { HealthPill } from "../components/VaultHealth";
 import type { VaultChoice } from "../keyVaults";
 import { palettes } from "../palettes";
@@ -1764,13 +1765,23 @@ function Settings() {
     lifetimeDays: { days: 365, source: "team", lockedBy: null },
     rotationThresholdDays: { days: 45, source: "team", lockedBy: "team" },
     headsUpOffsetDays: { days: 60, source: "organization", lockedBy: "organization" },
-    deletionWarningOffsetDays: { days: 10, source: "binding", lockedBy: null },
+    deletionWarningOffsetDays: { days: 10, source: "team", lockedBy: null },
     gracePeriodDays: { days: 3, source: "organization", lockedBy: null },
+  };
+  const binding = {
+    schedule: {
+      lifetimeDays: 180,
+      rotationThresholdDays: 30,
+      headsUpOffsetDays: 40,
+      deletionWarningOffsetDays: 10,
+      gracePeriodDays: 3,
+    },
+    defaults: { ...values, maxLifetimeDays: 365 },
   };
   return (
     <Section
       title="Settings and value sources"
-      description="A settings form’s rows, with a Locked column on the right, and where a Rotation binding’s values come from."
+      description="A settings form’s rows, with a Locked column on the right, and whose default each of a Team’s values is, with a Rotation binding’s own values, each with what a new one has if it differs."
     >
       <div className="grid items-start gap-6 min-[760px]:grid-cols-2">
         <Card title="Rotation bindings">
@@ -1806,10 +1817,9 @@ function Settings() {
           />
           <DaysSetting
             label="Deletion warning email"
-            help="Blank follows the Organization default."
+            help="Blank follows the Organization default: 15 days."
             value=""
-            placeholder="Organization default: 15"
-            width="max-w-48"
+            placeholder="15"
             unit="days before expiry"
             onChange={() => undefined}
           />
@@ -1843,9 +1853,20 @@ function Settings() {
             onChange={() => undefined}
           />
         </Card>
-        <Card title="Value sources">
-          <RotationValueList values={values} teamName="Payments" />
-        </Card>
+        <div className="flex flex-col gap-6">
+          <Card title="A Team’s defaults">
+            <RotationValueList values={values} teamName="Payments" />
+          </Card>
+          <Card title="A Rotation binding’s values">
+            <DefinitionList
+              layout="stack"
+              items={rotationValueNames.map(([field, name]) => ({
+                term: name,
+                detail: <BindingValue binding={binding} field={field} teamName="Payments" />,
+              }))}
+            />
+          </Card>
+        </div>
       </div>
     </Section>
   );
@@ -1973,9 +1994,11 @@ function TeamScheduleDemo() {
     days: value === "" ? organization : daysIn(value),
     inherited: value === "" && "Organization default",
     errors: value !== "" && daysIn(value) === null ? ["Enter a whole number of days."] : [],
-    source: `Organization default: ${String(organization)}.`,
-    placeholder: `Organization default: ${String(organization)}`,
-    width: "max-w-48",
+    source:
+      value === ""
+        ? `Blank follows the Organization default: ${String(organization)} days.`
+        : `Organization default: ${String(organization)}.`,
+    placeholder: String(organization),
     lock: { locked, onChange: setLocked },
     follow: value !== "" &&
       !locked && {
@@ -1998,7 +2021,6 @@ function TeamScheduleDemo() {
         value: "15",
         days: 15,
         lockedAbove: "Locked by the Organization defaults. Every Team uses 15 days.",
-        width: "max-w-48",
         onChange: () => undefined,
       }}
       gracePeriod={row(grace, setGrace, 0, [graceLocked, setGraceLocked])}
@@ -2006,34 +2028,30 @@ function TeamScheduleDemo() {
   );
 }
 
-/** A Rotation binding's: a value equal to the default follows it. */
+/** A Rotation binding's: a value that differs from what a new one has says so, with a link that uses it. */
 function BindingScheduleDemo() {
-  const [lifetime, setLifetime] = useState("180");
-  const [headsUp, setHeadsUp] = useState("45");
-  const [rotation, setRotation] = useState("21");
+  const [lifetime, setLifetime] = useState("365");
+  const [headsUp, setHeadsUp] = useState("40");
+  const [rotation, setRotation] = useState("30");
+  const [warning, setWarning] = useState("15");
   const [grace, setGrace] = useState("0");
   const row = (
     value: string,
     onChange: (value: string) => void,
-    base: number,
-    whose: string,
+    now: number,
+    more?: string,
   ): ScheduleRow => ({
     value,
     onChange,
     days: daysIn(value),
-    inherited: daysIn(value) === base && whose,
     errors: daysIn(value) === null ? ["Enter a whole number of days."] : [],
-    source: (
-      <span className="block">
-        {daysIn(value) === base
-          ? `${whose}.`
-          : `This binding’s own. The ${whose} is ${String(base)} days.`}
-      </span>
+    source: daysIn(value) !== now && (
+      <span className="block">{more ?? `New bindings use ${String(now)} days.`}</span>
     ),
-    follow: daysIn(value) !== base && {
-      text: `Use the ${whose}`,
+    follow: daysIn(value) !== now && {
+      text: `Use ${String(now)} days`,
       onPress: () => {
-        onChange(String(base));
+        onChange(String(now));
       },
     },
   });
@@ -2042,18 +2060,26 @@ function BindingScheduleDemo() {
       saving={false}
       lockColumn={false}
       lifetime={{
-        ...row(lifetime, setLifetime, 180, "Organization default"),
-        longest: 365,
+        ...row(
+          lifetime,
+          setLifetime,
+          180,
+          lifetime === "365"
+            ? "New bindings use 180 days, and 200 at most. This binding can keep 365 days; to change it, choose 200 or less."
+            : undefined,
+        ),
+        longest: 200,
       }}
-      headsUp={row(headsUp, setHeadsUp, 40, "Organization default")}
-      threshold={row(rotation, setRotation, 21, "Payments Team default")}
+      headsUp={row(headsUp, setHeadsUp, 60)}
+      threshold={row(rotation, setRotation, 30)}
       deletionWarning={{
-        value: "15",
-        days: 15,
-        lockedAbove: "Locked by the Organization defaults.",
-        onChange: () => undefined,
+        ...row(warning, setWarning, 10),
+        lockedAbove:
+          warning === "10"
+            ? "Locked by the Organization defaults."
+            : "New bindings use 10 days, Locked by the Organization defaults. This binding can keep 15 days.",
       }}
-      gracePeriod={row(grace, setGrace, 0, "Organization default")}
+      gracePeriod={row(grace, setGrace, 0)}
     />
   );
 }
