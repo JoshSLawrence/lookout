@@ -221,9 +221,6 @@ To switch persona, open <http://localhost:18600/api/v1/auth/login>.
   - the linters pass (Go, TypeScript, ESLint, Prettier, the OpenAPI spec,
     GitHub Actions workflows, shell scripts and the Helm chart), along with
     the shell helper tests and the Compose hardening checks;
-  - the code reaches no known vulnerability in the Go modules (govulncheck),
-    and the web app's production dependencies have no known high or
-    critical one (`pnpm audit`);
   - the Go tests and the web unit tests pass;
   - regenerating code from `openapi.yaml` and the SQL queries changes nothing;
   - the API matches its contract (Schemathesis);
@@ -231,6 +228,15 @@ To switch persona, open <http://localhost:18600/api/v1/auth/login>.
   - the commit history contains no secrets.
 
   A pull request that changes only documentation runs just the secret scan.
+  Checks for known vulnerabilities run every night, and on a pull request only
+  if it changes something that can alter their result: Go or web dependencies,
+  `mise.toml` or `mise.lock`, the workflows, or the checks themselves (the
+  `audits` filter in `.github/workflows/ci.yml`). There a finding fails `lint`,
+  and so blocks the merge. They check that the code reaches no known
+  vulnerability in the Go modules (govulncheck), that the web app's production
+  dependencies have no known high or critical one (`pnpm audit`), and that the
+  workflows use no known-vulnerable action (zizmor's online audits).
+
   A separate image scan, which isn't a required check, runs Trivy on the
   built images when they or the lockfiles change, and weekly.
 
@@ -244,8 +250,8 @@ gh run list --workflow ci.yml --branch main --event schedule --limit 5
 ```
 
 If it failed, stop: merge and deploy nothing until someone has looked into it.
-After a night with no new commit on `main`, the run tests no code, so its pass
-doesn't clear a failure from the night before.
+After a night with no new commit on `main`, the run only checks for known
+vulnerabilities, so its pass doesn't clear a failed test from the night before.
 
 ## Security issues
 

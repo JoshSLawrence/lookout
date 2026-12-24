@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Whether CI's scheduled run on main has anything to test: it runs every job
-# only on a night a commit landed on main, so a quiet night costs seconds.
+# only on a night a commit landed on main, so a quiet night costs a minute or
+# two, for the vulnerability checks, which run every night whatever this says.
 # The changes job asks it (mise run ci:main-changed).
 
 # main_decide EVENT ROOT HOURS [ATTEMPT] -> decide, for a run started by

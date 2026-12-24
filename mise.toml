@@ -123,7 +123,9 @@ run = "actionlint"
 
 # --- Security audits --------------------------------------------------------
 # Known vulnerabilities in what Lookout ships. They need the network, so
-# `mise run lint` doesn't run them; CI does. audit:images is a file task.
+# `mise run lint` doesn't run them. CI does each night, and on a pull request
+# that changes dependencies, workflows or the checks (the audits filter in
+# .github/workflows/ci.yml). audit:images is a file task.
 
 [tasks.audit]
 description = "Run every vulnerability audit: Go modules, web dependencies and the built images"
@@ -139,7 +141,7 @@ description = "Check the web app's production dependencies for known high or cri
 dir = "web"
 # Production dependencies only: the web image ships just the static build,
 # so dev tooling (Vite, Vitest, ESLint) never reaches a deployment, and an
-# advisory with no fix in a dev-only package would fail every pull request.
+# advisory with no fix in a dev-only package would fail every night.
 run = "pnpm audit --prod --audit-level=high"
 
 [tasks.secret-scan]

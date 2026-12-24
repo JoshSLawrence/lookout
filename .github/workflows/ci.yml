@@ -6,11 +6,13 @@ name: CI
 # after each merge would catch nothing new. Each night it runs on main all
 # the same, every job, but only on a night a commit landed on main in the
 # last 25 hours, as the changes job decides. On a quiet night only
-# changes and test-go run, for seconds each, and every other job is skipped,
-# so the run passes. Re-running a night's run tests everything. A failed run
-# emails as usual. Run it by hand on main ("Run workflow") to run
-# everything, and to refresh the caches that pull requests restore from
-# main.
+# changes, test-go and lint run, for a minute or two, and every other job is
+# skipped: lint then only checks for known vulnerabilities, as advisories
+# are published without a commit, and the run fails only if it finds one.
+# Re-running a night's run tests everything. A failed run emails as usual,
+# and stops merges and deploys until it's been looked into (CONTRIBUTING.md).
+# Run it by hand on main ("Run workflow") to run everything, and to refresh
+# the caches that pull requests restore from main.
 on:
   pull_request:
   # 07:17 UTC: a quiet hour, off the top of the hour, when scheduled runs
@@ -39,6 +41,12 @@ jobs:
   # skips them when no commit landed on main in the last 25 hours (mise run
   # ci:main-changed), but not when it's re-run; a run started by hand runs
   # everything. Only an explicit run=false skips: a missing answer runs them.
+  #
+  # The vulnerability checks (audits), which lint runs, are apart from both:
+  # a new advisory would otherwise block pull requests that have nothing to
+  # do with it. They run every night, a quiet one too, in a run started by
+  # hand, and on a pull request that changes a file in the audits filter.
+  # Again, only an explicit false skips them.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -48,6 +56,7 @@ jobs:
     outputs:
       code: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.code == 'true') || (github.event_name != 'pull_request' && steps.main.outputs.run != 'false') }}
       go: ${{ (github.event_name == 'pull_request' && (steps.filter.outputs.go == 'true' || steps.filter.outputs.go-reads == 'true')) || (github.event_name != 'pull_request' && steps.main.outputs.run != 'false') }}
+      audits: ${{ github.event_name != 'pull_request' || steps.audits.outputs.audits != 'false' }}
     steps:
       # For pull requests the filter reads the changed files from the API,
       # so no checkout is needed.
@@ -77,6 +86,35 @@ jobs:
             # that comes to be named in web/ alone and is then removed there.
             go-reads:
               - "{web/src/index.css,web/Dockerfile,docs/self-hosting.md,docs/design/email.md}"
+      # What can change the vulnerability checks' answers, but for the
+      # advisories themselves. A step of its own, as a file must match any one
+      # of these patterns, and every one of those above. Go code isn't here,
+      # though govulncheck reports only what the code reaches: code that
+      # starts to reach a known vulnerability is found that night.
+      - id: audits
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            audits:
+              # govulncheck: the modules, and the Go version.
+              - "server/go.mod"
+              - "server/go.sum"
+              # pnpm audit: the packages, and pnpm's overrides and settings.
+              - "web/package.json"
+              - "web/pnpm-lock.yaml"
+              - "web/pnpm-workspace.yaml"
+              # zizmor: the workflows, the actions and Dependabot's settings,
+              # this file included, which says how the checks run.
+              - ".github/**/*.yml"
+              - ".github/**/*.yaml"
+              # The checks: audit:go and audit:web, and the versions of Go,
+              # pnpm, govulncheck and zizmor, then lint:workflows and the
+              # helpers it sources.
+              - "mise.toml"
+              - "mise.lock"
+              - "mise-tasks/lint/workflows"
+              - "mise-tasks/.lib/common.sh"
       # Main's newest commit tells whether anything landed since the last
       # night: one commit deep is enough.
       - if: github.event_name != 'pull_request'
@@ -89,9 +127,14 @@ jobs:
           MISE_PROJECT_ROOT: ${{ github.workspace }}
         run: bash mise-tasks/ci/main-changed
 
+  # The linters, and the checks for known vulnerabilities, which are here
+  # because lint is a required check, so what they find blocks the merge. A
+  # quiet night runs only those checks, and a pull request only the linters
+  # unless it changes something in the audits filter. If the changes job
+  # fails, the checks run anyway.
   lint:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && (needs.changes.outputs.code == 'true' || needs.changes.outputs.audits != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -108,17 +151,29 @@ jobs:
       # With a token, zizmor also runs its online audits: impostor commits,
       # known-vulnerable actions and ref confusion. Only this step sees the
       # token, which can only read. `mise run lint` then skips the task, as
-      # its sources haven't changed.
+      # its sources haven't changed; without this step, it runs the offline
+      # audits.
       - name: Audit the workflows with zizmor, online audits included
+        if: needs.changes.outputs.audits != 'false'
         run: mise run --force lint:workflows
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: mise run lint
-      - run: mise run test:shell
-      - run: mise run test:compose
+      - name: Run the linters
+        if: needs.changes.outputs.code == 'true'
+        run: mise run lint
+      - name: Test the shell helpers
+        if: needs.changes.outputs.code == 'true'
+        run: mise run test:shell
+      - name: Check the Compose stack's hardening
+        if: needs.changes.outputs.code == 'true'
+        run: mise run test:compose
+      # These run even if a step above failed, so that a night's run always
+      # says what they find.
       - name: Check Go modules for known vulnerabilities
+        if: ${{ !cancelled() && needs.changes.outputs.audits != 'false' }}
         run: mise run audit:go
       - name: Check web dependencies for known vulnerabilities
+        if: ${{ !cancelled() && needs.changes.outputs.audits != 'false' }}
         run: mise run audit:web
 
   # The Go tests, in parts that run at once. To run more or fewer parts, change
