@@ -865,7 +865,7 @@ test.describe("the bar's place", () => {
     }) => {
       const { form } = await openTeamDefaults(page);
       await page.setViewportSize({ width, height: 667 });
-      await form.getByRole("textbox", { name: "Rotation threshold (days)" }).fill("25");
+      await form.getByRole("textbox", { name: "Rotation" }).fill("25");
       await arrived(form.getByRole("region", { name: "Unsaved changes" }));
       const team = await scrollThrough(page, await formLabel(form));
       expectInView(team);
@@ -1021,16 +1021,16 @@ async function openTeamDefaults(page: Page) {
   const teamPath = await createTeam(page, team);
   await page.getByRole("tab", { name: "Defaults" }).click();
   const form = page.getByRole("form", { name: `Team defaults of ${team}` });
-  await expect(form.getByRole("textbox", { name: "Rotation threshold (days)" })).toHaveValue("");
+  await expect(form.getByRole("textbox", { name: "Rotation" })).toHaveValue("");
   return {
     org,
     team,
     teamPath,
     teamId: teamPath.split("/").at(-1) ?? "",
     form,
-    threshold: form.getByRole("textbox", { name: "Rotation threshold (days)" }),
+    threshold: form.getByRole("textbox", { name: "Rotation" }),
     lifetime: form.getByRole("combobox", { name: /^Lifetime/ }),
-    deletion: form.getByRole("textbox", { name: /^Deletion-warning offset/ }),
+    deletion: form.getByRole("textbox", { name: /^Deletion warning email/ }),
     lockLifetime: form.getByRole("checkbox", { name: /^Lock the Lifetime/ }),
     bar: form.getByRole("region", { name: "Unsaved changes" }),
     status: form.getByRole("status"),
@@ -1078,6 +1078,63 @@ test.describe("a Team's Defaults tab", () => {
     await expect(deletion).toHaveValue("10");
     await expect(lockLifetime).toBeChecked();
     await expect(form).toContainText("Last changed by Avery Operator");
+  });
+
+  test.describe("with a touch screen too", () => {
+    test.use({ hasTouch: true });
+
+    // On a phone, 60 days gives the line's names another row once its scale
+    // fits, which moves everything under them. The window is tall enough to
+    // show it all, as scrolling can make up for the move.
+    test("a link or a Lock pressed to finish a number stays under the pointer, and then the line refits", async ({
+      page,
+    }) => {
+      const { form } = await openTeamDefaults(page);
+      await page.setViewportSize({ width: 390, height: 2400 });
+      const headsUp = form.getByRole("textbox", { name: /^Heads-up email/ });
+      const lock = form.getByRole("checkbox", { name: /^Lock the Heads-up email/ });
+      const link = form.getByRole("button", { name: /^Follow the Organization default/ });
+      const place = () =>
+        form.locator("[data-point=headsUp]").evaluate((el: HTMLElement) => el.style.left);
+      /** Types 60, and says where its point is while the line keeps its scale. */
+      const type = async () => {
+        await headsUp.click();
+        await headsUp.fill("60");
+        return place();
+      };
+      /** Holds the button down as long as a person does. A click() releases at once. */
+      const press = async (target: Locator, key?: string) => {
+        await target.hover();
+        await page.mouse.down();
+        if (key) await page.keyboard.down(key);
+        await page.waitForTimeout(80);
+        await page.mouse.up();
+        if (key) await page.keyboard.up(key);
+      };
+
+      const typed = await type();
+      await press(link);
+      await expect(headsUp).toHaveValue("");
+
+      await type();
+      await press(lock);
+      await expect(lock).toBeChecked();
+      await expect.poll(place).not.toBe(typed);
+      await lock.uncheck();
+      await link.click();
+      await expect(headsUp).toHaveValue("");
+
+      // Nor does a key like Shift, pressed meanwhile, end the press.
+      await type();
+      await press(link, "Shift");
+      await expect(headsUp).toHaveValue("");
+
+      // A tap moves focus after the finger is up, just before its click.
+      await type();
+      await lock.tap();
+      await expect(lock).toBeChecked();
+      await expect.poll(place).not.toBe(typed);
+    });
   });
 
   test("a refusal goes under its setting, and the bar links to it; a failed save keeps the change", async ({
@@ -1207,7 +1264,9 @@ test.describe("a Team's Defaults tab", () => {
       "aria-selected",
       "true",
     );
-    await expect(page.getByLabel("Rotation threshold (days)")).toBeVisible();
+    await expect(
+      page.getByRole("textbox", { name: "Rotation", includeHidden: true }),
+    ).toBeVisible();
     await leave.getByRole("button", { name: "Keep editing" }).click();
     await expect(defaults).toHaveAttribute("aria-selected", "true");
     await expect(page).toHaveURL(/\?tab=defaults$/);

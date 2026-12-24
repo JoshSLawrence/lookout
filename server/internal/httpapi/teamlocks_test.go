@@ -171,7 +171,7 @@ func TestTeamLocks(t *testing.T) {
 	res = o.putHR(o.blake, hr, api.UpdateRotationBindingRequest{VaultUri: new(testVault), Overrides: &api.BindingOverrides{RotationThresholdDays: new(20)}})
 	wantStatus(t, res, http.StatusUnprocessableEntity)
 	if e := decode[api.ValidationError](t, res); len(e.Violations) != 1 || e.Violations[0].Rule != api.Locked ||
-		e.Violations[0].Message != "The Payments Team's defaults lock the rotation threshold to 21 days. Leave it at 21 days, or ask a Team owner to unlock it." {
+		e.Violations[0].Message != "The Payments Team's defaults lock the rotation to 21 days before expiry. Leave it at 21 days, or ask a Team owner to unlock it." {
 		t.Errorf("an override of the Team's Lock = %+v", e)
 	}
 	res = o.putHR(o.blake, hr, api.UpdateRotationBindingRequest{VaultUri: new(testVault), Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)}})

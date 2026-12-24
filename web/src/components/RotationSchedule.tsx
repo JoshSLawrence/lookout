@@ -9,8 +9,10 @@ import { cx } from "./ui";
 export interface SchedulePoint {
   /** Its days, or null while what's typed isn't a number: it then has no point. */
   days: number | null;
-  /** Whether it's Locked: a lock in place of its circle. */
-  locked?: boolean;
+  /** Whether it's the value of the level above, not one set at this level: its circle is hollow. */
+  inherited?: boolean;
+  /** Where it's Locked, if it is: a lock in place of its circle, grey if a level above Locks it. */
+  locked?: "here" | "above";
   /** Whether it can't be saved as it is, which its row says: its point and name are red. */
   invalid?: boolean;
 }
@@ -47,7 +49,7 @@ function inDays(n: number): string {
  * work where the line is in the accent. Where the line can't hold the whole
  * Lifetime, a break after Created says days are left out.
  *
- * It only shows: the values are set in the rows under it, which say the
+ * It only shows: the values are set, or listed, under it, which says the
  * same to a screen reader, so the line itself is hidden from one.
  */
 export function RotationSchedule({
@@ -194,16 +196,21 @@ export function RotationSchedule({
             <span className="block">{detail}</span>
           </div>
         ))}
-        {points.map(({ key, at, colour, locked, invalid }) => (
+        {points.map(({ key, at, colour, inherited, locked, invalid }) => (
           <div
             key={key}
             data-point={key}
+            data-shape={locked ? "lock" : inherited ? "hollow" : "filled"}
             className={cx(
-              "absolute -translate-1/2",
-              invalid ? "text-danger" : colour,
+              "absolute -translate-1/2 rounded-full",
+              invalid ? "text-danger" : locked === "above" ? "text-fg-2" : colour,
+              // In pixels, as its place on the line is, whatever the text size.
               locked
-                ? "grid size-[18px] place-items-center rounded-full bg-surface"
-                : "size-3.5 rounded-full bg-current ring-3 ring-surface",
+                ? "grid size-[18px] place-items-center bg-surface"
+                : cx(
+                    "size-[14px] ring-3 ring-surface",
+                    inherited ? "border-[2.5px] border-current bg-surface" : "bg-current",
+                  ),
               settle,
             )}
             style={{ top: LINE, left: at }}

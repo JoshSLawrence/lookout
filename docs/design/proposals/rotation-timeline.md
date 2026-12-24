@@ -1,6 +1,6 @@
 # The rotation schedule as one line
 
-**Status: approved by the owner on 2026-12-23, with every recommendation, the last three among them (§11). Built: slice 1, the Organization defaults (§13).** Slices 2 to 6 (§10) aren't built yet. [`direction.md` §3](../direction.md#3-component-patterns) (Rotation schedule) is the guide to it as it is.
+**Status: approved by the owner on 2026-12-23, with every recommendation, the last three among them (§11). Built: slice 1, the Organization defaults (§13), and slice 2, Teams and Rotation bindings (§14).** Slices 3 to 6 (§10) aren't built yet. [`direction.md` §3](../direction.md#3-component-patterns) (Rotation schedule) is the guide to it as it is.
 
 **Mockup:** [`rotation-timeline/mock.html`](rotation-timeline/mock.html). Open it in a browser: no server, no network. It starts dark and has a Light control. Everything in it works: drag a point, focus one and use the arrow keys, or type a number. It shows the Organization defaults, a Team's defaults, a Rotation binding's dialog and page, three values a day apart, deletion on the day of expiry and 7 days after, Lifetimes of 27 and 86 days and one over the longest allowed, 390px, and the Unmanaged client secrets card.
 
@@ -137,7 +137,7 @@ The five Lifetimes (90, 180, 365, 545, 730) are Lookout's own choice: Entra take
 Each is one pull request. The line comes first, with its last point fixed, and the grace period after, end to end: the line needs no server, and the grace period is then one more point on forms already rebuilt, not edits to forms about to be replaced.
 
 1. **Organization defaults (M).** *Built (§13).* `RotationSchedule`, not yet movable, with all five points; the Lifetime's row is under the line but still a select, so that no server rule changes: the card, the rows renamed and reordered, the Unmanaged client secrets card with its three boxes, the seven messages reworded in Go and `web/src/rotationPolicy.ts`, `direction.md` and `/dev/components`.
-2. **A Team's Defaults tab, the Team member's view and the binding dialogs (M).** Hollow, filled and Locked points, and the two links.
+2. **A Team's Defaults tab, the Team member's view and the binding dialogs (M).** *Built (§14).* Hollow, filled and Locked points, and the two links.
 3. **Dragging and keys (M).**
 4. **The Lifetime as a number (M).** §8, a slice of its own: the rules in Go, TypeScript and the vectors, the API, the migration of the list to its largest value, and the box on all three forms. It needs only slice 2, so it can come before the dragging.
 5. **The grace period (L).** §6, with the last point and its box on all three layers. If it's too big to review, it splits into the server with the Organization's setting, then Teams and bindings.
@@ -174,9 +174,27 @@ Where the build differs from the sections above, or settles something they left 
   - "The rotation must be at least 1 day before expiry.", and the same for the Heads-up email and the Deletion warning email.
   - "Each Expiry warning email must be 1 to 730 days before expiry."
   - "Two Expiry warning emails are on the same day. Change or empty one."
-- **An order message doesn't repeat the value that's wrong**, as the old ones did ("The heads-up offset (100 days)…"). It's in the box above the message. A Rotation binding's page, which says why its values can't be used, has no box, and shows the binding's own value in its Details.
+- **An order message doesn't repeat the value that's wrong**, as the old ones did ("The heads-up offset (100 days)…"). It's in the box above the message. A Rotation binding's page, which says why its values can't be used, has no box, but its Details show each value in force and where it comes from.
 - **The line ends at expiry**, with no room or dotted tail after it, until the grace period (slice 5). So the last name ends with the line, as the first starts with it.
 - **The Lifetime's help** doesn't give a range while it's a select: "How long a new client secret stays valid, from the day it's created."
 - **The link from Notifications** still goes to `#notification-timing`, now the Rotation schedule card, and reads "Defaults' Rotation schedule", as no card is called Notification timing any more.
-- **Teams and bindings keep their forms and their names** ("Rotation threshold (days)") until slice 2, and see the reworded messages now, as the rules are shared. So do the audit log and the lists of what a Lock clears, which name the values as the glossary does.
-- **A number being typed keeps the line's scale**; it's refitted on leaving the box or on saving.
+- **The audit log and the lists of what a Lock clears** name the values as the glossary does ("Rotation threshold"). So did a Team's and a binding's forms, and the lists of their values, until slice 2.
+- **A number being typed keeps the line's scale**; it's refitted on leaving the box or on saving. If a press takes the focus, it's refitted once that press has clicked (since slice 2): a refit can move what's under the line by a row of names, and the press would miss.
+
+## 14. As built (slice 2)
+
+- **One set of rows.** The line and its four rows are `RotationScheduleFields`, which all three forms use, so their names and help can't drift apart. Each form says only where a value comes from and what a change does.
+- **A Team's tab stays one card**, "Rotation bindings": the Key Vault first, then the line and its rows.
+- **The list of values** a Team member sees under the line, and a binding's Details, use the page's names and the line's order too, with what the days count: "Heads-up email: 45 days before expiry · Team default". The Lifetime stays "180 days".
+- **On a binding with no Team default for a value**, the link is "Use the Organization default".
+- **A link is only on a value set here and not Locked.** A Team that Locks a value has to hold one, so going back would only lead to an error: it unticks Locked first.
+- **A binding's rows say what each value does and, on a line of its own, where it comes from.** The mockup has only the second.
+- **A hollow point with an error stays hollow**, in red: the value is still the level above's.
+- **Expires is filled at every level** until the grace period (slice 5): nobody sets it yet.
+- **A binding's Lifetime no longer allowed is still an option in its select**, so the box and the line agree. Saving it is refused, as before.
+- **The messages for a value Locked above** use the page's names too: "The Payments Team's defaults lock the rotation to 21 days before expiry. Leave it at 21 days, or ask a Team owner to unlock it.", and "The Organization defaults lock the rotation, so no Team can set its own."
+- **The message for a Lock with no value** does as well: "A Lock holds the value every Rotation binding of the Team uses, so set the Heads-up email to Lock it, or leave it unlocked to follow the Organization default."
+- **Values a day apart:** their names never overlap, but their points partly cover each other, as at 14px they're wider than a day on the 60-day scale.
+- **A value Locked while a binding's dialog is open** shows the Lock's number, on the line too, and no link. What was typed comes back if the Lock goes.
+- **A lock is grey only for a value Locked above.** One Locked at this level keeps its point's colour, even with its box empty.
+- **What the API refuses in a binding's dialog** shows under its row until one of the values changes, and doesn't disable Save: a Lock that's been lifted since can be tried again as it is. Once the form has loaded the Lock, its error goes.

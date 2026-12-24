@@ -1,15 +1,21 @@
 import type { RotationValue, RotationValues } from "./api/client";
+import { plural } from "./labels";
 
 // How pages name a Rotation binding's values, and a Team's, and where each
 // comes from. components/RotationValues.tsx shows them.
 
-/** The four values, in the order every page lists them, with their names. */
+/** The four values, in time order as in the rotation schedule, with its names. */
 export const rotationValueNames: [keyof RotationValues, string][] = [
   ["lifetimeDays", "Lifetime"],
-  ["rotationThresholdDays", "Rotation threshold"],
-  ["headsUpOffsetDays", "Heads-up offset"],
-  ["deletionWarningOffsetDays", "Deletion-warning offset"],
+  ["headsUpOffsetDays", "Heads-up email"],
+  ["rotationThresholdDays", "Rotation"],
+  ["deletionWarningOffsetDays", "Deletion warning email"],
 ];
+
+/** A value's days, and what they count: "180 days" of Lifetime, "30 days before expiry". */
+export function valueText(field: keyof RotationValues, days: number): string {
+  return field === "lifetimeDays" ? plural(days, "day") : `${plural(days, "day")} before expiry`;
+}
 
 /** Who Locks a value, as a phrase: "Locked by the Organization", "Locked by Payments". */
 export function lockedByText(value: RotationValue, teamName?: string): string | null {

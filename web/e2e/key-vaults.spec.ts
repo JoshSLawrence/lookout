@@ -360,7 +360,7 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(await axeInBothThemes(mallory)).toEqual([]);
     await form.getByLabel("Key Vault secret name").fill(name);
-    await form.getByLabel("Rotation threshold (days)").fill("21");
+    await form.getByRole("textbox", { name: "Rotation" }).fill("21");
     await form.getByRole("button", { name: "Save" }).click();
     await expect(form).toBeHidden();
   });
@@ -583,7 +583,7 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await expect(form.getByRole("alert")).toBeInViewport();
     await expect(kept).toBeFocused();
     await form.getByLabel("Key Vault secret name").fill("contoso-hr-portal-client-secret");
-    await form.getByLabel("Rotation threshold (days)").fill("21");
+    await form.getByRole("textbox", { name: "Rotation" }).fill("21");
     await form.getByRole("button", { name: "Save" }).click();
     await expect(form).toBeHidden();
     await expect(bindingRow(mallory)).toContainText("Payments production");

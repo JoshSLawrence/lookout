@@ -202,6 +202,13 @@ describe("policyCaps", () => {
     });
   });
 
+  it("says a limit of one day as a day, not 1 days, for one Entra tenant and for several", () => {
+    const [one] = policyCaps(d, [at("Contoso", 1)]);
+    const [two] = policyCaps(d, [at("Contoso", 1), at("Fabrikam", 1)]);
+    expect(one?.message).toContain("limits client secrets to 1 day (passwordLifetime), so");
+    expect(two?.message).toContain("limit client secrets to 1 day, so");
+  });
+
   it("offers no Lifetime when none on offer meets every policy, and none while it's Locked", () => {
     const tight = [at("Contoso", 60), at("Fabrikam", 60)];
     const locked = { ...d, lifetime: { ...d.lifetime, locked: true } };

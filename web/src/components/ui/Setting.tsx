@@ -37,6 +37,7 @@ export function Setting({
   errors = [],
   warnings = [],
   lock,
+  lockColumn = true,
   group = false,
   changed,
   input,
@@ -54,6 +55,8 @@ export function Setting({
   /** Each shown after "Warning:". */
   warnings?: ReactNode[];
   lock?: SettingLock;
+  /** Whether it keeps the column for a Lock: not in a form where no setting has one. */
+  lockColumn?: boolean;
   /**
    * Whether the input is a group of controls, such as a radiogroup, which
    * the label names by aria-labelledby rather than for.
@@ -65,7 +68,14 @@ export function Setting({
   const id = useId();
   const labelClass = "text-xs font-medium text-fg-2";
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_76px] gap-x-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0 @max-[420px]/settings:grid-cols-1">
+    <div
+      className={cx(
+        "grid gap-x-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0",
+        lockColumn
+          ? "grid-cols-[minmax(0,1fr)_76px] @max-[420px]/settings:grid-cols-1"
+          : "grid-cols-1",
+      )}
+    >
       <div className="flex min-w-0 flex-col gap-1">
         {group ? (
           <span id={`${id}-label`} className={labelClass}>
@@ -107,27 +117,29 @@ export function Setting({
         </div>
       </div>
       {/* Level with the input: under the label's 16px line and 4px gap. */}
-      <div className="mt-5 flex h-[34px] items-center self-start @max-[420px]/settings:mt-2 @max-[420px]/settings:h-auto @max-[420px]/settings:empty:hidden">
-        {lock && (
-          <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-fg-2">
-            {/* In the gap before the column, which has no room for it beside "Locked". */}
-            <ChangedMark
-              changed={lock.changed}
-              className="-ml-3 mr-0 mb-0 @max-[420px]/settings:ml-0"
-            />
-            <input
-              type="checkbox"
-              className="size-4 cursor-pointer accent-accent"
-              checked={lock.locked}
-              aria-label={lock.changed === true ? `${lock.label}${notSaved}` : lock.label}
-              onChange={(e) => {
-                lock.onChange(e.target.checked);
-              }}
-            />
-            Locked
-          </label>
-        )}
-      </div>
+      {lockColumn && (
+        <div className="mt-5 flex h-[34px] items-center self-start @max-[420px]/settings:mt-2 @max-[420px]/settings:h-auto @max-[420px]/settings:empty:hidden">
+          {lock && (
+            <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-fg-2">
+              {/* In the gap before the column, which has no room for it beside "Locked". */}
+              <ChangedMark
+                changed={lock.changed}
+                className="-ml-3 mr-0 mb-0 @max-[420px]/settings:ml-0"
+              />
+              <input
+                type="checkbox"
+                className="size-4 cursor-pointer accent-accent"
+                checked={lock.locked}
+                aria-label={lock.changed === true ? `${lock.label}${notSaved}` : lock.label}
+                onChange={(e) => {
+                  lock.onChange(e.target.checked);
+                }}
+              />
+              Locked
+            </label>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -146,6 +158,7 @@ export function DaysSetting({
   disabled,
   width,
   unit,
+  beside,
   ...setting
 }: {
   label: string;
@@ -159,10 +172,13 @@ export function DaysSetting({
   width?: string;
   /** What the number counts, beside the input: "days before expiry". */
   unit?: string;
-  errors?: string[];
-  warnings?: string[];
+  /** After the unit, such as a link that sets the value, given the input's ID. */
+  beside?: (id: string) => ReactNode;
+  errors?: ReactNode[];
+  warnings?: ReactNode[];
   onChange: (value: string) => void;
   lock?: SettingLock;
+  lockColumn?: boolean;
   /** Under the help, such as a note about the value. */
   children?: ReactNode;
 }) {
@@ -196,6 +212,7 @@ export function DaysSetting({
             <span id={unitId} className="text-sm text-fg-2">
               {unit}
             </span>
+            {beside?.(props.id)}
           </div>
         );
       }}

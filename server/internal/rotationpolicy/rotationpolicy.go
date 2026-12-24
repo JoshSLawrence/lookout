@@ -129,7 +129,7 @@ func (p TenantPolicy) limits() string {
 	if p.EntraTenant != "" {
 		who = `The app management policy of Entra tenant "` + p.EntraTenant + `"`
 	}
-	return fmt.Sprintf("%s limits client secrets to %d days (passwordLifetime)", who, *p.MaxPasswordLifetimeDays)
+	return fmt.Sprintf("%s limits client secrets to %s (passwordLifetime)", who, inDays(*p.MaxPasswordLifetimeDays))
 }
 
 // strictest is the lowest limit of any of the policies, or nil if none has
@@ -375,9 +375,9 @@ func ResolveTeam(d Defaults, t TeamDefaults, o Overrides, policy TenantPolicy) (
 		override    *int
 	}{
 		{f.lifetime, "Lifetime", values.Lifetime, o.LifetimeDays},
-		{f.threshold, "rotation threshold", values.RotationThreshold, o.RotationThresholdDays},
-		{f.headsUp, "heads-up offset", values.HeadsUpOffset, o.HeadsUpOffsetDays},
-		{f.deletionWarning, "deletion-warning offset", values.DeletionWarningOffset, o.DeletionWarningOffsetDays},
+		{f.threshold, "rotation", values.RotationThreshold, o.RotationThresholdDays},
+		{f.headsUp, "Heads-up email", values.HeadsUpOffset, o.HeadsUpOffsetDays},
+		{f.deletionWarning, "Deletion warning email", values.DeletionWarningOffset, o.DeletionWarningOffsetDays},
 	} {
 		if x.override == nil || x.value.LockedBy == LockedByNobody || *x.override == x.value.Days {
 			continue
@@ -386,8 +386,12 @@ func ResolveTeam(d Defaults, t TeamDefaults, o Overrides, policy TenantPolicy) (
 		if x.value.LockedBy == LockedByTeam {
 			who, ask = teamName(t), "ask a Team owner to unlock it"
 		}
+		before := " before expiry"
+		if x.field == f.lifetime {
+			before = ""
+		}
 		v = append(v, Violation{x.field, RuleLocked, fmt.Sprintf(
-			"%s lock the %s to %d days. Leave it at %d days, or %s.", who, x.name, x.value.Days, x.value.Days, ask)})
+			"%s lock the %s to %s%s. Leave it at %s, or %s.", who, x.name, inDays(x.value.Days), before, inDays(x.value.Days), ask)})
 	}
 
 	ctx := checkContext{
@@ -517,8 +521,8 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 	}
 	if headsUp <= threshold {
 		v = append(v, Violation{f.headsUp, RuleHeadsUpAboveThreshold, fmt.Sprintf(
-			"The Heads-up email must go out before the rotation: more than %d days before expiry. %s",
-			threshold, fixes(fix{c.headsUp, "send the Heads-up email earlier"}, fix{c.threshold, "rotate later"}))})
+			"The Heads-up email must go out before the rotation: more than %s before expiry. %s",
+			inDays(threshold), fixes(fix{c.headsUp, "send the Heads-up email earlier"}, fix{c.threshold, "rotate later"}))})
 	}
 	if headsUp >= lifetime {
 		v = append(v, Violation{f.headsUp, RuleHeadsUpBelowLifetime, fmt.Sprintf(
@@ -527,8 +531,8 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 	}
 	if deletion >= threshold {
 		v = append(v, Violation{f.deletionWarning, RuleDeletionWarningBelowThreshold, fmt.Sprintf(
-			"The Deletion warning email must go out after the rotation: fewer than %d days before expiry. %s",
-			threshold, fixes(fix{c.deletionWarning, "send the Deletion warning email later"}, fix{c.threshold, "rotate earlier"}))})
+			"The Deletion warning email must go out after the rotation: fewer than %s before expiry. %s",
+			inDays(threshold), fixes(fix{c.deletionWarning, "send the Deletion warning email later"}, fix{c.threshold, "rotate earlier"}))})
 	}
 	return v
 }
@@ -559,6 +563,14 @@ func hasDuplicate(xs []int) bool {
 func capitalize(s string) string {
 	r, n := utf8.DecodeRuneInString(s)
 	return string(unicode.ToUpper(r)) + s[n:]
+}
+
+// inDays writes days as "1 day" or "30 days".
+func inDays(days int) string {
+	if days == 1 {
+		return "1 day"
+	}
+	return strconv.Itoa(days) + " days"
 }
 
 // daysList writes days as "90, 180 or 365 days".

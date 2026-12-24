@@ -714,9 +714,11 @@ function DetailsCard({
             : null,
           // Where each of its values comes from: the Organization, its
           // Team or itself.
-          ...rotationValueNames.map(([key, name]) => ({
+          ...rotationValueNames.map(([field, name]) => ({
             term: name,
-            detail: <ValueSource value={b.sources[key]} teamName={app.teamName ?? undefined} />,
+            detail: (
+              <ValueSource values={b.sources} field={field} teamName={app.teamName ?? undefined} />
+            ),
           })),
           {
             term: "Extra addresses",

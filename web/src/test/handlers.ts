@@ -1,7 +1,7 @@
 import { HttpResponse, http } from "msw/http";
 import { delay } from "msw";
 
-import type { paths } from "../api/schema.gen";
+import type { components, paths } from "../api/schema.gen";
 import { closeMatchesAllowed, matches, tier, words } from "../search";
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
@@ -1988,6 +1988,20 @@ export const handlers = {
       apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}"),
       () => HttpResponse.json({ code, message }, { status }),
     ),
+
+  /** Refuses the next save of a Rotation binding, a new one or an edit, with these violations. */
+  refuseRotationBindingOnce: (violations: components["schemas"]["Violation"][]) => {
+    const path = "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings";
+    const refuse = () =>
+      HttpResponse.json(
+        { code: "invalid_rotation_binding", message: "Fix the values and try again.", violations },
+        { status: 422 },
+      );
+    return [
+      http.post(apiPath(path), refuse, { once: true }),
+      http.put(apiPath(`${path}/{bindingId}`), refuse, { once: true }),
+    ];
+  },
 
   /**
    * Answers 409 key_vault_secret_exists unless the request confirms

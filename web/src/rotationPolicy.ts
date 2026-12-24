@@ -1,4 +1,5 @@
 import type { components } from "./api/schema.gen";
+import { plural } from "./labels";
 
 // The rules for Organization defaults, Team defaults, and the values a
 // Rotation binding takes from them, mirrored from
@@ -75,6 +76,17 @@ export function sameLifetime(
   );
 }
 
+/**
+ * The Lifetimes a Team or a Rotation binding may choose: the Organization's
+ * allowed ones, and the one it has if that's no longer allowed, so that its
+ * form shows what's in force, and says why it can't stay.
+ */
+export function lifetimeChoices(d: RotationDefaults, chosen: string): number[] {
+  const choices = new Set<number>(d.lifetime.allowedDays);
+  if (chosen !== "") choices.add(Number(chosen));
+  return [...choices].sort((a, b) => a - b);
+}
+
 /** What an Entra tenant's app management policy says about client secrets. */
 export interface TenantPolicy {
   /**
@@ -95,7 +107,7 @@ function limits(p: TenantPolicy, limit: number): string {
     p.entraTenant === undefined || p.entraTenant === ""
       ? "The Entra tenant's app management policy"
       : `The app management policy of Entra tenant "${p.entraTenant}"`;
-  return `${who} limits client secrets to ${String(limit)} days (passwordLifetime)`;
+  return `${who} limits client secrets to ${plural(limit, "day")} (passwordLifetime)`;
 }
 
 /** The lowest limit of any of the policies, if any has one. */
@@ -338,7 +350,7 @@ export function policyCaps(d: RotationDefaults, policies: readonly TenantPolicy[
       rule,
       limit,
       entraTenants: tenants,
-      message: `The app management policies of ${count}${named} limit client secrets to ${String(limit)} days, so they would refuse ${refused.several}. ${open.charAt(0).toUpperCase()}${open.slice(1)}.`,
+      message: `The app management policies of ${count}${named} limit client secrets to ${plural(limit, "day")}, so they would refuse ${refused.several}. ${open.charAt(0).toUpperCase()}${open.slice(1)}.`,
       ...(ps.length > 3 ? { count } : {}),
     };
   };
@@ -478,18 +490,19 @@ export function resolveTeam(
   const v: Violation[] = [];
   const settings: [string, string, RotationValue, number | undefined][] = [
     [f.lifetime, "Lifetime", values.lifetimeDays, o.lifetimeDays],
-    [f.threshold, "rotation threshold", values.rotationThresholdDays, o.rotationThresholdDays],
-    [f.headsUp, "heads-up offset", values.headsUpOffsetDays, o.headsUpOffsetDays],
+    [f.threshold, "rotation", values.rotationThresholdDays, o.rotationThresholdDays],
+    [f.headsUp, "Heads-up email", values.headsUpOffsetDays, o.headsUpOffsetDays],
     [
       f.deletionWarning,
-      "deletion-warning offset",
+      "Deletion warning email",
       values.deletionWarningOffsetDays,
       o.deletionWarningOffsetDays,
     ],
   ];
   for (const [field, name, value, override] of settings) {
     if (override === undefined || value.lockedBy === null || override === value.days) continue;
-    const days = String(value.days);
+    const days = plural(value.days, "day");
+    const before = field === f.lifetime ? "" : " before expiry";
     const [who, ask] =
       value.lockedBy === "team"
         ? [teamName(t), "ask a Team owner to unlock it"]
@@ -497,7 +510,7 @@ export function resolveTeam(
     v.push({
       field,
       rule: "locked",
-      message: `${who} lock the ${name} to ${days} days. Leave it at ${days} days, or ${ask}.`,
+      message: `${who} lock the ${name} to ${days}${before}. Leave it at ${days}, or ${ask}.`,
     });
   }
 
@@ -580,21 +593,21 @@ export function validateTeamDefaults(
     [f.lifetime, "Lifetime", t.locked?.lifetimeDays, d.lifetime.locked, t.lifetimeDays],
     [
       f.threshold,
-      "rotation threshold",
+      "rotation",
       t.locked?.rotationThresholdDays,
       d.rotationThreshold.locked,
       t.rotationThresholdDays,
     ],
     [
       f.headsUp,
-      "heads-up offset",
+      "Heads-up email",
       t.locked?.headsUpOffsetDays,
       d.headsUpOffset.locked,
       t.headsUpOffsetDays,
     ],
     [
       f.deletionWarning,
-      "deletion-warning offset",
+      "Deletion warning email",
       t.locked?.deletionWarningOffsetDays,
       d.deletionWarningOffset.locked,
       t.deletionWarningOffsetDays,
@@ -740,7 +753,7 @@ function checkValues(
     v.push({
       field: f.headsUp,
       rule: "heads_up_above_threshold",
-      message: `The Heads-up email must go out before the rotation: more than ${n(threshold)} days before expiry. ${fixes(
+      message: `The Heads-up email must go out before the rotation: more than ${plural(threshold, "day")} before expiry. ${fixes(
         { locked: c.headsUp, text: "send the Heads-up email earlier" },
         { locked: c.threshold, text: "rotate later" },
       )}`,
@@ -760,7 +773,7 @@ function checkValues(
     v.push({
       field: f.deletionWarning,
       rule: "deletion_warning_below_threshold",
-      message: `The Deletion warning email must go out after the rotation: fewer than ${n(threshold)} days before expiry. ${fixes(
+      message: `The Deletion warning email must go out after the rotation: fewer than ${plural(threshold, "day")} before expiry. ${fixes(
         { locked: c.deletionWarning, text: "send the Deletion warning email later" },
         { locked: c.threshold, text: "rotate earlier" },
       )}`,

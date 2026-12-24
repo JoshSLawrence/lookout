@@ -103,6 +103,7 @@ import { SavingSettings } from "./SavingSettingsDemo";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { PalettePicker } from "../components/PalettePicker";
 import { RotationSchedule } from "../components/RotationSchedule";
+import { RotationScheduleFields, type ScheduleRow } from "../components/RotationScheduleFields";
 import { RotationValueList } from "../components/RotationValues";
 import { HealthPill } from "../components/VaultHealth";
 import type { VaultChoice } from "../keyVaults";
@@ -127,7 +128,7 @@ export function ComponentGallery() {
       <PageHeader
         title="Component gallery"
         pills={<Pill tone="info">Development only</Pill>}
-        description="Every component in web/src/components/ui, in every variant, the Defaults page’s RotationSchedule, the binding dialogs’ VaultPicker and the Account page’s PalettePicker. Switch the colour scheme and the theme to check each."
+        description="Every component in web/src/components/ui, in every variant, the rotation schedule of the Defaults page, a Team’s Defaults tab and the binding dialogs, the binding dialogs’ VaultPicker and the Account page’s PalettePicker. Switch the colour scheme and the theme to check each."
         actions={
           <>
             <PaletteToggle />
@@ -1795,22 +1796,25 @@ function Settings() {
             )}
           />
           <DaysSetting
-            label="Rotation threshold (days)"
-            help="How many days before the current client secret expires Lookout rotates it."
+            label="Rotation"
+            unit="days before expiry"
+            help="A number, and what it counts."
             value={threshold}
             onChange={setThreshold}
-            lock={{ locked, label: "Lock the rotation threshold", onChange: setLocked }}
+            lock={{ locked, label: "Lock the rotation", onChange: setLocked }}
           />
           <DaysSetting
-            label="Deletion-warning offset (days)"
+            label="Deletion warning email"
             help="Blank follows the Organization default."
             value=""
             placeholder="Organization default: 15"
-            width="max-w-56"
+            width="max-w-48"
+            unit="days before expiry"
             onChange={() => undefined}
           />
           <DaysSetting
-            label="Heads-up offset (days)"
+            label="Heads-up email"
+            unit="days before expiry"
             help="Locked by the Organization defaults. Every Team uses 60 days."
             value="60"
             disabled
@@ -1835,58 +1839,59 @@ function Settings() {
   );
 }
 
-/** The schedule's line, over two of the rows that set it, and in each of its states. */
+/** The rotation schedule over its rows, at two levels, and its line in each of its states. */
 function RotationSchedules() {
-  const [headsUp, setHeadsUp] = useState("40");
-  const [rotation, setRotation] = useState("30");
-  const [locked, setLocked] = useState(false);
-  const point = (text: string) => ({ days: /^\d{1,3}$/.test(text) ? Number(text) : null });
   const schedule = {
     lifetime: { days: 180 },
     headsUp: { days: 40 },
     rotation: { days: 30 },
     deletionWarning: { days: 15 },
   };
+  const above = { inherited: true };
+  const lockedAbove = { locked: "above" } as const;
   return (
     <Section
       title="Rotation schedule"
-      description="RotationSchedule: the life of one client secret, over the rows that set it. Type a number, and its point follows."
+      description="RotationScheduleFields: the life of one client secret as a line, over the rows that set it. Type a number, and its point follows. RotationSchedule is the line alone. A hollow point follows the level above, a filled one is set here, and a Locked one is a lock, grey if the level above Locks it."
     >
-      <Card title="Over its rows" className="max-w-3xl" bodyClassName="@container/settings">
-        <RotationSchedule
-          {...schedule}
-          headsUp={point(headsUp)}
-          rotation={{ ...point(rotation), locked }}
-        />
-        <DaysSetting
-          label="Heads-up email"
-          unit="days before expiry"
-          help="Tells the Team that a rotation is coming."
-          value={headsUp}
-          onChange={setHeadsUp}
-        />
-        <DaysSetting
-          label="Rotation"
-          unit="days before expiry"
-          help="Lookout creates a new client secret and writes it to Key Vault."
-          value={rotation}
-          onChange={setRotation}
-          lock={{ locked, label: "Lock the rotation", onChange: setLocked }}
-        />
+      <Card title="As a Team sets it" className="max-w-3xl" bodyClassName="@container/settings">
+        <TeamScheduleDemo />
       </Card>
       <div className="mt-6 grid items-start gap-6 min-[760px]:grid-cols-2">
-        <Card title="Locked, and out of order">
-          <RotationSchedule
-            {...schedule}
-            headsUp={{ days: 20, invalid: true }}
-            rotation={{ days: 30, locked: true }}
-          />
+        <Card title="In a Rotation binding’s dialog" bodyClassName="@container/settings">
+          <BindingScheduleDemo />
         </Card>
+        <div className="flex flex-col gap-6">
+          <Card title="Every value follows the level above">
+            <RotationSchedule
+              lifetime={{ ...schedule.lifetime, ...above }}
+              headsUp={{ ...schedule.headsUp, ...above }}
+              rotation={{ ...schedule.rotation, ...above }}
+              deletionWarning={{ ...schedule.deletionWarning, ...above }}
+            />
+          </Card>
+          <Card title="Every value Locked by the level above">
+            <RotationSchedule
+              lifetime={{ ...schedule.lifetime, ...lockedAbove }}
+              headsUp={{ ...schedule.headsUp, ...lockedAbove }}
+              rotation={{ ...schedule.rotation, ...lockedAbove }}
+              deletionWarning={{ ...schedule.deletionWarning, ...lockedAbove }}
+            />
+          </Card>
+          <Card title="Locked here, and out of order">
+            <RotationSchedule
+              {...schedule}
+              headsUp={{ days: 20, invalid: true }}
+              rotation={{ days: 30, locked: "here" }}
+              deletionWarning={{ days: 35, inherited: true, invalid: true }}
+            />
+          </Card>
+        </div>
         <Card title="Close values">
           <RotationSchedule
             {...schedule}
             headsUp={{ days: 16 }}
-            rotation={{ days: 15 }}
+            rotation={{ days: 15, ...above }}
             deletionWarning={{ days: 14 }}
           />
         </Card>
@@ -1899,10 +1904,126 @@ function RotationSchedules() {
           />
         </Card>
         <Card title="On a phone" className="w-full max-w-[358px]">
-          <RotationSchedule {...schedule} />
+          <RotationSchedule
+            lifetime={{ ...schedule.lifetime, ...above }}
+            headsUp={{ ...schedule.headsUp, ...above }}
+            rotation={{ days: 21 }}
+            deletionWarning={{ ...schedule.deletionWarning, ...lockedAbove }}
+          />
         </Card>
       </div>
     </Section>
+  );
+}
+
+const daysIn = (text: string) => (/^\d{1,3}$/.test(text) ? Number(text) : null);
+
+/** A Team's: a blank box follows the Organization, which Locks one value. */
+function TeamScheduleDemo() {
+  const [lifetime, setLifetime] = useState("");
+  const [headsUp, setHeadsUp] = useState("45");
+  const [headsUpLocked, setHeadsUpLocked] = useState(true);
+  const [rotation, setRotation] = useState("21");
+  const [rotationLocked, setRotationLocked] = useState(false);
+  const row = (
+    value: string,
+    onChange: (value: string) => void,
+    organization: number,
+    [locked, setLocked]: [boolean, (locked: boolean) => void],
+  ): ScheduleRow => ({
+    value,
+    onChange,
+    days: value === "" ? organization : daysIn(value),
+    inherited: value === "",
+    errors: value !== "" && daysIn(value) === null ? ["Enter a whole number of days."] : [],
+    source: `Organization default: ${String(organization)}.`,
+    placeholder: `Organization default: ${String(organization)}`,
+    width: "max-w-48",
+    lock: { locked, onChange: setLocked },
+    follow: value !== "" &&
+      !locked && {
+        text: "Follow the Organization default",
+        onPress: () => {
+          onChange("");
+        },
+      },
+  });
+  return (
+    <RotationScheduleFields
+      saving={false}
+      lifetime={{
+        ...row(lifetime, setLifetime, 180, [false, () => undefined]),
+        days: daysIn(lifetime) ?? 180,
+        options: [
+          { value: "", label: "Organization default (180 days)" },
+          { value: "365", label: "365 days" },
+        ],
+        width: "max-w-64",
+      }}
+      headsUp={row(headsUp, setHeadsUp, 40, [headsUpLocked, setHeadsUpLocked])}
+      threshold={row(rotation, setRotation, 30, [rotationLocked, setRotationLocked])}
+      deletionWarning={{
+        value: "15",
+        days: 15,
+        lockedAbove: "Locked by the Organization defaults. Every Team uses 15 days.",
+        width: "max-w-48",
+        onChange: () => undefined,
+      }}
+    />
+  );
+}
+
+/** A Rotation binding's: a value equal to the default follows it. */
+function BindingScheduleDemo() {
+  const [lifetime, setLifetime] = useState("180");
+  const [headsUp, setHeadsUp] = useState("45");
+  const [rotation, setRotation] = useState("21");
+  const row = (
+    value: string,
+    onChange: (value: string) => void,
+    base: number,
+    whose: string,
+  ): ScheduleRow => ({
+    value,
+    onChange,
+    days: daysIn(value),
+    inherited: daysIn(value) === base,
+    errors: daysIn(value) === null ? ["Enter a whole number of days."] : [],
+    source: (
+      <span className="block">
+        {daysIn(value) === base
+          ? `${whose}.`
+          : `This binding’s own. The ${whose} is ${String(base)} days.`}
+      </span>
+    ),
+    follow: daysIn(value) !== base && {
+      text: `Use the ${whose}`,
+      onPress: () => {
+        onChange(String(base));
+      },
+    },
+  });
+  return (
+    <RotationScheduleFields
+      saving={false}
+      lockColumn={false}
+      lifetime={{
+        ...row(lifetime, setLifetime, 180, "Organization default"),
+        days: Number(lifetime),
+        options: [
+          { value: "180", label: "180 days" },
+          { value: "365", label: "365 days" },
+        ],
+      }}
+      headsUp={row(headsUp, setHeadsUp, 40, "Organization default")}
+      threshold={row(rotation, setRotation, 21, "Payments Team default")}
+      deletionWarning={{
+        value: "15",
+        days: 15,
+        lockedAbove: "Locked by the Organization defaults.",
+        onChange: () => undefined,
+      }}
+    />
   );
 }
 

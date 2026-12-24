@@ -12,6 +12,7 @@ import {
   type ManagedClientSecret,
   type OrganizationDefaults,
   type RotationBinding,
+  type RotationValue,
   type RotationValues,
   type TeamKeyVaultList,
   type TeamRotationDefaults,
@@ -47,6 +48,7 @@ import { describeExpiry, plural } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import {
   layer,
+  lifetimeChoices,
   resolveTeam,
   type Overrides,
   type TeamDefaults,
@@ -56,6 +58,7 @@ import { BindingName } from "./BindingName";
 import { NoVaultShared, VaultPicker } from "./KeyVaults";
 import { useOpen, type OpenedBy } from "./openedBy";
 import { NOTE_MAX_LENGTH } from "./NoteEditor";
+import { RotationScheduleFields, type ScheduleRow } from "./RotationScheduleFields";
 import {
   Button,
   Callout,
@@ -1307,6 +1310,8 @@ const dayFields = [
   ["deletionWarning", "deletionWarningOffsetDays"],
 ] as const;
 
+const wholeDays = /^\d{1,4}$/;
+
 /** A value a binding follows unless it sets its own, and whether it's Locked. */
 interface Base {
   days: number;
@@ -1353,7 +1358,7 @@ function overridesOf(days: Days, org: Record<keyof Days, Base>) {
   for (const [key, field] of dayFields) {
     if (org[key].locked) continue;
     const text = days[key].trim();
-    if (!/^\d{1,4}$/.test(text)) {
+    if (!wholeDays.test(text)) {
       errors[field] = ["Enter a whole number of days."];
       continue;
     }
@@ -1383,8 +1388,6 @@ function errorOf(list: string[] | undefined): ReactNode {
     </span>
   ));
 }
-
-const lockedHelp = "Locked by the Organization defaults.";
 
 /**
  * Which vault a binding writes to, as its page's header says it above the
@@ -1528,46 +1531,68 @@ function BindingForm({
   const inherited = layer(defaults, teamOwn, {});
   const org = inheritedValues(inherited);
   const unmanaged = app.clientSecrets.filter((s) => !s.managed);
+  const teamPrefix = app.teamName ? `${app.teamName} ` : "";
+  /** Who Locks a value, if the Organization or the Team does. */
+  const lockedBy = (v: RotationValue): ReactNode => {
+    if (v.lockedBy === null) return undefined;
+    if (v.lockedBy === "organization") return "Locked by the Organization defaults.";
+    const whose = `${teamPrefix}Team’s defaults`;
+    // Those who may lift the Lock find it on the Team's Defaults tab.
+    if (!teamDefaults.canManage || !app.teamId) return `Locked by the ${whose}.`;
+    return (
+      <>
+        Locked by the{" "}
+        <Link
+          to="/o/$orgSlug/teams/$teamId"
+          params={{ orgSlug, teamId: app.teamId }}
+          search={{ tab: "defaults" }}
+          className={linkStyles}
+        >
+          {whose}
+        </Link>
+        .
+      </>
+    );
+  };
   /**
-   * A value's help: who Locks it; or that it's the binding's own, and what
-   * it would otherwise be; or that it's the Team's default; or, following
-   * the Organization default, what it is.
+   * A value's row: whose default it follows, or that it's the binding's
+   * own, and what it would otherwise be. A value typed equal to the
+   * default follows it. One Locked above, even since the form opened, is
+   * the Lock's, and what was typed is kept in case the Lock goes.
    */
-  const sourceHelp = (
-    key: keyof Days,
-    field: (typeof dayFields)[number][1],
-    help: string,
-  ): ReactNode => {
-    const v = inherited[field];
-    if (v.lockedBy === "organization") return lockedHelp;
-    if (v.lockedBy === "team") {
-      const whose = `${app.teamName ? `${app.teamName} ` : ""}Team’s defaults`;
-      // Those who may lift the Lock find it on the Team's Defaults tab.
-      if (!teamDefaults.canManage || !app.teamId) return `Locked by the ${whose}.`;
-      return (
-        <>
-          Locked by the{" "}
-          <Link
-            to="/o/$orgSlug/teams/$teamId"
-            params={{ orgSlug, teamId: app.teamId }}
-            search={{ tab: "defaults" }}
-            className={linkStyles}
-          >
-            {whose}
-          </Link>
-          .
-        </>
-      );
-    }
-    const whose =
-      v.source === "team"
-        ? `${app.teamName ? `${app.teamName} ` : ""}Team default`
-        : "Organization default";
-    const text = days[key].trim();
-    if (/^\d{1,4}$/.test(text) && Number(text) !== v.days) {
-      return `This binding’s own. The ${whose} is ${String(v.days)} days.`;
-    }
-    return v.source === "team" ? `${whose}.` : help;
+  const row = (key: keyof Days, field: (typeof dayFields)[number][1]) => {
+    const base = inherited[field];
+    const whose = base.source === "team" ? `${teamPrefix}Team default` : "Organization default";
+    const value = org[key].locked ? String(base.days) : days[key];
+    const text = value.trim();
+    const typed = wholeDays.test(text) ? Number(text) : null;
+    const follows = typed === base.days;
+    const theDefault = `The ${whose} is ${plural(base.days, "day")}.`;
+    return {
+      value,
+      days: typed,
+      inherited: follows,
+      lockedAbove: lockedBy(base),
+      errors: errors[field],
+      source: (
+        <span className="block">
+          {follows
+            ? `${whose}.`
+            : typed === null
+              ? theDefault
+              : `This binding’s own. ${theDefault}`}
+        </span>
+      ),
+      follow: !follows && {
+        text: `Use the ${whose}`,
+        onPress: () => {
+          change(key, String(base.days));
+        },
+      },
+      onChange: (text) => {
+        change(key, text);
+      },
+    } satisfies ScheduleRow;
   };
   const start = (key: keyof Days, field: (typeof dayFields)[number][1]): string => {
     if (org[key].locked) return String(org[key].days);
@@ -1650,6 +1675,12 @@ function BindingForm({
     save.reset();
   };
 
+  /** Sets one of the days. A refusal was for them as they were. */
+  const change = (key: keyof Days, to: string) => {
+    setDays({ ...days, [key]: to });
+    if (save.error instanceof ValidationFailedError) save.reset();
+  };
+
   // Inline validation: the API's rules, as people type. The API checks
   // again, and has the last word.
   const { overrides, errors } = overridesOf(days, org);
@@ -1686,7 +1717,6 @@ function BindingForm({
     errors.clientSecretId = ["Choose the client secret to start from."];
   if (note.length > NOTE_MAX_LENGTH)
     errors.note = [`Notes are up to ${String(NOTE_MAX_LENGTH)} characters.`];
-  if (save.error instanceof ValidationFailedError) addViolations(errors, save.error.violations);
   // What the server says about the extra addresses goes under their field,
   // until they're changed.
   const addressError =
@@ -1695,6 +1725,16 @@ function BindingForm({
       : undefined;
   if (addressError && !errors.extraRecipients) errors.extraRecipients = [addressError];
   const invalid = Object.keys(errors).length > 0;
+  // What the API refused shows until a value changes, but can be tried again
+  // as it is, once whoever the message names has done something about it. A
+  // Lock the form has loaded since is what the value now is.
+  if (save.error instanceof ValidationFailedError) {
+    const loaded = (field: string) => dayFields.some(([key, f]) => f === field && org[key].locked);
+    addViolations(
+      errors,
+      save.error.violations.filter((v) => v.rule !== "locked" || !loaded(v.field)),
+    );
+  }
   const secretExists =
     save.error instanceof ApiError && save.error.code === "key_vault_secret_exists";
   // So does what it says about the vault. It can be tried again as it is,
@@ -1725,6 +1765,7 @@ function BindingForm({
     </span>
   ) : undefined;
   const label = binding ? `Edit ${bindingLabel(binding)}` : "Create a Rotation binding";
+  const lifetimeRow = row("lifetime", "lifetimeDays");
 
   if (nowhere) {
     return (
@@ -1832,75 +1873,22 @@ function BindingForm({
           }}
         />
       </Field>
-      <div className="grid gap-3 min-[480px]:grid-cols-2">
-        <Field
-          label="Lifetime"
-          error={errorOf(errors.lifetimeDays)}
-          help={sourceHelp(
-            "lifetime",
-            "lifetimeDays",
-            "How long each new client secret stays valid.",
-          )}
-        >
-          <Select
-            value={days.lifetime}
-            disabled={org.lifetime.locked}
-            onChange={(ev) => {
-              setDays({ ...days, lifetime: ev.target.value });
-            }}
-          >
-            {(org.lifetime.locked ? [org.lifetime.days] : defaults.lifetime.allowedDays).map(
-              (d) => (
-                <option key={d} value={String(d)}>
-                  {d} days
-                </option>
-              ),
-            )}
-          </Select>
-        </Field>
-        <DaysField
-          label="Rotation threshold (days)"
-          value={days.threshold}
-          errors={errors.rotationThresholdDays}
-          locked={org.threshold.locked}
-          help={sourceHelp(
-            "threshold",
-            "rotationThresholdDays",
-            "How many days before the current client secret expires Lookout rotates it.",
-          )}
-          onChange={(threshold) => {
-            setDays({ ...days, threshold });
-          }}
-        />
-        <DaysField
-          label="Heads-up offset (days)"
-          value={days.headsUp}
-          errors={errors.headsUpOffsetDays}
-          locked={org.headsUp.locked}
-          help={sourceHelp(
-            "headsUp",
-            "headsUpOffsetDays",
-            "How many days before expiry the Heads-up goes out.",
-          )}
-          onChange={(headsUp) => {
-            setDays({ ...days, headsUp });
-          }}
-        />
-        <DaysField
-          label="Deletion-warning offset (days)"
-          value={days.deletionWarning}
-          errors={errors.deletionWarningOffsetDays}
-          locked={org.deletionWarning.locked}
-          help={sourceHelp(
-            "deletionWarning",
-            "deletionWarningOffsetDays",
-            "How many days before a superseded client secret expires the Deletion warning goes out.",
-          )}
-          onChange={(deletionWarning) => {
-            setDays({ ...days, deletionWarning });
-          }}
-        />
-      </div>
+      <RotationScheduleFields
+        className="@container/settings my-1 border-y border-border py-4"
+        saving={save.isPending}
+        lockColumn={false}
+        lifetime={{
+          ...lifetimeRow,
+          days: lifetimeRow.days ?? inherited.lifetimeDays.days,
+          options: (org.lifetime.locked
+            ? [org.lifetime.days]
+            : lifetimeChoices(defaults, days.lifetime)
+          ).map((d) => ({ value: String(d), label: `${String(d)} days` })),
+        }}
+        headsUp={row("headsUp", "headsUpOffsetDays")}
+        threshold={row("threshold", "rotationThresholdDays")}
+        deletionWarning={row("deletionWarning", "deletionWarningOffsetDays")}
+      />
       <Field
         label="Extra addresses"
         error={errorOf(errors.extraRecipients)}
@@ -2104,38 +2092,5 @@ function ClientSecretChoice({
         />
       </div>
     </div>
-  );
-}
-
-function DaysField({
-  label,
-  value,
-  errors,
-  locked,
-  help,
-  placeholder,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  errors?: string[];
-  locked: boolean;
-  help: ReactNode;
-  placeholder?: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <Field label={label} error={errorOf(errors)} help={help}>
-      <Input
-        inputMode="numeric"
-        value={value}
-        disabled={locked}
-        placeholder={placeholder}
-        className="tabular-nums"
-        onChange={(ev) => {
-          onChange(ev.target.value);
-        }}
-      />
-    </Field>
   );
 }

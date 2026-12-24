@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import {
   ValidationFailedError,
@@ -20,7 +20,7 @@ import {
 } from "../../api/queries";
 import { timeZoneOptions } from "../../timeZones";
 import { LockClears, PolicyCapMessage, TeamsSetTheirOwn } from "../../components/DefaultsLists";
-import { RotationSchedule, type SchedulePoint } from "../../components/RotationSchedule";
+import { RotationScheduleFields, type ScheduleRow } from "../../components/RotationScheduleFields";
 import {
   Card,
   ChangedMark,
@@ -422,18 +422,6 @@ function DefaultsForm({
       if (!list.includes(v.message)) list.push(v.message);
     }
   }
-  // While a number is being typed, the schedule's line keeps its scale.
-  const [typing, setTyping] = useState(false);
-  const typeDays = (key: "headsUp" | "threshold" | "deletionWarning", days: string) => {
-    setTyping(true);
-    form.set(key, days);
-  };
-  /** A value's point on the schedule's line, from what's typed in its row. */
-  const point = (text: string, locked: boolean, field: string): SchedulePoint => ({
-    days: wholeNumber.test(text.trim()) ? Number(text.trim()) : null,
-    locked,
-    invalid: errors[field] !== undefined,
-  });
   // Locking a default clears every override of it, so say which before
   // they're gone.
   const locking = new Set<string>();
@@ -464,178 +452,133 @@ function DefaultsForm({
       />
     );
 
+  /** One of the Rotation schedule's numbers: the default's field, and its overrides'. */
+  const daysRow = (
+    key: "headsUp" | "threshold" | "deletionWarning",
+    lockKey: "headsUpLocked" | "thresholdLocked" | "deletionWarningLocked",
+    field: string,
+    overridden: string,
+  ): ScheduleRow => ({
+    value: draft[key],
+    days: wholeNumber.test(draft[key].trim()) ? Number(draft[key].trim()) : null,
+    changed: changed(key),
+    errors: errors[field],
+    onChange: (days) => {
+      form.set(key, days);
+    },
+    lock: {
+      locked: draft[lockKey],
+      changed: changed(lockKey),
+      onChange: (locked) => {
+        form.set(lockKey, locked);
+      },
+    },
+    children: teamsOwn(overridden, draft[lockKey]),
+  });
+
   return (
     <SettingsForm form={form} label="Organization defaults" className="max-w-3xl">
       <div className="flex flex-col gap-4">
         {/* The Notifications page links here, for Organization admins. */}
-        <div
-          id="notification-timing"
-          className="scroll-mt-16"
-          onBlur={() => {
-            setTyping(false);
-          }}
-        >
+        <div id="notification-timing" className="scroll-mt-16">
           <Card
             title="Rotation schedule"
             description="The life of one managed client secret, from the day it’s created to the day it’s deleted."
             bodyClassName="@container/settings"
           >
-            <RotationSchedule
+            <RotationScheduleFields
+              saving={form.saving}
               lifetime={{
+                value: String(draft.lifetimeDays),
                 days: draft.lifetimeDays,
-                locked: draft.lifetimeLocked,
+                options: LIFETIMES.map((days) => ({
+                  value: String(days),
+                  label: `${String(days)} days`,
+                })),
+                changed: changed("lifetimeDays"),
+                errors: [
+                  ...(errors["lifetime.days"] ?? []),
+                  ...(errors[ALLOWED_LIFETIMES_FIELD] ?? []),
+                ].map(rich),
+                // The allowed Lifetimes' errors aren't about the point.
                 invalid: errors["lifetime.days"] !== undefined,
+                warnings: lifetimeWarnings.map((cap) => (
+                  <PolicyCapMessage
+                    key={cap.message}
+                    cap={cap}
+                    after={`Until then, Rotation bindings in ${cap.entraTenants.length === 1 ? "that Entra tenant" : "those Entra tenants"} can’t use the longer Lifetimes.`}
+                  />
+                )),
+                onChange: (days) => {
+                  form.set("lifetimeDays", Number(days) as LifetimeDays);
+                },
+                lock: {
+                  locked: draft.lifetimeLocked,
+                  changed: changed("lifetimeLocked"),
+                  onChange: (lifetimeLocked) => {
+                    form.set("lifetimeLocked", lifetimeLocked);
+                  },
+                },
+                children: (
+                  <>
+                    {teamsOwn("lifetimeDays", draft.lifetimeLocked)}
+                    <fieldset className="mt-2 rounded-md bg-surface-2 px-3 py-2.5">
+                      <legend className="float-left w-full text-xs font-medium text-fg-2">
+                        <ChangedMark changed={changed("allowedDays")} />
+                        Lifetimes a Rotation binding may choose
+                        <NotSavedText changed={changed("allowedDays")} />
+                      </legend>
+                      <p className="clear-left pt-0.5 text-xs text-fg-3">
+                        {draft.lifetimeLocked
+                          ? "Ignored while the Lifetime is Locked: every Rotation binding uses the default."
+                          : "Include the default. Lock the Lifetime instead to allow only the default."}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+                        {LIFETIMES.map((days) => (
+                          <label
+                            key={days}
+                            className="flex cursor-pointer items-center gap-1.5 text-[13.5px] text-fg"
+                          >
+                            <input
+                              type="checkbox"
+                              className="size-4 cursor-pointer accent-accent"
+                              checked={draft.allowedDays.includes(days)}
+                              onChange={(e) => {
+                                form.set(
+                                  "allowedDays",
+                                  e.target.checked
+                                    ? [...draft.allowedDays, days].sort((a, b) => a - b)
+                                    : draft.allowedDays.filter((x) => x !== days),
+                                );
+                              }}
+                            />
+                            {days} days
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  </>
+                ),
               }}
-              headsUp={point(draft.headsUp, draft.headsUpLocked, "headsUpOffset.days")}
-              rotation={point(draft.threshold, draft.thresholdLocked, "rotationThreshold.days")}
-              deletionWarning={point(
-                draft.deletionWarning,
-                draft.deletionWarningLocked,
+              headsUp={daysRow(
+                "headsUp",
+                "headsUpLocked",
+                "headsUpOffset.days",
+                "headsUpOffsetDays",
+              )}
+              threshold={daysRow(
+                "threshold",
+                "thresholdLocked",
+                "rotationThreshold.days",
+                "rotationThresholdDays",
+              )}
+              deletionWarning={daysRow(
+                "deletionWarning",
+                "deletionWarningLocked",
                 "deletionWarningOffset.days",
+                "deletionWarningOffsetDays",
               )}
-              // A save from the keyboard finishes a number too, with focus still in its box.
-              typing={typing && !form.saving}
             />
-            <Setting
-              label="Lifetime"
-              help="How long a new client secret stays valid, from the day it’s created."
-              changed={changed("lifetimeDays")}
-              errors={[
-                ...(errors["lifetime.days"] ?? []),
-                ...(errors[ALLOWED_LIFETIMES_FIELD] ?? []),
-              ].map(rich)}
-              warnings={lifetimeWarnings.map((cap) => (
-                <PolicyCapMessage
-                  key={cap.message}
-                  cap={cap}
-                  after={`Until then, Rotation bindings in ${cap.entraTenants.length === 1 ? "that Entra tenant" : "those Entra tenants"} can’t use the longer Lifetimes.`}
-                />
-              ))}
-              lock={{
-                locked: draft.lifetimeLocked,
-                label: "Lock the Lifetime",
-                changed: changed("lifetimeLocked"),
-                onChange: (lifetimeLocked) => {
-                  form.set("lifetimeLocked", lifetimeLocked);
-                },
-              }}
-              input={(props) => (
-                <Select
-                  {...props}
-                  className="max-w-40"
-                  value={draft.lifetimeDays}
-                  onChange={(e) => {
-                    form.set("lifetimeDays", Number(e.target.value) as LifetimeDays);
-                  }}
-                >
-                  {LIFETIMES.map((days) => (
-                    <option key={days} value={days}>
-                      {days} days
-                    </option>
-                  ))}
-                </Select>
-              )}
-            >
-              {teamsOwn("lifetimeDays", draft.lifetimeLocked)}
-              <fieldset className="mt-2 rounded-md bg-surface-2 px-3 py-2.5">
-                <legend className="float-left w-full text-xs font-medium text-fg-2">
-                  <ChangedMark changed={changed("allowedDays")} />
-                  Lifetimes a Rotation binding may choose
-                  <NotSavedText changed={changed("allowedDays")} />
-                </legend>
-                <p className="clear-left pt-0.5 text-xs text-fg-3">
-                  {draft.lifetimeLocked
-                    ? "Ignored while the Lifetime is Locked: every Rotation binding uses the default."
-                    : "Include the default. Lock the Lifetime instead to allow only the default."}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
-                  {LIFETIMES.map((days) => (
-                    <label
-                      key={days}
-                      className="flex cursor-pointer items-center gap-1.5 text-[13.5px] text-fg"
-                    >
-                      <input
-                        type="checkbox"
-                        className="size-4 cursor-pointer accent-accent"
-                        checked={draft.allowedDays.includes(days)}
-                        onChange={(e) => {
-                          form.set(
-                            "allowedDays",
-                            e.target.checked
-                              ? [...draft.allowedDays, days].sort((a, b) => a - b)
-                              : draft.allowedDays.filter((x) => x !== days),
-                          );
-                        }}
-                      />
-                      {days} days
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            </Setting>
-            <DaysSetting
-              label="Heads-up email"
-              unit="days before expiry"
-              help="Tells the Team that a rotation is coming."
-              value={draft.headsUp}
-              changed={changed("headsUp")}
-              errors={errors["headsUpOffset.days"]}
-              onChange={(days) => {
-                typeDays("headsUp", days);
-              }}
-              lock={{
-                locked: draft.headsUpLocked,
-                label: "Lock the Heads-up email",
-                changed: changed("headsUpLocked"),
-                onChange: (locked) => {
-                  form.set("headsUpLocked", locked);
-                },
-              }}
-            >
-              {teamsOwn("headsUpOffsetDays", draft.headsUpLocked)}
-            </DaysSetting>
-            <DaysSetting
-              label="Rotation"
-              unit="days before expiry"
-              help="Lookout creates a new client secret and writes it to Key Vault. The one it replaces is now superseded, and keeps working until it expires."
-              value={draft.threshold}
-              changed={changed("threshold")}
-              errors={errors["rotationThreshold.days"]}
-              onChange={(days) => {
-                typeDays("threshold", days);
-              }}
-              lock={{
-                locked: draft.thresholdLocked,
-                label: "Lock the rotation",
-                changed: changed("thresholdLocked"),
-                onChange: (locked) => {
-                  form.set("thresholdLocked", locked);
-                },
-              }}
-            >
-              {teamsOwn("rotationThresholdDays", draft.thresholdLocked)}
-            </DaysSetting>
-            <DaysSetting
-              label="Deletion warning email"
-              unit="days before expiry"
-              help="Says the superseded client secret is about to expire and be deleted."
-              value={draft.deletionWarning}
-              changed={changed("deletionWarning")}
-              errors={errors["deletionWarningOffset.days"]}
-              onChange={(days) => {
-                typeDays("deletionWarning", days);
-              }}
-              lock={{
-                locked: draft.deletionWarningLocked,
-                label: "Lock the Deletion warning email",
-                changed: changed("deletionWarningLocked"),
-                onChange: (locked) => {
-                  form.set("deletionWarningLocked", locked);
-                },
-              }}
-            >
-              {teamsOwn("deletionWarningOffsetDays", draft.deletionWarningLocked)}
-            </DaysSetting>
           </Card>
         </div>
 

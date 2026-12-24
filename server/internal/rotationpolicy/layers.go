@@ -232,9 +232,9 @@ func ValidateTeamDefaults(d Defaults, t TeamDefaults, policies []TenantPolicy) e
 		own               *int
 	}{
 		{f.lifetime, "Lifetime", t.Locked.LifetimeDays, d.Lifetime.Locked, t.LifetimeDays},
-		{f.threshold, "rotation threshold", t.Locked.RotationThresholdDays, d.RotationThreshold.Locked, t.RotationThresholdDays},
-		{f.headsUp, "heads-up offset", t.Locked.HeadsUpOffsetDays, d.HeadsUpOffset.Locked, t.HeadsUpOffsetDays},
-		{f.deletionWarning, "deletion-warning offset", t.Locked.DeletionWarningOffsetDays, d.DeletionWarningOffset.Locked, t.DeletionWarningOffsetDays},
+		{f.threshold, "rotation", t.Locked.RotationThresholdDays, d.RotationThreshold.Locked, t.RotationThresholdDays},
+		{f.headsUp, "Heads-up email", t.Locked.HeadsUpOffsetDays, d.HeadsUpOffset.Locked, t.HeadsUpOffsetDays},
+		{f.deletionWarning, "Deletion warning email", t.Locked.DeletionWarningOffsetDays, d.DeletionWarningOffset.Locked, t.DeletionWarningOffsetDays},
 	} {
 		// A Lock of what the Organization Locks isn't kept
 		// (WithoutOrganizationLocked), so it holds nothing to check.

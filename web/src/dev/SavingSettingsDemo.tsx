@@ -60,7 +60,8 @@ export function SavingSettings() {
             </Field>
             <div id="gallery-threshold" className="mt-4">
               <DaysSetting
-                label="Rotation threshold (days)"
+                label="Rotation"
+                unit="days before expiry"
                 help="A whole number. Type a letter to see Save refuse it."
                 value={form.values.threshold}
                 changed={form.isChanged("threshold")}
@@ -70,7 +71,7 @@ export function SavingSettings() {
                 }}
                 lock={{
                   locked: form.values.thresholdLocked,
-                  label: "Lock the rotation threshold",
+                  label: "Lock the rotation",
                   changed: form.isChanged("thresholdLocked"),
                   onChange: (locked) => {
                     form.set("thresholdLocked", locked);
@@ -97,14 +98,15 @@ export function SavingSettings() {
           </Field>
           <div className="mt-4">
             <DaysSetting
-              label="Heads-up offset (days)"
+              label="Heads-up email"
+              unit="days before expiry"
               help="Changed, and its Lock too."
               value="45"
               changed
               onChange={() => undefined}
               lock={{
                 locked: true,
-                label: "Lock the heads-up offset",
+                label: "Lock the Heads-up email",
                 changed: true,
                 onChange: () => undefined,
               }}
@@ -155,7 +157,7 @@ export function SavingSettings() {
               title: "1 setting needs fixing before this can save.",
               children: (
                 <a href="#gallery-threshold" className={linkStyles}>
-                  Rotation threshold (days)
+                  Rotation
                 </a>
               ),
             }}
