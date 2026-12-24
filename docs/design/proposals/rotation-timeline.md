@@ -1,6 +1,6 @@
 # The rotation schedule as one line
 
-**Status: approved by the owner on 2026-12-23, with every recommendation, the last three among them (§11). Built: slice 1, the Organization defaults (§13), slice 2, Teams and Rotation bindings (§14), and slice 3, dragging and keys (§15).** Slices 4 to 6 (§10) aren't built yet. [`direction.md` §3](../direction.md#3-component-patterns) (Rotation schedule) is the guide to it as it is.
+**Status: approved by the owner on 2026-12-23, with every recommendation, the last three among them (§11). Built: slice 1, the Organization defaults (§13), slice 2, Teams and Rotation bindings (§14), slice 3, dragging and keys (§15), and slice 4, the Lifetime as a number (§16).** Slices 5 and 6 (§10) aren't built yet. [`direction.md` §3](../direction.md#3-component-patterns) (Rotation schedule) is the guide to it as it is.
 
 **Mockup:** [`rotation-timeline/mock.html`](rotation-timeline/mock.html). Open it in a browser: no server, no network. It starts dark and has a Light control. Everything in it works: drag a point, focus one and use the arrow keys, or type a number. It shows the Organization defaults, a Team's defaults, a Rotation binding's dialog and page, three values a day apart, deletion on the day of expiry and 7 days after, Lifetimes of 27 and 86 days and one over the longest allowed, 390px, and the Unmanaged client secrets card.
 
@@ -139,7 +139,7 @@ Each is one pull request. The line comes first, with its last point fixed, and t
 1. **Organization defaults (M).** *Built (§13).* `RotationSchedule`, not yet movable, with all five points; the Lifetime's row is under the line but still a select, so that no server rule changes: the card, the rows renamed and reordered, the Unmanaged client secrets card with its three boxes, the seven messages reworded in Go and `web/src/rotationPolicy.ts`, `direction.md` and `/dev/components`.
 2. **A Team's Defaults tab, the Team member's view and the binding dialogs (M).** *Built (§14).* Hollow, filled and Locked points, and the two links.
 3. **Dragging and keys (M).** *Built (§15).*
-4. **The Lifetime as a number (M).** §8, a slice of its own: the rules in Go, TypeScript and the vectors, the API, the migration of the list to its largest value, and the box on all three forms. It needs only slice 2, so it can come before the dragging.
+4. **The Lifetime as a number (M).** *Built (§16).* §8, a slice of its own: the rules in Go, TypeScript and the vectors, the API, the migration of the list to its largest value, and the box on all three forms. It needs only slice 2, so it can come before the dragging.
 5. **The grace period (L).** §6, with the last point and its box on all three layers. If it's too big to review, it splits into the server with the Organization's setting, then Teams and bindings.
 6. **The binding's page, with dates (S).**
 
@@ -208,3 +208,15 @@ Where the build differs from the sections above, or settles something they left 
 - **The scale can shrink as well as grow** when a drag ends or a key is pressed, as it does when a typed number is finished.
 - **Only the points are sliders**, with the names on the line hidden from screen readers. As a row's box and its point have the same name, tests find the box as a `textbox`.
 - **For the grace period (slice 5):** the last point's days go the other way, so it needs its own limits (`limitsOf`), its own place for the pointer, and Left and Right the other way round.
+
+## 16. As built (slice 4)
+
+- **The rules' names:** `lifetime_range` replaces both `lifetime_max` and `lifetime_not_offered`, `lifetime_not_allowed` stays, for one over the Organization's longest, and the three `allowed_lifetimes_*` rules are `max_lifetime_range`, `max_lifetime_below_default` and `max_lifetime_policy_cap`.
+- **A Lifetime out of range is the only error it causes.** The rules that compare it with the other values wait until it's 7 to 730, so nothing says "fewer than 1 days".
+- **At 7 days**, the built-in 40, 30 and 15 days don't fit: the rotation and the Heads-up email each say they must be fewer than 7 days before expiry.
+- **The longest's range is checked even while the Lifetime is Locked**, as it's still saved. Ticking Locked puts back the longest as saved, so its disabled box never holds a number that can't be.
+- **The Organization's own quick picks** are all four, whatever its longest: one over it is an error on the longest, which says to raise it.
+- **The line stays still while a Lifetime is typed**, since on the way to 180 it's 1, then 18. It's redrawn when the number is finished, or a quick pick pressed.
+- **A Lifetime that wasn't on a narrowed list may be allowed now.** With a list of 90 and 365, a binding of 180 days was refused and didn't rotate. Upgraded, the longest is 365, so it rotates again.
+- **Migrating down** can't bring back a list, so it's each of the five up to the longest. A Lifetime that isn't one of the five stays as it is, and the earlier version won't rotate with it until someone changes it.
+- **For the grace period (slice 5):** its column and rules need nothing from the Lifetime's. A setting that belongs to another goes in its row as `nested`.

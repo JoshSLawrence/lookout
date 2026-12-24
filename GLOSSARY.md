@@ -204,7 +204,7 @@ _Avoid_: Auto-rotation, connection rotation binding
 How many days before a managed client secret expires its replacement is created.
 
 **Lifetime**:
-How long a newly generated client secret stays valid. It is never longer than 24 months.
+How long a newly generated client secret stays valid: a whole number of days, from 7 to 730 (24 months).
 _Avoid_: Duration, TTL
 
 **Organization default**:

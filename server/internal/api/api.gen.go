@@ -679,33 +679,6 @@ func (e InvitationStatus) Valid() bool {
 	}
 }
 
-// Defines values for LifetimeDays.
-const (
-	N180 LifetimeDays = 180
-	N365 LifetimeDays = 365
-	N545 LifetimeDays = 545
-	N730 LifetimeDays = 730
-	N90  LifetimeDays = 90
-)
-
-// Valid indicates whether the value is a known member of the LifetimeDays enum.
-func (e LifetimeDays) Valid() bool {
-	switch e {
-	case N180:
-		return true
-	case N365:
-		return true
-	case N545:
-		return true
-	case N730:
-		return true
-	case N90:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for Management.
 const (
 	ManagementExempt           Management = "exempt"
@@ -1575,33 +1548,26 @@ func (e VaultHealth) Valid() bool {
 
 // Defines values for ViolationRule.
 const (
-	AllowedLifetimesExcludeDefault ViolationRule = "allowed_lifetimes_exclude_default"
-	AllowedLifetimesInvalid        ViolationRule = "allowed_lifetimes_invalid"
-	AllowedLifetimesPolicyCap      ViolationRule = "allowed_lifetimes_policy_cap"
-	DaysPositive                   ViolationRule = "days_positive"
-	DeletionWarningBelowThreshold  ViolationRule = "deletion_warning_below_threshold"
-	HeadsUpAboveThreshold          ViolationRule = "heads_up_above_threshold"
-	HeadsUpBelowLifetime           ViolationRule = "heads_up_below_lifetime"
-	LifetimeMax                    ViolationRule = "lifetime_max"
-	LifetimeNotAllowed             ViolationRule = "lifetime_not_allowed"
-	LifetimeNotOffered             ViolationRule = "lifetime_not_offered"
-	LifetimePolicyCap              ViolationRule = "lifetime_policy_cap"
-	LockNeedsValue                 ViolationRule = "lock_needs_value"
-	Locked                         ViolationRule = "locked"
-	ThresholdBelowLifetime         ViolationRule = "threshold_below_lifetime"
-	UnmanagedOffsetDuplicate       ViolationRule = "unmanaged_offset_duplicate"
-	UnmanagedOffsetRange           ViolationRule = "unmanaged_offset_range"
+	DaysPositive                  ViolationRule = "days_positive"
+	DeletionWarningBelowThreshold ViolationRule = "deletion_warning_below_threshold"
+	HeadsUpAboveThreshold         ViolationRule = "heads_up_above_threshold"
+	HeadsUpBelowLifetime          ViolationRule = "heads_up_below_lifetime"
+	LifetimeNotAllowed            ViolationRule = "lifetime_not_allowed"
+	LifetimePolicyCap             ViolationRule = "lifetime_policy_cap"
+	LifetimeRange                 ViolationRule = "lifetime_range"
+	LockNeedsValue                ViolationRule = "lock_needs_value"
+	Locked                        ViolationRule = "locked"
+	MaxLifetimeBelowDefault       ViolationRule = "max_lifetime_below_default"
+	MaxLifetimePolicyCap          ViolationRule = "max_lifetime_policy_cap"
+	MaxLifetimeRange              ViolationRule = "max_lifetime_range"
+	ThresholdBelowLifetime        ViolationRule = "threshold_below_lifetime"
+	UnmanagedOffsetDuplicate      ViolationRule = "unmanaged_offset_duplicate"
+	UnmanagedOffsetRange          ViolationRule = "unmanaged_offset_range"
 )
 
 // Valid indicates whether the value is a known member of the ViolationRule enum.
 func (e ViolationRule) Valid() bool {
 	switch e {
-	case AllowedLifetimesExcludeDefault:
-		return true
-	case AllowedLifetimesInvalid:
-		return true
-	case AllowedLifetimesPolicyCap:
-		return true
 	case DaysPositive:
 		return true
 	case DeletionWarningBelowThreshold:
@@ -1610,17 +1576,21 @@ func (e ViolationRule) Valid() bool {
 		return true
 	case HeadsUpBelowLifetime:
 		return true
-	case LifetimeMax:
-		return true
 	case LifetimeNotAllowed:
 		return true
-	case LifetimeNotOffered:
-		return true
 	case LifetimePolicyCap:
+		return true
+	case LifetimeRange:
 		return true
 	case LockNeedsValue:
 		return true
 	case Locked:
+		return true
+	case MaxLifetimeBelowDefault:
+		return true
+	case MaxLifetimePolicyCap:
+		return true
+	case MaxLifetimeRange:
 		return true
 	case ThresholdBelowLifetime:
 		return true
@@ -2330,7 +2300,7 @@ type BindingOverrides struct {
 	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
 	HeadsUpOffsetDays         *int `json:"headsUpOffsetDays,omitempty"`
 
-	// LifetimeDays The Lifetime, one of the Organization's allowed Lifetimes.
+	// LifetimeDays The Lifetime, no longer than the Organization allows (`lifetime.maxDays` of its defaults).
 	LifetimeDays          *int `json:"lifetimeDays,omitempty"`
 	RotationThresholdDays *int `json:"rotationThresholdDays,omitempty"`
 }
@@ -3766,21 +3736,21 @@ type KeyVaultSettings struct {
 	Version int `json:"version"`
 }
 
-// LifetimeDays A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
-type LifetimeDays int
+// LifetimeDays A Lifetime, in days. It's never more than 730 (24 months).
+type LifetimeDays = int
 
 // LifetimeDefault How long a new client secret stays valid. Locked, every Rotation
-// binding uses `days`. Unlocked, a Rotation binding may choose any of
-// `allowedDays`.
+// binding uses `days`. Unlocked, a Team or a Rotation binding may
+// choose its own, up to `maxDays`.
 //
-// Example: {"allowedDays":[90,180,365,545,730],"days":180,"locked":false}
+// Example: {"days":180,"locked":false,"maxDays":730}
 type LifetimeDefault struct {
-	// AllowedDays The Lifetimes a Rotation binding may choose while the Lifetime isn't Locked. They include `days`. Ignored while it's Locked.
-	AllowedDays []LifetimeDays `json:"allowedDays"`
-
-	// Days A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
+	// Days A Lifetime, in days. It's never more than 730 (24 months).
 	Days   LifetimeDays `json:"days"`
 	Locked bool         `json:"locked"`
+
+	// MaxDays The longest Lifetime a Team or a Rotation binding may choose, in days. It's at least `days`, except while the Lifetime is Locked, when it isn't used.
+	MaxDays int `json:"maxDays"`
 }
 
 // MailConnection defines model for MailConnection.
@@ -4351,11 +4321,11 @@ type OrganizationDefaults struct {
 	HeadsUpOffset DaysDefault `json:"headsUpOffset"`
 
 	// Lifetime How long a new client secret stays valid. Locked, every Rotation
-	// binding uses `days`. Unlocked, a Rotation binding may choose any of
-	// `allowedDays`.
+	// binding uses `days`. Unlocked, a Team or a Rotation binding may
+	// choose its own, up to `maxDays`.
 	//
 	//
-	// Example: {"allowedDays":[90,180,365,545,730],"days":180,"locked":false}
+	// Example: {"days":180,"locked":false,"maxDays":730}
 	Lifetime LifetimeDefault `json:"lifetime"`
 
 	// ListSyncIntervalSeconds How often, in seconds, the worker runs a list sync of each of the
@@ -5835,7 +5805,7 @@ type TeamDefaultValues struct {
 	DeletionWarningOffsetDays *int `json:"deletionWarningOffsetDays,omitempty"`
 	HeadsUpOffsetDays         *int `json:"headsUpOffsetDays,omitempty"`
 
-	// LifetimeDays The Lifetime, one of the Organization's allowed Lifetimes.
+	// LifetimeDays The Lifetime, no longer than the Organization allows (`lifetime.maxDays` of its defaults).
 	LifetimeDays          *int `json:"lifetimeDays,omitempty"`
 	RotationThresholdDays *int `json:"rotationThresholdDays,omitempty"`
 }
@@ -6583,10 +6553,10 @@ type Violation struct {
 
 	// Rule The rule broken. `lifetime_policy_cap` (the Lifetime is over an
 	// Entra tenant's passwordLifetime policy) applies to Organization
-	// defaults and Rotation bindings; `allowed_lifetimes_policy_cap` (an
-	// allowed Lifetime is over an Entra tenant's passwordLifetime policy)
-	// to Organization defaults only. `lifetime_not_allowed` (a Lifetime
-	// the Organization doesn't allow) applies to Rotation bindings and
+	// defaults and Rotation bindings; `max_lifetime_policy_cap` (the
+	// longest Lifetime allowed is over an Entra tenant's passwordLifetime
+	// policy) to Organization defaults only. `lifetime_not_allowed` (a
+	// Lifetime longer than the Organization allows) applies to Rotation bindings and
 	// Team defaults, and `locked` (an override of a Locked Organization
 	// default, or of a Locked Team default) to Rotation bindings.
 	// `lock_needs_value` (a Team Locks a value it doesn't set) applies to
@@ -6596,10 +6566,10 @@ type Violation struct {
 
 // ViolationRule The rule broken. `lifetime_policy_cap` (the Lifetime is over an
 // Entra tenant's passwordLifetime policy) applies to Organization
-// defaults and Rotation bindings; `allowed_lifetimes_policy_cap` (an
-// allowed Lifetime is over an Entra tenant's passwordLifetime policy)
-// to Organization defaults only. `lifetime_not_allowed` (a Lifetime
-// the Organization doesn't allow) applies to Rotation bindings and
+// defaults and Rotation bindings; `max_lifetime_policy_cap` (the
+// longest Lifetime allowed is over an Entra tenant's passwordLifetime
+// policy) to Organization defaults only. `lifetime_not_allowed` (a
+// Lifetime longer than the Organization allows) applies to Rotation bindings and
 // Team defaults, and `locked` (an override of a Locked Organization
 // default, or of a Locked Team default) to Rotation bindings.
 // `lock_needs_value` (a Team Locks a value it doesn't set) applies to

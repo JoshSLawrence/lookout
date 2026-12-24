@@ -91,7 +91,7 @@ func (s *Service) Defaults(ctx context.Context, m Membership) (OrganizationDefau
 // ErrInvalidSyncInterval, and a list sync interval out of range with
 // ErrInvalidListSyncInterval: each has its own bounds, and neither limits the
 // other. Defaults that break a rule, including a changed
-// Lifetime whose days or allowed Lifetimes are longer than the
+// Lifetime whose days or longest allowed are longer than the
 // passwordLifetime policy of any of the Organization's Entra tenants that
 // Lookout knows, fail with
 // rotationpolicy.Violations. Either way nothing changes. A change is
@@ -126,7 +126,7 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 		// page warns about them, and each Rotation binding is held to its
 		// own Entra tenant's policy.
 		var policies []rotationpolicy.TenantPolicy
-		if !old.Lifetime.Equal(d.Lifetime) {
+		if old.Lifetime != d.Lifetime {
 			if policies, err = tenantPolicies(ctx, q, m.OrgID); err != nil {
 				return err
 			}
@@ -250,7 +250,7 @@ func loadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (Organiz
 	}
 	d.Defaults = rotationpolicy.Defaults{
 		Lifetime: rotationpolicy.LifetimeDefault{
-			Days: int(r.LifetimeDays), Locked: r.LifetimeLocked, AllowedDays: ints(r.AllowedLifetimeDays),
+			Days: int(r.LifetimeDays), Locked: r.LifetimeLocked, MaxDays: int(r.MaxLifetimeDays),
 		},
 		RotationThreshold:             rotationpolicy.DaysDefault{Days: int(r.RotationThresholdDays), Locked: r.RotationThresholdLocked},
 		HeadsUpOffset:                 rotationpolicy.DaysDefault{Days: int(r.HeadsUpOffsetDays), Locked: r.HeadsUpOffsetLocked},
@@ -262,12 +262,8 @@ func loadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (Organiz
 
 // defaultsRow is d as a row, for defaults that have passed validation.
 func defaultsRow(orgID uuid.UUID, d rotationpolicy.Defaults) (dbq.UpsertOrganizationDefaultsParams, error) {
-	days := []int{d.Lifetime.Days, d.RotationThreshold.Days, d.HeadsUpOffset.Days, d.DeletionWarningOffset.Days}
+	days := []int{d.Lifetime.Days, d.Lifetime.MaxDays, d.RotationThreshold.Days, d.HeadsUpOffset.Days, d.DeletionWarningOffset.Days}
 	days32, err := int32s(days)
-	if err != nil {
-		return dbq.UpsertOrganizationDefaultsParams{}, err
-	}
-	allowed, err := int32s(d.Lifetime.AllowedDays)
 	if err != nil {
 		return dbq.UpsertOrganizationDefaultsParams{}, err
 	}
@@ -279,12 +275,12 @@ func defaultsRow(orgID uuid.UUID, d rotationpolicy.Defaults) (dbq.UpsertOrganiza
 		OrganizationID:                   orgID,
 		LifetimeDays:                     days32[0],
 		LifetimeLocked:                   d.Lifetime.Locked,
-		AllowedLifetimeDays:              allowed,
-		RotationThresholdDays:            days32[1],
+		MaxLifetimeDays:                  days32[1],
+		RotationThresholdDays:            days32[2],
 		RotationThresholdLocked:          d.RotationThreshold.Locked,
-		HeadsUpOffsetDays:                days32[2],
+		HeadsUpOffsetDays:                days32[3],
 		HeadsUpOffsetLocked:              d.HeadsUpOffset.Locked,
-		DeletionWarningOffsetDays:        days32[3],
+		DeletionWarningOffsetDays:        days32[4],
 		DeletionWarningOffsetLocked:      d.DeletionWarningOffset.Locked,
 		UnmanagedExpiryWarningOffsetDays: offsets,
 	}, nil

@@ -2,12 +2,13 @@ import { Lock } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 
 import { plural } from "../labels";
+import { MIN_LIFETIME_DAYS } from "../rotationPolicy";
 import { RotationSchedule, type SchedulePoint } from "./RotationSchedule";
-import { DaysSetting, Select, Setting, cx, linkStyles, numberRow, type SettingLock } from "./ui";
+import { Button, DaysSetting, cx, linkStyles, type SettingLock } from "./ui";
 
 /** One value of the rotation schedule, as a form at any level sets it. */
 export interface ScheduleRow {
-  /** What's in its box, or chosen in its select. */
+  /** What's in its box. */
   value: string;
   /** The days in force, where its point goes: null while what's typed isn't a number. */
   days: number | null;
@@ -21,8 +22,6 @@ export interface ScheduleRow {
   changed?: boolean;
   errors?: ReactNode[];
   warnings?: ReactNode[];
-  /** Whether its point is red, if that isn't whenever it has errors. */
-  invalid?: boolean;
   /** Where its value comes from, after its help. */
   source?: ReactNode;
   /** The link that goes back to the level above's value, while it has its own. */
@@ -35,18 +34,23 @@ export interface ScheduleRow {
   children?: ReactNode;
 }
 
-/** The Lifetime's row, whose value is one of its options. */
+/** The Lifetime's row. */
 export interface LifetimeRow extends ScheduleRow {
-  days: number;
-  options: { value: string; label: string }[];
+  /** The longest it can be, which its help and its quick picks stop at. */
+  longest: number;
+  /** Under its errors: the longest a Team or a Rotation binding may choose. */
+  nested?: ReactNode;
 }
+
+/** The Lifetimes offered beside the box, to press rather than type. */
+const COMMON_LIFETIMES = [90, 180, 365, 730];
 
 /** What every form calls each value, and says it does. */
 const names = {
   lifetime: {
     label: "Lifetime",
     inSentence: "the Lifetime",
-    help: "How long a new client secret stays valid, from the day it’s created.",
+    help: "How long a new client secret stays valid, from the day it’s created",
   },
   headsUp: {
     label: "Heads-up email",
@@ -72,7 +76,7 @@ function pointOf(row: ScheduleRow): SchedulePoint {
     inherited: Boolean(row.inherited),
     locked:
       row.lockedAbove !== undefined ? "above" : row.lock?.locked === true ? "here" : undefined,
-    invalid: row.invalid ?? (row.errors ?? []).length > 0,
+    invalid: (row.errors ?? []).length > 0,
   };
 }
 
@@ -187,7 +191,7 @@ export function RotationScheduleFields({
 }) {
   const { typing, onInput, onBlur } = useTyping();
   /** What a row's Setting takes, whatever its input is. */
-  const setting = (key: keyof typeof names, row: ScheduleRow) => ({
+  const setting = (key: keyof typeof names, row: ScheduleRow, help: string = names[key].help) => ({
     label: names[key].label,
     help: row.lockedAbove ? (
       <span className="inline-flex items-start gap-1">
@@ -196,7 +200,7 @@ export function RotationScheduleFields({
       </span>
     ) : (
       <>
-        {names[key].help} {row.source}
+        {help} {row.source}
       </>
     ),
     changed: row.changed,
@@ -222,48 +226,61 @@ export function RotationScheduleFields({
         {row.follow.text}
       </button>
     );
+  /** What a row's box takes. */
+  const box = (row: ScheduleRow) => ({
+    value: row.value,
+    disabled: row.lockedAbove !== undefined,
+    placeholder: row.placeholder,
+    width: row.width,
+    onChange: row.onChange,
+  });
   const days = (key: "headsUp" | "threshold" | "deletionWarning", row: ScheduleRow) => (
     <DaysSetting
       {...setting(key, row)}
+      {...box(row)}
       unit="days before expiry"
-      value={row.value}
-      disabled={row.lockedAbove !== undefined}
-      placeholder={row.placeholder}
-      width={row.width}
-      onChange={row.onChange}
       beside={(id) => follow(key, row, id)}
     />
   );
   return (
     <div className={className} onInput={onInput} onBlur={onBlur}>
       <RotationSchedule
-        lifetime={{ ...pointOf(lifetime), days: lifetime.days }}
+        lifetime={pointOf(lifetime)}
         headsUp={movingPointOf("headsUp", headsUp)}
         rotation={movingPointOf("threshold", threshold)}
         deletionWarning={movingPointOf("deletionWarning", deletionWarning)}
         typing={typing && !saving}
       />
-      <Setting
-        {...setting("lifetime", lifetime)}
-        input={(props) => (
-          <div className={numberRow}>
-            <Select
-              {...props}
-              className={lifetime.width ?? "max-w-40"}
-              disabled={lifetime.lockedAbove !== undefined}
-              value={lifetime.value}
-              onChange={(e) => {
-                lifetime.onChange(e.target.value);
-              }}
-            >
-              {lifetime.options.map(({ value, label }) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Select>
-            {follow("lifetime", lifetime, props.id)}
-          </div>
+      <DaysSetting
+        {...setting(
+          "lifetime",
+          lifetime,
+          `${names.lifetime.help}: ${String(MIN_LIFETIME_DAYS)} to ${String(lifetime.longest)} days.`,
+        )}
+        {...box(lifetime)}
+        unit="days"
+        nested={lifetime.nested}
+        beside={(id) => (
+          <>
+            {lifetime.lockedAbove === undefined && (
+              <span role="group" aria-label="Common Lifetimes" className="inline-flex gap-1">
+                {COMMON_LIFETIMES.filter((d) => d <= lifetime.longest).map((d) => (
+                  <Button
+                    key={d}
+                    size="xs"
+                    className="tabular-nums"
+                    aria-label={plural(d, "day")}
+                    onClick={() => {
+                      lifetime.onChange(String(d));
+                    }}
+                  >
+                    {d}
+                  </Button>
+                ))}
+              </span>
+            )}
+            {follow("lifetime", lifetime, id)}
+          </>
         )}
       />
       {days("headsUp", headsUp)}

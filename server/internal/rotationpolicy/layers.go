@@ -2,7 +2,6 @@ package rotationpolicy
 
 import (
 	"fmt"
-	"slices"
 )
 
 // A Rotation binding's four values each come from one of three layers: the
@@ -183,7 +182,7 @@ func (e *TeamLockedByOrganizationError) Error() string {
 // *TeamLockedByOrganizationError, unless it equals the Organization's,
 // when the caller doesn't keep it (WithoutOrganizationLocked). The rest
 // must, with the Organization defaults where the Team sets none, meet the
-// rules Organization defaults do: a Lifetime Lookout offers and the
+// rules Organization defaults do: a Lifetime in range and no longer than the
 // Organization allows, and the rules between the values. policies are the
 // passwordLifetime policies to check the Team's Lifetime against; the
 // caller passes them only when the Team's Lifetime changes. Fields in the
@@ -218,7 +217,7 @@ func ValidateTeamDefaults(d Defaults, t TeamDefaults, policies []TenantPolicy) e
 		threshold:       v.RotationThreshold.LockedBy,
 		headsUp:         v.HeadsUpOffset.LockedBy,
 		deletionWarning: v.DeletionWarningOffset.LockedBy,
-		choices:         d.Lifetime.AllowedDays,
+		maxLifetime:     d.Lifetime.MaxDays,
 	}
 	var policyCheck []TenantPolicy
 	if t.LifetimeDays != nil && !d.Lifetime.Locked {
@@ -243,9 +242,8 @@ func ValidateTeamDefaults(d Defaults, t TeamDefaults, policies []TenantPolicy) e
 				"A Lock holds the value every Rotation binding of the Team uses, so set the %s to Lock it, or leave it unlocked to follow the Organization default.", x.name)})
 		}
 	}
-	if t.LifetimeDays != nil && !d.Lifetime.Locked && !notOffered(e.LifetimeDays) && !slices.Contains(d.Lifetime.AllowedDays, e.LifetimeDays) {
-		vs = append(vs, Violation{f.lifetime, RuleLifetimeNotAllowed, fmt.Sprintf(
-			"The Organization defaults don't allow a Lifetime of %d days. Choose %s.", e.LifetimeDays, daysList(d.Lifetime.AllowedDays, "or"))})
+	if t.LifetimeDays != nil && !d.Lifetime.Locked {
+		vs = append(vs, checkAllowed(e.LifetimeDays, d)...)
 	}
 	return vs.err()
 }

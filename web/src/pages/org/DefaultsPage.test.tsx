@@ -114,12 +114,22 @@ async function expectSaveRefused(fix: RegExp) {
   }
 }
 
+/** Types text in a box, over what's in it. */
+async function retype(box: HTMLElement, text: string) {
+  await userEvent.clear(box);
+  await userEvent.type(box, text);
+}
+
 /** Once the defaults have loaded, types to days, 25 by default, for the rotation. */
 async function changeThreshold(to = "25") {
   const threshold = await field("Rotation");
-  await userEvent.clear(threshold);
-  await userEvent.type(threshold, to);
+  await retype(threshold, to);
   return threshold;
+}
+
+/** The box for the longest Lifetime, once the defaults have loaded. */
+function longestLifetime() {
+  return field("Longest Lifetime a Team or Rotation binding may choose");
 }
 
 describe("Organization defaults", () => {
@@ -225,7 +235,7 @@ describe("Organization defaults", () => {
     expect(second).toHaveAccessibleDescription(/Enter a whole number of days in each box/);
   });
 
-  it("narrows what Rotation bindings may choose, unless the Lifetime is Locked", async () => {
+  it("sets the longest Lifetime a Team or Rotation binding may choose, unless the Lifetime is Locked", async () => {
     const sent: unknown[] = [];
     useDefaults();
     server.use(
@@ -234,28 +244,61 @@ describe("Organization defaults", () => {
       }),
     );
     renderApp("/o/contoso/defaults");
-    await field("Rotation");
-    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
-    const allowed = screen.getByRole("group", { name: "Lifetimes a Rotation binding may choose" });
-    await userEvent.click(within(allowed).getByRole("checkbox", { name: "180 days" }));
-    expect(lifetime).toHaveAccessibleDescription(/don't include the default Lifetime of 180 days/);
-    await expectSaveRefused(/^Lifetime$/);
-
-    // Locked, every Rotation binding uses the default, so the allowed
-    // Lifetimes don't matter.
-    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
-    expect(allowed).toHaveTextContent(/Ignored while the Lifetime is Locked/);
+    const longest = await longestLifetime();
+    const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
+    expect(longest).toHaveValue("730");
+    expect(longest).toHaveAccessibleDescription(
+      /A Team or a Rotation binding can set its own Lifetime in place of the default, but never longer than this\./,
+    );
+    await retype(longest, "179");
+    expect(longest).toHaveAccessibleDescription(
+      /The longest Lifetime \(179 days\) is shorter than the default \(180 days\)/,
+    );
     expect(lifetime).toHaveAttribute("aria-invalid", "false");
+    await expectSaveRefused(/^Longest Lifetime/);
+
+    // Locked, every Team and Rotation binding uses the default, so the
+    // longest goes back to what's saved, and can't be changed.
+    await userEvent.click(screen.getByRole("checkbox", { name: "Lock the Lifetime" }));
+    expect(longest).toBeDisabled();
+    expect(longest).toHaveValue("730");
+    expect(longest).toHaveAccessibleDescription(
+      /Not used while the Lifetime is Locked: every Team and Rotation binding uses the default\./,
+    );
     await userEvent.click(saveButton());
     await waitFor(() => {
-      expect(formStatus()).toHaveTextContent("Saved 2 changes.");
+      expect(formStatus()).toHaveTextContent("Saved 1 change.");
     });
     expect(sent).toEqual([
-      {
-        ...builtinDefaults(),
-        lifetime: { days: 180, locked: true, allowedDays: [90, 365, 545, 730] },
-      },
+      { ...builtinDefaults(), lifetime: { days: 180, locked: true, maxDays: 730 } },
     ]);
+  });
+
+  it("takes any whole number of days for the Lifetime, typed or picked", async () => {
+    useDefaults();
+    renderApp("/o/contoso/defaults");
+    await field("Rotation");
+    const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
+    await retype(lifetime, "227");
+    expect(lifetime).toHaveAttribute("aria-invalid", "false");
+    await userEvent.clear(lifetime);
+    expect(lifetime).toHaveAccessibleDescription(/Enter a whole number of days\./);
+    await userEvent.type(lifetime, "6");
+    expect(lifetime).toHaveAccessibleDescription(
+      /A Lifetime must be 7 to 730 days\. Choose 7 days or more\./,
+    );
+
+    const picks = screen.getByRole("group", { name: "Common Lifetimes" });
+    expect(
+      within(picks)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["90", "180", "365", "730"]);
+    await userEvent.click(within(picks).getByRole("button", { name: "365 days" }));
+    expect(lifetime).toHaveValue("365");
+    // Back to what's saved, nothing is left to save.
+    await userEvent.click(within(picks).getByRole("button", { name: "180 days" }));
+    expect(bar()).not.toBeInTheDocument();
   });
 
   it("has no lock for the Expiry warning emails", async () => {
@@ -281,14 +324,14 @@ describe("Organization defaults", () => {
     await userEvent.clear(headsUp);
     await userEvent.type(headsUp, "45");
     await userEvent.click(screen.getByRole("checkbox", { name: "Lock the rotation" }));
-    await userEvent.click(screen.getByRole("checkbox", { name: "730 days" }));
+    await retype(await longestLifetime(), "400");
     await userEvent.click(saveButton());
 
     await waitFor(() => {
       expect(formStatus()).toHaveTextContent("Saved 3 changes.");
     });
     const want = builtinDefaults();
-    want.lifetime = { days: 180, locked: false, allowedDays: [90, 180, 365, 545] };
+    want.lifetime = { days: 180, locked: false, maxDays: 400 };
     want.rotationThreshold.locked = true;
     want.headsUpOffset.days = 45;
     await waitFor(() => {
@@ -309,8 +352,8 @@ describe("Organization defaults", () => {
     );
     renderApp("/o/contoso/defaults");
     await field("Rotation");
-    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
-    await userEvent.selectOptions(lifetime, "365");
+    const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
+    await retype(lifetime, "365");
     await userEvent.click(saveButton());
     await waitFor(() => {
       expect(lifetime).toHaveAccessibleDescription(/limits client secrets to 100 days/);
@@ -353,8 +396,8 @@ describe("Organization defaults", () => {
     useDefaults([entraTenant("Contoso production", 365), entraTenant("Fabrikam", null)]);
     renderApp("/o/contoso/defaults");
     await field("Rotation");
-    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
-    const allowed = screen.getByRole("group", { name: "Lifetimes a Rotation binding may choose" });
+    const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
+    const longest = await longestLifetime();
     const sent: unknown[] = [];
     server.use(
       handlers.setOrgDefaults((body) => {
@@ -366,38 +409,39 @@ describe("Organization defaults", () => {
       expect(theForm().querySelectorAll('[aria-invalid="true"]')).toHaveLength(0);
     };
 
-    // The saved built-in defaults allow 545 and 730 days, over Contoso's
+    // The saved built-in defaults allow up to 730 days, over Contoso's
     // policy. That's a warning, which doesn't block saving anything else.
     await waitFor(() => {
-      expect(lifetime).toHaveAccessibleDescription(
-        /Warning: The app management policy of Entra tenant "Contoso production" limits client secrets to 365 days .*the allowed Lifetimes of 545 and 730 days/,
+      expect(longest).toHaveAccessibleDescription(
+        /Warning: The app management policy of Entra tenant "Contoso production" limits client secrets to 365 days .*the longest Lifetime of 730 days/,
       );
     });
-    expect(lifetime).not.toHaveAccessibleDescription(/Fabrikam/);
-    expect(lifetime).toHaveAttribute("aria-invalid", "false");
+    expect(longest).not.toHaveAccessibleDescription(/Fabrikam/);
+    expect(longest).toHaveAttribute("aria-invalid", "false");
+    expect(lifetime).not.toHaveAccessibleDescription(/Warning/);
     const interval = await field("Sync interval (seconds)");
     await userEvent.clear(interval);
     await userEvent.type(interval, "90");
     canSave();
 
     // A changed Lifetime must meet the policy.
-    await userEvent.selectOptions(lifetime, "545");
+    await retype(lifetime, "545");
     expect(lifetime).toHaveAttribute("aria-invalid", "true");
     expect(lifetime).toHaveAccessibleDescription(/a Lifetime of 545 days would be refused/);
     await expectSaveRefused(/^Lifetime$/);
     expect(lifetime).toHaveFocus();
-    await userEvent.selectOptions(lifetime, "180");
+    await retype(lifetime, "180");
     expect(lifetime).toHaveAttribute("aria-invalid", "false");
     canSave();
 
-    await userEvent.click(within(allowed).getByRole("checkbox", { name: "545 days" }));
-    expect(lifetime).toHaveAttribute("aria-invalid", "true");
-    expect(lifetime).toHaveAccessibleDescription(/refuse the allowed Lifetime of 730 days/);
-    expect(lifetime).not.toHaveAccessibleDescription(/Warning/);
-    await expectSaveRefused(/^Lifetime$/);
-    await userEvent.click(within(allowed).getByRole("checkbox", { name: "730 days" }));
-    expect(lifetime).toHaveAttribute("aria-invalid", "false");
-    expect(lifetime).not.toHaveAccessibleDescription(/Contoso production/);
+    await retype(longest, "366");
+    expect(longest).toHaveAttribute("aria-invalid", "true");
+    expect(longest).toHaveAccessibleDescription(/refuse the longest Lifetime of 366 days/);
+    expect(longest).not.toHaveAccessibleDescription(/Warning/);
+    await expectSaveRefused(/^Longest Lifetime/);
+    await retype(longest, "365");
+    expect(longest).toHaveAttribute("aria-invalid", "false");
+    expect(longest).not.toHaveAccessibleDescription(/Contoso production/);
     canSave();
     // Refused, nothing was sent; now it saves.
     expect(sent).toEqual([]);
@@ -855,15 +899,24 @@ describe("Organization defaults' Rotation schedule", () => {
       [...card.querySelectorAll("select, input[type=text]")].map(
         (el) => (el as HTMLInputElement).labels?.[0]?.textContent,
       ),
-    ).toEqual(["Lifetime", "Heads-up email", "Rotation", "Deletion warning email"]);
+    ).toEqual([
+      "Lifetime",
+      "Longest Lifetime a Team or Rotation binding may choose",
+      "Heads-up email",
+      "Rotation",
+      "Deletion warning email",
+    ]);
     expect(rotation).toHaveAccessibleDescription(/^days before expiry Lookout creates a new/);
 
     expect(underLine("rotation")).toHaveTextContent("30 days");
     await changeThreshold("21");
     expect(underLine("rotation")).toHaveTextContent("21 days");
     expect(card).toHaveTextContent(/Applications have 21 days to pick up the new client secret/);
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Lifetime" }), "365");
+    const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
+    await retype(lifetime, "365");
     expect(underLine("created")).toHaveTextContent("365 days");
+    await userEvent.clear(lifetime);
+    expect(underLine("created")).toHaveTextContent(/^Created$/);
 
     // With no number there's no point.
     await userEvent.clear(rotation);
@@ -1235,24 +1288,25 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     ]);
     renderApp("/o/contoso/defaults");
     await field("Rotation");
-    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
+    const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
+    const longest = await longestLifetime();
     await waitFor(() => {
-      expect(lifetime).toHaveAccessibleDescription(/Northwind/);
+      expect(longest).toHaveAccessibleDescription(/Northwind/);
     });
-    const description = () =>
-      document.getElementById(lifetime.getAttribute("aria-describedby")?.split(" ")[1] ?? "");
-    expect([...(description()?.children ?? [])].map((p) => p.textContent)).toEqual([
-      "Warning: The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policies. Until then, Rotation bindings in those Entra tenants can’t use the longer Lifetimes.",
-      'Warning: The app management policy of Entra tenant "Fabrikam" limits client secrets to 545 days (passwordLifetime), so it would refuse the allowed Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policy. Until then, Rotation bindings in that Entra tenant can’t use the longer Lifetimes.',
+    const errorsOf = (box: HTMLElement) =>
+      document.getElementById(box.getAttribute("aria-describedby")?.split(" ")[2] ?? "");
+    expect([...(errorsOf(longest)?.children ?? [])].map((p) => p.textContent)).toEqual([
+      "Warning: The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the longest Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policies. Until then, Rotation bindings in those Entra tenants can’t use the longer Lifetimes.",
+      'Warning: The app management policy of Entra tenant "Fabrikam" limits client secrets to 545 days (passwordLifetime), so it would refuse the longest Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policy. Until then, Rotation bindings in that Entra tenant can’t use the longer Lifetimes.',
     ]);
 
     // A changed Lifetime over the limit is one error for the two.
-    await userEvent.selectOptions(lifetime, "545");
+    await retype(lifetime, "545");
     expect(lifetime).toHaveAttribute("aria-invalid", "true");
     expect(lifetime).toHaveAccessibleDescription(
       /The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse a Lifetime of 545 days\. Choose a Lifetime of 365 days or less or ask an Entra admin to relax the policies\./,
     );
-    expect(description()?.textContent.match(/a Lifetime of 545 days/g)).toHaveLength(1);
+    expect(errorsOf(lifetime)?.textContent.match(/a Lifetime of 545 days/g)).toHaveLength(1);
   });
 
   it("counts more than three Entra tenants in the warning, and the count lists them", async () => {
@@ -1263,7 +1317,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
       name: "4 Entra tenants: Contoso, Fabrikam, Litware, Northwind Traders",
     });
     expect(count.closest("p")).toHaveTextContent(
-      "Warning: The app management policies of 4 Entra tenants limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days.",
+      "Warning: The app management policies of 4 Entra tenants limit client secrets to 365 days, so they would refuse the longest Lifetime of 730 days.",
     );
     await userEvent.click(count);
     const popover = screen.getByRole("dialog", {
@@ -1312,7 +1366,7 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     });
     expect(count).toHaveTextContent(/^12 Entra tenants$/);
     expect(count.closest("p")).toHaveTextContent(
-      "Warning: The app management policies of 12 Entra tenants limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days.",
+      "Warning: The app management policies of 12 Entra tenants limit client secrets to 365 days, so they would refuse the longest Lifetime of 730 days.",
     );
     await userEvent.click(count);
     const dialog = screen.getByRole("dialog", {
@@ -1326,8 +1380,8 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     expect(count).toHaveFocus();
 
     // A Lifetime over their limit is an error, which Save names and doesn't send.
-    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
-    await userEvent.selectOptions(lifetime, "545");
+    const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
+    await retype(lifetime, "545");
     expect(lifetime).toHaveAttribute("aria-invalid", "true");
     expect(lifetime).toHaveAccessibleDescription(
       /The app management policies of 12 Entra tenants limit client secrets to 365 days, so they would refuse a Lifetime of 545 days\./,
@@ -1356,8 +1410,8 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     );
     const { queryClient } = renderApp("/o/contoso/defaults");
     await field("Rotation");
-    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
-    await userEvent.selectOptions(lifetime, "730");
+    const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
+    await retype(lifetime, "730");
     await userEvent.click(saveButton());
     await waitFor(() => {
       expect(lifetime).toHaveAccessibleDescription(/Entra tenant "Fabrikam"/);
@@ -1368,9 +1422,9 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     server.use(handlers.entraTenants({ entraTenants: [entraTenant("Contoso", 365)] }));
     await queryClient.refetchQueries({ queryKey: entraTenantsQuery("contoso").queryKey });
     await waitFor(() => {
-      expect(lifetime).toHaveAccessibleDescription(/so it would refuse the allowed Lifetimes/);
+      expect(screen.getByText(/so it would refuse the longest Lifetime/)).toBeInTheDocument();
     });
-    const description = lifetime.getAttribute("aria-describedby")?.split(" ")[1] ?? "";
+    const description = lifetime.getAttribute("aria-describedby")?.split(" ")[2] ?? "";
     const messages = [...(document.getElementById(description)?.children ?? [])].map(
       (p) => p.textContent,
     );
@@ -1395,9 +1449,9 @@ describe("Organization defaults, when many Teams set their own (#397)", () => {
     );
     const { queryClient } = renderApp("/o/contoso/defaults");
     await field("Rotation");
-    const lifetime = screen.getByRole("combobox", { name: "Lifetime" });
+    const lifetime = screen.getByRole("textbox", { name: "Lifetime" });
     // Lookout doesn't know the policies yet, so the API says why, for each.
-    await userEvent.selectOptions(lifetime, "545");
+    await retype(lifetime, "545");
     await userEvent.click(saveButton());
     await waitFor(() => {
       expect(lifetime).toHaveAccessibleDescription(/Entra tenant "Northwind Traders"/);

@@ -575,7 +575,6 @@ type OrganizationDefault struct {
 	OrganizationID                   uuid.UUID
 	LifetimeDays                     int32
 	LifetimeLocked                   bool
-	AllowedLifetimeDays              []int32
 	RotationThresholdDays            int32
 	RotationThresholdLocked          bool
 	HeadsUpOffsetDays                int32
@@ -584,6 +583,7 @@ type OrganizationDefault struct {
 	DeletionWarningOffsetLocked      bool
 	UnmanagedExpiryWarningOffsetDays []int32
 	UpdatedAt                        time.Time
+	MaxLifetimeDays                  int32
 }
 
 type OrganizationDigestExtraAddress struct {

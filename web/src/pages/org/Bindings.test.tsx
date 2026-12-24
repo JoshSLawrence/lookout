@@ -312,9 +312,11 @@ describe("creating a Rotation binding", () => {
     await userEvent.type(field("Key Vault secret name"), "payroll-client-secret");
 
     // The Entra tenant's policy limits client secrets to 365 days.
-    await userEvent.selectOptions(field("Lifetime"), "545");
+    await userEvent.clear(field("Lifetime"));
+    await userEvent.type(field("Lifetime"), "366");
     expect(form).toHaveTextContent("limits client secrets to 365 days");
-    await userEvent.selectOptions(field("Lifetime"), "180");
+    await userEvent.clear(field("Lifetime"));
+    await userEvent.type(field("Lifetime"), "180");
 
     expect(submit).toBeEnabled();
     await userEvent.click(submit);
@@ -1103,20 +1105,29 @@ describe("a Rotation binding", () => {
     });
   });
 
-  it("still offers its own Lifetime when that's no longer allowed, and says why it can't stay", async () => {
+  it("keeps its own Lifetime when that's over the longest allowed, says why it can't stay, and picks another", async () => {
     const defaults = builtinDefaults();
-    defaults.lifetime = { ...defaults.lifetime, allowedDays: [90, 180] };
+    defaults.lifetime = { ...defaults.lifetime, maxDays: 200 };
     useOrg(defaults);
-    const { form } = await openEdit({ ...binding, overrides: { lifetimeDays: 365 } });
-    const lifetime = within(form).getByRole("combobox", { name: "Lifetime" });
-    expect(lifetime).toHaveValue("365");
-    expect(
-      within(lifetime)
-        .getAllByRole("option")
-        .map((o) => o.textContent),
-    ).toEqual(["90 days", "180 days", "365 days"]);
-    expect(lifetime).toHaveAccessibleDescription(/don't allow a Lifetime of 365 days/);
+    const { form } = await openEdit({ ...binding, overrides: { lifetimeDays: 227 } });
+    const lifetime = within(form).getByRole("textbox", { name: "Lifetime" });
+    expect(lifetime).toHaveValue("227");
+    expect(lifetime).toHaveAccessibleDescription(
+      /don't allow a Lifetime of 227 days\. Choose 200 days or less\./,
+    );
     expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    // Only those the Organization allows, and one equal to the default follows it.
+    const picks = within(form).getByRole("group", { name: "Common Lifetimes" });
+    expect(
+      within(picks)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["90", "180"]);
+    await userEvent.click(within(picks).getByRole("button", { name: "180 days" }));
+    expect(lifetime).toHaveValue("180");
+    expect(scheduleShapes(form)).toMatchObject({ created: "hollow" });
+    expect(within(form).getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("shows the server's refusal of an extra address under its field", async () => {

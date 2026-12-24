@@ -99,7 +99,7 @@ function Form() {
   return (
     <RotationScheduleFields
       saving={false}
-      lifetime={{ value: "180", days: 180, options: [], onChange: setsNothing }}
+      lifetime={{ value: "180", days: 180, longest: 365, onChange: setsNothing }}
       headsUp={{
         value: headsUp,
         days: headsUp === "" ? 40 : Number(headsUp),
