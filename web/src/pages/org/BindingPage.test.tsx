@@ -372,6 +372,52 @@ describe("a healthy binding's page", () => {
     expect(repair()).toBeNull();
   });
 
+  it("shows its current client secret's life as a line, with its own dates", async () => {
+    const day = 24 * 60 * 60_000;
+    const end = new Date(currentSecret.endAt).getTime();
+    // Made by hand for longer than the Lifetime in force.
+    const startAt = new Date(end - 365 * day).toISOString();
+    const [unmanaged] = app.clientSecrets;
+    if (!unmanaged || !healthy.effective) throw new Error("incomplete fixtures");
+    await show(
+      { ...healthy, effective: { ...healthy.effective, gracePeriodDays: 3 } },
+      {
+        appRegistration: {
+          ...app,
+          clientSecrets: [
+            unmanaged,
+            { ...unmanaged, id: currentSecret.clientSecretId, startAt, endAt: currentSecret.endAt },
+          ],
+        },
+      },
+    );
+    const names = [...document.querySelectorAll("[data-point-name]")];
+    expect(names.map((n) => n.querySelector("time")?.dateTime)).toEqual([
+      startAt,
+      ...[40, 30, 15].map((n) => new Date(end - n * day).toISOString()),
+      currentSecret.endAt,
+      new Date(end + 3 * day).toISOString(),
+    ]);
+    expect(names.map((n) => n.firstChild?.textContent)).toEqual([
+      "Created",
+      "Heads-up",
+      "Rotates",
+      "Deletion warning",
+      "Expires",
+      "Deleted",
+    ]);
+    expect(names.every((n) => n.closest("[aria-hidden]") === null)).toBe(true);
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(screen.getByText("The current client secret of Contoso Payroll API.")).toBeVisible();
+  });
+
+  it("has no line while nothing says when its client secret was created", async () => {
+    await show(healthy);
+    expect(said("Next rotation")).toHaveTextContent(/30 days before expiry/);
+    expect(document.querySelector("[data-point]")).toBeNull();
+    expect(screen.queryByText(/^The current client secret of/)).toBeNull();
+  });
+
   it("leads back to its app registration from the breadcrumb", async () => {
     await show(healthy);
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });

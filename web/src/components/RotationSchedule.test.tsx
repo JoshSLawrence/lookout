@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { datesOf } from "../rotationSchedule";
 import { scheduleColour, scheduleShapes } from "../test/schedule";
 import { RotationSchedule } from "./RotationSchedule";
 import { RotationScheduleFields } from "./RotationScheduleFields";
@@ -84,6 +85,27 @@ describe("RotationSchedule", () => {
       "text-accent",
       "text-fg-2",
     ]);
+  });
+
+  it("marks today by a client secret's own dates: on the break while it's left out, then to scale", () => {
+    const days = { headsUp: 40, rotation: 30, deletionWarning: 15, gracePeriod: 0 };
+    const today = (now: string) => {
+      const dates = datesOf("2026-09-01T09:00:00Z", "2026-12-31T09:00:00Z", days, Date.parse(now));
+      if (!dates) throw new Error("no dates");
+      const { unmount } = render(
+        <RotationSchedule {...defaults} lifetime={{ days: dates.lifetime }} dates={dates} />,
+      );
+      const mark = document.querySelector<HTMLElement>("[data-today]");
+      const at = mark && Math.round(parseFloat(mark.style.left));
+      const says = screen.queryByText(/Applications have/) !== null;
+      unmount();
+      return { at, says };
+    };
+    expect(today("2026-10-01T09:00:00Z")).toEqual({ at: 35, says: true });
+    // Between the Heads-up email, at 272, and the rotation, at 382.
+    expect(today("2026-11-26T09:00:00Z")).toEqual({ at: 327, says: true });
+    // Late: right of the rotation, and they no longer have 30 days.
+    expect(today("2026-12-11T09:00:00Z")).toEqual({ at: 492, says: false });
   });
 
   it("draws the days after expiry at their own scale, with only the room they use", () => {

@@ -1,6 +1,6 @@
 # The rotation schedule as one line
 
-**Status: approved by the owner on 2026-12-23, with every recommendation, the last three among them (§11). Built: slice 1, the Organization defaults (§13), slice 2, Teams and Rotation bindings (§14), slice 3, dragging and keys (§15), slice 4, the Lifetime as a number (§16), and slice 5, the grace period (§17).** Slice 6 (§10) isn't built yet. [`direction.md` §3](../direction.md#3-component-patterns) (Rotation schedule) is the guide to it as it is.
+**Status: approved by the owner on 2026-12-23, with every recommendation, the last three among them (§11). Built: slice 1, the Organization defaults (§13), slice 2, Teams and Rotation bindings (§14), slice 3, dragging and keys (§15), slice 4, the Lifetime as a number (§16), slice 5, the grace period (§17), and slice 6, the binding's page with dates (§18).** That's every slice (§10). [`direction.md` §3](../direction.md#3-component-patterns) (Rotation schedule) is the guide to it as it is.
 
 **Mockup:** [`rotation-timeline/mock.html`](rotation-timeline/mock.html). Open it in a browser: no server, no network. It starts dark and has a Light control. Everything in it works: drag a point, focus one and use the arrow keys, or type a number. It shows the Organization defaults, a Team's defaults, a Rotation binding's dialog and page, three values a day apart, deletion on the day of expiry and 7 days after, Lifetimes of 27 and 86 days and one over the longest allowed, 390px, and the Unmanaged client secrets card.
 
@@ -141,7 +141,7 @@ Each is one pull request. The line comes first, with its last point fixed, and t
 3. **Dragging and keys (M).** *Built (§15).*
 4. **The Lifetime as a number (M).** *Built (§16).* §8, a slice of its own: the rules in Go, TypeScript and the vectors, the API, the migration of the list to its largest value, and the box on all three forms. It needs only slice 2, so it can come before the dragging.
 5. **The grace period (L).** *Built (§17).* §6, with the last point and its box on all three layers. If it's too big to review, it splits into the server with the Organization's setting, then Teams and bindings.
-6. **The binding's page, with dates (S).**
+6. **The binding's page, with dates (S).** *Built (§18).*
 
 Tests that matter: a unit test each for the scale and a point's limits; a component test that an arrow key stops a day short of a neighbour and that a point Locked from above isn't a slider; one end-to-end step that drags a point, sees "1 unsaved change" and saves. For the grace period: the vectors, and a cleanup test that one expired 2 days ago waits under a grace period of 3 and goes under 1, and that a Forced cleanup ignores it. For the Lifetime: the vectors, and a migration test that a list of 90 and 365 becomes 365.
 
@@ -233,3 +233,13 @@ Where the build differs from the sections above, or settles something they left 
 - **A lower value takes effect at the next cleanup run**, within 10 minutes, and that includes one lowered by a Lock or by a transfer to another Team, whose preview lists the change.
 - **Migrating down** loses every grace period, and a client secret that was waiting is deleted at the earlier version's next cleanup run.
 - **For the binding's page with dates (slice 6):** `RotationSchedule` takes `gracePeriod`, and with no `move` keeps only the room it uses. Real dates come from the current client secret's `endAt` and the binding's effective `gracePeriodDays`: its `cleanupAt` is null until it's superseded. The names under the last two points ("Expires, stops working" and "Deleted, 3 days later") are written in the component, so dates need a way in.
+
+## 18. As built (slice 6)
+
+- **The server didn't change.** A client secret's creation date is the `startAt` Entra gives, which the page already loads with its app registration. Its expiry is the binding's, and the other dates count back from that with the values in force, as Next rotation does.
+- **There's no line** when either date isn't known, once the client secret has expired, when the binding has no current one or it's gone from Entra, when its values can't be used, or when its whole life is no longer than the Heads-up's days. The card is then as it was. An expired one is still current, so Lookout doesn't delete it, and "Deleted" would be wrong.
+- **A late rotation** has Today right of Rotates, whether the binding is failing, Broken or paused. The sentence on how long applications have goes, as they no longer have that long.
+- **Today in the days left out** is above the break, with no stroke. The mockup shows no Today then, which would be most of a 180-day life.
+- **Dates have their year**, as the page's others do ("13 Feb 2027", in the browser's time zone and format), so names take two rows more often than in the mockup, and three at 390px.
+- **Screen readers read the names and dates**, in time order: the card's text gives no creation or deletion date. Today is hidden from them.
+- **The card's text stays**, as nothing in it is replaced, under a new line that says which client secret it's about.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { limitsOf, placeNames, scaleFor } from "./rotationSchedule";
+import { datesOf, limitsOf, placeNames, scaleFor } from "./rotationSchedule";
 
 describe("scaleFor", () => {
   it("is the smallest scale that holds the largest value with a fifth to spare", () => {
@@ -44,6 +44,42 @@ describe("limitsOf", () => {
   it("doesn't trap a point whose neighbours leave it no day", () => {
     const crossed = { headsUp: 20, rotation: 30, deletionWarning: 35 };
     expect(limitsOf("rotation", crossed, 180)).toEqual([1, 179]);
+  });
+});
+
+describe("datesOf", () => {
+  const days = { headsUp: 40, rotation: 30, deletionWarning: 15, gracePeriod: 3 };
+  const startAt = "2026-09-01T09:00:00Z";
+  const endAt = "2026-12-31T09:00:00Z";
+  const on = (now: string, over = {}) =>
+    datesOf(startAt, endAt, { ...days, ...over }, Date.parse(now));
+
+  it("counts back from the client secret's own expiry, whatever its Lifetime was to be", () => {
+    expect(on("2026-10-02T21:00:00Z")).toEqual({
+      lifetime: 121,
+      daysLeft: 89.5,
+      on: {
+        created: startAt,
+        headsUp: "2026-11-21T09:00:00.000Z",
+        rotation: "2026-12-01T09:00:00.000Z",
+        deletionWarning: "2026-12-16T09:00:00.000Z",
+        expires: endAt,
+        gracePeriod: "2027-01-03T09:00:00.000Z",
+      },
+    });
+  });
+
+  it("puts Today after a rotation that's late, and has no line once it has expired", () => {
+    expect(on("2026-12-11T09:00:00Z")?.daysLeft).toBe(20);
+    expect(on("2026-12-31T08:59:00Z")).not.toBeNull();
+    expect(on(endAt)).toBeNull();
+    expect(on("2027-01-02T09:00:00Z")).toBeNull();
+  });
+
+  it("has no line without both dates, or for a life too short for its values", () => {
+    expect(datesOf(null, endAt, days)).toBeNull();
+    expect(datesOf(startAt, null, days)).toBeNull();
+    expect(on("2026-10-02T09:00:00Z", { headsUp: 121 })).toBeNull();
   });
 });
 

@@ -2,9 +2,15 @@ import { Lock } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 import { MAX_GRACE_PERIOD_DAYS, MAX_LIFETIME_DAYS, inLifetimeRange } from "../rotationPolicy";
-import { limitsOf, placeNames, scaleFor, type ScheduleDays } from "../rotationSchedule";
+import {
+  limitsOf,
+  placeNames,
+  scaleFor,
+  type ScheduleDates,
+  type ScheduleDays,
+} from "../rotationSchedule";
 import { useWidth } from "../useWidth";
-import { cx, notASetting } from "./ui";
+import { Time, cx, notASetting } from "./ui";
 
 /** One value of the schedule, which has a point on the line. */
 export interface SchedulePoint {
@@ -26,7 +32,7 @@ export interface SchedulePoint {
   };
 }
 
-type PointKey = "created" | keyof ScheduleDays | "expires" | "gracePeriod";
+type PointKey = keyof ScheduleDates["on"];
 
 /** A point as it's drawn: its place on the line, and its name and days under it. */
 interface DrawnPoint extends SchedulePoint {
@@ -105,6 +111,10 @@ function inDays(n: number): string {
  * A point with a `move` is a slider, dragged by itself or moved with keys, a
  * day short of its neighbours at most. The values are set, or listed, under
  * the line too, so everything else on it is hidden from screen readers.
+ *
+ * With dates, it's one client secret's own life: each point has its date in
+ * place of its days, which screen readers read too, as nothing under the
+ * line says them all, and a mark says where today is.
  */
 export function RotationSchedule({
   lifetime,
@@ -113,6 +123,7 @@ export function RotationSchedule({
   deletionWarning,
   gracePeriod,
   typing = false,
+  dates,
 }: {
   /** The Lifetime: the first point, always at the line's left end. */
   lifetime: SchedulePoint;
@@ -124,6 +135,8 @@ export function RotationSchedule({
   gracePeriod: SchedulePoint;
   /** Whether a number is still being typed: the line keeps its scale, and the Lifetime it's drawn for, until it's finished. */
   typing?: boolean;
+  /** The dates of the client secret it's for, whose lifetime is then the first point's days. */
+  dates?: ScheduleDates;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const width = useWidth(ref);
@@ -132,8 +145,9 @@ export function RotationSchedule({
   const [grab, setGrab] = useState<Grab | null>(null);
 
   // One that isn't a Lifetime can't be drawn: the line stays as it was for
-  // the last that is.
-  const valid = lifetime.days !== null && inLifetimeRange(lifetime.days) ? lifetime.days : null;
+  // the last that is. A client secret's own can be any length.
+  const valid =
+    lifetime.days !== null && (dates || inLifetimeRange(lifetime.days)) ? lifetime.days : null;
   const [kept, setKept] = useState<{ scale: number; life: number } | null>(null);
   const fit = (life: number) => ({
     scale: scaleFor(
@@ -203,7 +217,9 @@ export function RotationSchedule({
 
   // How wide each name is, which says where it fits: measured before it's
   // painted, and again if the font loads after it.
-  const words = points.map(({ key, name, detail }) => `${key} ${name} ${detail}`).join("\n");
+  const words = points
+    .map(({ key, name, detail }) => `${key} ${name} ${dates?.on[key] ?? detail}`)
+    .join("\n");
   const [nameWidths, setNameWidths] = useState<number[]>([]);
   useLayoutEffect(() => {
     const names = [...(ref.current?.querySelectorAll<HTMLElement>("[data-point-name]") ?? [])];
@@ -311,6 +327,13 @@ export function RotationSchedule({
 
   const overlap = rotation.days;
   const overlaps = overlap !== null && overlap >= 1 && overlap < life;
+  // Past a rotation that hasn't happened, they no longer have that long.
+  const late = dates !== undefined && overlap !== null && dates.daysLeft <= overlap;
+
+  /** The middle of the break, which stands for the days left out. */
+  const breakAt = END + (gap + 7) / 2;
+  const inBreak = dates !== undefined && !whole && dates.daysLeft > scale;
+  const today = dates && (inBreak ? breakAt : xOf(dates.daysLeft));
 
   return (
     <div className="pt-1 pb-4">
@@ -318,7 +341,7 @@ export function RotationSchedule({
         ref={ref}
         // Its row's box is the setting: Save names that, and gives it focus.
         {...notASetting}
-        className="relative select-none"
+        className={cx("relative select-none", dates && "mt-4.5")}
         style={{ height: `calc(${String(LINE + 10)}px + ${String(rows * NAME_ROW)}rem)` }}
       >
         <div
@@ -356,14 +379,25 @@ export function RotationSchedule({
           <div
             data-break=""
             className="absolute h-[13px] w-[7px] -translate-1/2 -skew-x-[22deg] border-x-2 border-fg-3 bg-surface"
-            style={{ top: LINE, left: END + (gap + 7) / 2 }}
+            style={{ top: LINE, left: breakAt }}
           />
+        )}
+        {today !== undefined && (
+          <div data-today="" aria-hidden className="absolute top-0" style={{ left: today }}>
+            {/* The break is a mark already. */}
+            {!inBreak && (
+              <div className="absolute w-px -translate-x-1/2 bg-fg" style={{ height: LINE + 8 }} />
+            )}
+            <span className="absolute bottom-0 -translate-x-1/2 text-xs/[1.0625rem] font-semibold text-fg">
+              Today
+            </span>
+          </div>
         )}
         {points.map(({ key, at, name, detail, invalid }, i) => (
           <div
             key={key}
             data-point-name={key}
-            aria-hidden
+            aria-hidden={dates ? undefined : true}
             className={cx(
               "absolute text-xs/[1.0625rem] whitespace-nowrap text-fg-2 tabular-nums",
               // The two ends' names start and end with the line.
@@ -378,7 +412,10 @@ export function RotationSchedule({
             <span className={cx("block font-semibold", invalid ? "text-danger" : "text-fg")}>
               {name}
             </span>
-            <span className="block">{detail}</span>
+            <span className="block">
+              {dates ? <Time at={dates.on[key]} dateOnly /> : detail}
+              {dates && key === "gracePeriod" && after === 0 && ", deleted"}
+            </span>
           </div>
         ))}
         {points.map((point) => {
@@ -425,10 +462,15 @@ export function RotationSchedule({
         })}
       </div>
       {/* Kept in place while there's no number to say, so the row being typed in doesn't move. */}
-      <p className="mt-3 text-sm text-fg-2" style={overlaps ? undefined : { visibility: "hidden" }}>
-        Applications have <b className="font-semibold text-fg">{inDays(overlap ?? 0)}</b> to pick up
-        the new client secret: from the rotation until the superseded one expires, both work.
-      </p>
+      {!late && (
+        <p
+          className="mt-3 text-sm text-fg-2"
+          style={overlaps ? undefined : { visibility: "hidden" }}
+        >
+          Applications have <b className="font-semibold text-fg">{inDays(overlap ?? 0)}</b> to pick
+          up the new client secret: from the rotation until the superseded one expires, both work.
+        </p>
+      )}
     </div>
   );
 }
