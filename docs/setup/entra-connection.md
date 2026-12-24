@@ -121,7 +121,7 @@ Vault.
 
 Self-rotation is on by default: Lookout matches the client secret you enter to
 its password credential by its hint, the first three characters Entra shows,
-and once it's within the Organization default rotation threshold, creates a
+and once its expiry is within `Rotation` on the Defaults page, creates a
 new one named `Lookout: self-rotation <date> · <attempt>`, where
 `<attempt>` is 8 hex digits that name that one attempt, with the Organization default
 Lifetime. It keeps the new value encrypted, and switches to it only once Entra

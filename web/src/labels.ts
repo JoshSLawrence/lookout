@@ -1795,7 +1795,7 @@ const defaultNames: Record<string, string> = {
   rotationThreshold: rotationValueName("rotationThresholdDays"),
   deletionWarningOffset: rotationValueName("deletionWarningOffsetDays"),
   gracePeriod: rotationValueName("gracePeriodDays"),
-  unmanagedExpiryWarningOffsets: "Expiry warning offsets",
+  unmanagedExpiryWarningOffsets: "Expiry warning emails",
   syncIntervalSeconds: "sync interval",
   listSyncIntervalSeconds: "list sync interval",
 };
