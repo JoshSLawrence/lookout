@@ -34,7 +34,7 @@ if [[ "${usage_changed:-false}" == true ]]; then
   if [[ "$AFFECTED_ALL" == true ]]; then
     log_info "Running the tests of every package"
   elif [[ ${#AFFECTED_PACKAGES[@]} -eq 0 ]]; then
-    log_ok "No package is affected, so no tests ran. Before opening a pull request, run 'mise run test:go'."
+    log_ok "No package is affected, so no tests ran. CI runs them all on a pull request."
     exit 0
   else
     all=false
@@ -114,7 +114,7 @@ elif [[ -z "$shard" || "$shard" == 1/* ]]; then
   fi
 fi
 if [[ "${usage_changed:-false}" == true && "$all" != true ]]; then
-  log_ok "The affected packages' Go tests passed. Before opening a pull request, run them all with 'mise run test:go'."
+  log_ok "The affected packages' Go tests passed. CI runs them all on a pull request."
 else
   log_ok "Go tests passed"
 fi

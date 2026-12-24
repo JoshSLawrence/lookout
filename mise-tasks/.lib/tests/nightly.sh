@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests nightly.sh, which decides whether CI's scheduled run on main tests
-# anything, on a throwaway repository, and secret-scan's condition in the
-# workflow, which skips it on a quiet night. `mise run test:shell` runs it.
+# anything, on a throwaway repository, and the conditions in the workflow of
+# secret-scan, which a quiet night skips, and of the vulnerability checks,
+# which it doesn't. `mise run test:shell` runs it.
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
@@ -58,6 +59,8 @@ main_decide schedule "$quiet" 25 3
 expect "and so does a third attempt" true "$MAIN_RUN"
 main_decide workflow_dispatch "$quiet" 25
 expect "a run started by hand runs, whatever changed ($MAIN_WHY)" true "$MAIN_RUN"
+main_decide push "$quiet" 25
+expect "a release's tag runs, whatever changed ($MAIN_WHY)" true "$MAIN_RUN"
 main_decide schedule "$work/not-a-repository" 25
 expect "a history that can't be read runs ($MAIN_WHY)" true "$MAIN_RUN"
 
@@ -88,21 +91,54 @@ expect "its re-run writes run=true" "run=true" "$(cat "$outputs")"
 log_step "secret-scan in .github/workflows/ci.yml"
 scan_want="    needs: changes
     if: \${{ !cancelled() && !(github.event_name == 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}"
-# scan_condition WORKFLOW -> secret-scan's needs: and if: lines.
-scan_condition() {
-  awk '
-    /^  secret-scan:/ { job = 1; next }
-    job && /^  [a-z0-9-]+:$/ { job = 0 }
-    job && /^    (needs|if): / { print }
+# job_condition WORKFLOW JOB -> JOB's needs: and if: lines.
+job_condition() {
+  awk -v job="$2" '
+    $0 == "  " job ":" { on = 1; next }
+    on && /^  [a-z0-9-]+:$/ { on = 0 }
+    on && /^    (needs|if): / { print }
   ' "$1"
 }
 workflow="$root/.github/workflows/ci.yml"
-if [[ "$(scan_condition "$workflow")" == "$scan_want" ]]; then
+if [[ "$(job_condition "$workflow" secret-scan)" == "$scan_want" ]]; then
   log_ok "it skips only a quiet night, and scans if the changes job fails"
 else
-  log_error "secret-scan's needs: and if: aren't what this test expects: $(scan_condition "$workflow"). It must scan every pull request and every run but a quiet night's, and when the changes job fails. If the change is meant, update this test with it."
+  log_error "secret-scan's needs: and if: aren't what this test expects: $(job_condition "$workflow" secret-scan). It must scan every pull request and every run but a quiet night's, and when the changes job fails. If the change is meant, update this test with it."
   failures=$((failures + 1))
 fi
+
+# The vulnerability checks run every night, a quiet one too, in every run
+# started by hand, and if the changes job gives no answer. They're steps of
+# lint, a required check, so that what they find blocks a merge. Read exactly,
+# as secret-scan's condition is.
+log_step "The vulnerability checks in .github/workflows/ci.yml"
+# step_condition WORKFLOW RUN -> the if: of lint's step that runs RUN.
+step_condition() {
+  awk -v run="run: $2" '
+    $0 == "  lint:" { on = 1; next }
+    on && /^  [a-z0-9-]+:$/ { on = 0 }
+    on && /^      - / { condition = "none" }
+    on && /^        if: / { condition = substr($0, 13) }
+    on && substr($0, length($0) - length(run) + 1) == run { print condition }
+  ' "$1"
+}
+expect "lint runs for either the linters or the checks, and if the changes job fails" \
+  "    needs: changes
+    if: \${{ !cancelled() && (needs.changes.outputs.code == 'true' || needs.changes.outputs.audits != 'false') }}" \
+  "$(job_condition "$workflow" lint)"
+expect "only an explicit false, on a pull request, skips the checks" \
+  "      audits: \${{ github.event_name != 'pull_request' || steps.audits.outputs.audits != 'false' }}" \
+  "$(grep -E '^      audits: ' "$workflow")"
+expect "lint's step for zizmor's online audits runs whenever the checks do" \
+  "needs.changes.outputs.audits != 'false'" "$(step_condition "$workflow" "mise run --force lint:workflows")"
+for task in audit:go audit:web; do
+  expect "lint's step for $task runs whenever the checks do, and if a step before it failed" \
+    "\${{ !cancelled() && needs.changes.outputs.audits != 'false' }}" "$(step_condition "$workflow" "mise run $task")"
+done
+for task in lint test:shell test:compose; do
+  expect "lint's step for $task runs only when the code jobs do" \
+    "needs.changes.outputs.code == 'true'" "$(step_condition "$workflow" "mise run $task")"
+done
 
 [[ "$failures" -eq 0 ]] || die "$failures nightly.sh test(s) failed. See the errors above."
 log_ok "nightly.sh tests passed"

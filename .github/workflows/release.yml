@@ -1,5 +1,16 @@
 name: Release
 
+# Pushing a v* tag releases its commit: this publishes the server and web
+# images to ghcr.io, but only once the commit is known to be on main, all of
+# CI has passed on it, and both images have passed the image scan, on every
+# platform. Each job needs the ones before it, so whatever fails, nothing after
+# it runs. build pushes the images without a tag, by digest; scan scans those
+# digests; and publish, last, only points the version's tags at them. So a
+# release that fails before publish leaves at most images that no tag names,
+# which can be pulled only by their digest, and which nothing uses.
+#
+# GitHub runs this file as it is in the tagged commit, so it can't stop a tag
+# on a commit that changes it: who may push v* tags is the repository's to say.
 on:
   push:
     tags: ["v*"]
@@ -11,9 +22,38 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # Each job installs only the tools it names; never fetch the rest mid-run.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 jobs:
-  images:
-    name: image (${{ matrix.image }})
+  # First, as it takes seconds.
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # All of main's history, to look for the commit in.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that the tag is a version, and its commit is on main
+        env:
+          MISE_PROJECT_ROOT: ${{ github.workspace }}
+        run: bash mise-tasks/ci/release-tag
+
+  # Main's commits have no CI run of their own to look up: a pull request's ran
+  # on another commit, which squashing replaced. So all of CI runs here.
+  ci:
+    needs: tag
+    permissions:
+      contents: read
+      pull-requests: read # the changes job asks for it, though only pull requests use it
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: ci
+    name: build (${{ matrix.image }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -23,6 +63,10 @@ jobs:
       fail-fast: false
       matrix:
         image: [server, web]
+    outputs:
+      tag-names: ${{ steps.meta.outputs.tag-names }}
+      server: ${{ steps.digest.outputs.server }}
+      web: ${{ steps.digest.outputs.web }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,12 +103,13 @@ jobs:
       # Both Dockerfiles' build stages run on the runner's platform and
       # cross-compile. Only the web image's runtime stage runs a command
       # for the target platform, under the emulation set up above.
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./${{ matrix.image }}
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          # Pushed without a tag: publish adds those.
+          outputs: type=image,name=ghcr.io/joshslawrence/lookout-${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
@@ -75,3 +120,75 @@ jobs:
           # The web image's runtime stage upgrades its Alpine packages, so
           # a release never ships the packages of an older cached build.
           no-cache-filters: ${{ matrix.image == 'web' && 'runtime' || '' }}
+
+      # An output named after the image, so that neither overwrites the other's.
+      - id: digest
+        env:
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "$IMAGE=$DIGEST" >> "$GITHUB_OUTPUT"
+
+  # What was pushed, by digest: the same check as the image-scan workflow's.
+  scan:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: trivy jq
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: mise run audit:images "$SERVER" "$WEB"
+        env:
+          SERVER: ghcr.io/joshslawrence/lookout-server@${{ needs.build.outputs.server }}
+          WEB: ghcr.io/joshslawrence/lookout-web@${{ needs.build.outputs.web }}
+
+  # Both images in one job, and nothing in it but adding tags to what's in the
+  # registry already. A registry can't tag two images at once, so it first
+  # checks that both are there, and tries each again if it fails. If one still
+  # got its tags without the other, re-running this job alone finishes it, with
+  # the same images.
+  publish:
+    needs: [build, scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag both images
+        env:
+          SERVER: ghcr.io/joshslawrence/lookout-server@${{ needs.build.outputs.server }}
+          WEB: ghcr.io/joshslawrence/lookout-web@${{ needs.build.outputs.web }}
+          TAG_NAMES: ${{ needs.build.outputs.tag-names }}
+        run: |
+          for image in "$SERVER" "$WEB"; do
+            docker buildx imagetools inspect "$image"
+          done
+          # publish IMAGE@DIGEST -> point each of the version's tags at it.
+          publish() {
+            local name tags=()
+            for name in $TAG_NAMES; do tags+=(--tag "${1%@*}:$name"); done
+            for _ in 1 2 3; do
+              if docker buildx imagetools create "${tags[@]}" "$1"; then return 0; fi
+              sleep 5
+            done
+            echo "::error::Couldn't tag $1 as the release (see above), so the images' tags may not match. Re-run the failed jobs: that tags both images again, and builds nothing."
+            return 1
+          }
+          publish "$SERVER"
+          publish "$WEB"
