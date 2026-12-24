@@ -152,8 +152,10 @@ const signedInRoute = createRoute({
 });
 
 // The home page sends anyone with an Organization to their Default
-// Organization. It reloads the Account, whose Organizations may have
-// changed.
+// Organization, and anyone without one to their Account page, where they
+// accept an Invitation. Only a Platform operator with no Organizations stays,
+// as they can create one. It reloads the Account, whose Organizations may
+// have changed.
 const indexRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/",
@@ -167,6 +169,7 @@ const indexRoute = createRoute({
         throw: true,
       });
     }
+    if (!me.isPlatformOperator) redirect({ to: "/account", replace: true, throw: true });
   },
   component: HomePage,
 });

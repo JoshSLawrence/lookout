@@ -5,8 +5,9 @@ import { meQuery, metaQuery } from "../api/queries";
 import { linkStyles } from "../components/ui";
 
 /**
- * The landing page for an Account with no Organizations. Anyone with one
- * is sent to their Default Organization instead.
+ * The landing page for a Platform operator with no Organizations. The route
+ * sends anyone else to their Default Organization, or, without one, to their
+ * Account page.
  */
 export function HomePage() {
   const meta = useQuery(metaQuery);
@@ -19,24 +20,13 @@ export function HomePage() {
         Tracks the client secrets on Entra app registrations and rotates them into Key Vault before
         they expire.
       </p>
-      {me.data &&
-        (me.data.isPlatformOperator ? (
-          <p className="text-fg-2">
-            You aren’t a member of any Organization yet. Create one in the{" "}
-            <Link to="/platform" className={linkStyles}>
-              operator console
-            </Link>
-            .
-          </p>
-        ) : (
-          <p className="text-fg-2">
-            You aren’t a member of any Organization yet. Accept an Invitation from your{" "}
-            <Link to="/account" className={linkStyles}>
-              Account page
-            </Link>
-            .
-          </p>
-        ))}
+      <p className="text-fg-2">
+        You aren’t a member of any Organization yet. Create one in the{" "}
+        <Link to="/platform" className={linkStyles}>
+          operator console
+        </Link>
+        .
+      </p>
       {meta.isPending && <p className="text-sm text-fg-3">Connecting to the API…</p>}
       {meta.isError && (
         <p role="alert" className="text-sm text-danger">

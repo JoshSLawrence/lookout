@@ -89,6 +89,20 @@ var FakeIdentities = []FakeIdentity{
 		Note: "From another Entra tenant. Invite dana@fabrikam.example to let her sign in.",
 	},
 	{
+		// The end-to-end tests never have Robin accept an Invitation, so
+		// there's always someone who can sign in with no Organizations.
+		Key: "newcomer",
+		Identity: Identity{
+			TenantID:    fabrikamTenantID,
+			ObjectID:    uuid.MustParse("edafc53e-5efc-4bd7-9963-c6d4b49e5419"),
+			DisplayName: "Robin Newcomer",
+			Email:       "robin@fabrikam.example",
+			Username:    "robin@fabrikam.example",
+			UPN:         "robin@fabrikam.example",
+		},
+		Note: "From another Entra tenant. Invite robin@fabrikam.example to let them sign in.",
+	},
+	{
 		Key: "spoofer",
 		Identity: Identity{
 			TenantID:    tailspinTenantID,

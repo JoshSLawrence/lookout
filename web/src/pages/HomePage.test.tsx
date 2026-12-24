@@ -5,7 +5,34 @@ import { handlers, testMe } from "../test/handlers";
 import { renderApp } from "../test/render";
 import { server } from "../test/server";
 
+// testMe without the Platform operator's access: an ordinary person with no
+// Organizations.
+const newcomer = { ...testMe, isPlatformOperator: false };
+
 describe("HomePage", () => {
+  it("points a Platform operator with no Organizations to the operator console", async () => {
+    server.use(handlers.getMe(), handlers.getMeta());
+    renderApp("/");
+    expect(await screen.findByRole("link", { name: "operator console" })).toHaveAttribute(
+      "href",
+      "/platform",
+    );
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("sends anyone else with no Organizations to their Account page, in place", async () => {
+    server.use(handlers.getMe(newcomer), handlers.myInvitations());
+    const entries = window.history.length;
+    renderApp("/");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: newcomer.account.displayName }),
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/account");
+    expect(window.history.length).toBe(entries);
+    // With no Invitation either, it says what to do.
+    expect(screen.getByText(/Accept an Invitation to join one/)).toBeInTheDocument();
+  });
+
   it("shows the server version from the API", async () => {
     server.use(
       handlers.getMe({ ...testMe, lookoutVersion: "9.8.7" }),

@@ -339,7 +339,7 @@ Open it and pick an identity on the fake sign-in page:
                   registrations) and one more; a member of two other Teams
   Dana Invitee    A member of three Teams, from Fabrikam; in two
                   Organizations, so she has the Organization switcher
-Mallory and Casey are always turned away, as in any fake-mode stack.
+Robin and Mallory are turned away unless invited, and Casey always is.
 To switch persona, open $SCALE_URL/api/v1/auth/login.
 
 Mailpit: http://localhost:$mailpit. Postgres: 127.0.0.1:$postgres$passwords.

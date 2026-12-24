@@ -17,8 +17,8 @@ export const maxReturnToLength = 2048;
 
 /**
  * value, if it may be the page to return to after sign-in: a path of this
- * app, other than the home page, which lands in the Default Organization
- * anyway, and the sign-in page, which would only sign in again. Undefined
+ * app, other than the home page, where sign-in without a page to return to
+ * lands anyway, and the sign-in page, which would only sign in again. Undefined
  * otherwise. The API checks it again, more strictly (openapi.yaml lists
  * its rules), and ignores anything it doesn't accept.
  */
