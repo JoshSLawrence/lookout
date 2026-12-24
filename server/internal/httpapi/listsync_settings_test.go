@@ -216,7 +216,7 @@ func TestListSyncInterval(t *testing.T) {
 		t.Errorf("due 901s after a sync = %v, want both", got)
 	}
 	d.SyncIntervalSeconds, d.ListSyncIntervalSeconds = 3600, 300
-	d.Lifetime.AllowedDays = []api.LifetimeDays{90, 180, 365} // Contoso's policy allows 365 days.
+	d.Lifetime.MaxDays = 365 // Contoso's policy allows 365 days.
 	wantStatus(t, h.setDefaults(avery, "contoso", d), http.StatusOK)
 	if got := due(301); !slices.Equal(got, []uuid.UUID{contosoSeed.TenantID}) {
 		t.Errorf("due 301s after a sync, with an hour's sync interval and 5 minutes' list sync interval = %v, want only the list sync tenant", got)

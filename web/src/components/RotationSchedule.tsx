@@ -1,6 +1,7 @@
 import { Lock } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
+import { MAX_LIFETIME_DAYS, inLifetimeRange } from "../rotationPolicy";
 import { limitsOf, placeNames, scaleFor, type ScheduleDays } from "../rotationSchedule";
 import { useWidth } from "../useWidth";
 import { cx, notASetting } from "./ui";
@@ -95,12 +96,12 @@ export function RotationSchedule({
   typing = false,
 }: {
   /** The Lifetime: the first point, always at the line's left end. */
-  lifetime: SchedulePoint & { days: number };
+  lifetime: SchedulePoint;
   /** Each of these is days before expiry. */
   headsUp: SchedulePoint;
   rotation: SchedulePoint;
   deletionWarning: SchedulePoint;
-  /** Whether a number is still being typed: the line keeps its scale until it's finished. */
+  /** Whether a number is still being typed: the line keeps its scale, and the Lifetime it's drawn for, until it's finished. */
   typing?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -109,17 +110,23 @@ export function RotationSchedule({
 
   const [grab, setGrab] = useState<Grab | null>(null);
 
-  const fitting = scaleFor(
-    [headsUp, rotation, deletionWarning].flatMap(({ days }) => (days === null ? [] : [days])),
-    lifetime.days,
-  );
-  const [kept, setKept] = useState(fitting);
+  // One that isn't a Lifetime can't be drawn: the line stays as it was for
+  // the last that is.
+  const valid = lifetime.days !== null && inLifetimeRange(lifetime.days) ? lifetime.days : null;
+  const [kept, setKept] = useState<{ scale: number; life: number } | null>(null);
+  const fit = (life: number) => ({
+    scale: scaleFor(
+      [headsUp, rotation, deletionWarning].flatMap(({ days }) => (days === null ? [] : [days])),
+      life,
+    ),
+    life,
+  });
   // Nor does it change under a point that's held.
   const keeps = typing || grab !== null;
-  if (!keeps && kept !== fitting) setKept(fitting);
-  const scale = keeps ? Math.min(kept, lifetime.days) : fitting;
+  const { scale, life } = keeps && kept ? kept : fit(valid ?? kept?.life ?? MAX_LIFETIME_DAYS);
+  if (kept?.scale !== scale || kept.life !== life) setKept({ scale, life });
 
-  const whole = scale === lifetime.days;
+  const whole = scale === life;
   const gap = narrow ? 28 : 44;
   const start = whole ? END : END + gap;
   const end = Math.max(start, width - END);
@@ -132,7 +139,7 @@ export function RotationSchedule({
       key: "created",
       at: END,
       name: "Created",
-      detail: `${narrow ? "" : "lasts "}${inDays(lifetime.days)}`,
+      detail: lifetime.days === null ? "" : `${narrow ? "" : "lasts "}${inDays(lifetime.days)}`,
       colour: "text-fg",
     },
   ];
@@ -193,7 +200,7 @@ export function RotationSchedule({
     const [least, most] = limitsOf(
       key,
       { headsUp: headsUp.days, rotation: rotation.days, deletionWarning: deletionWarning.days },
-      lifetime.days,
+      valid ?? life,
     );
     const set = (to: number) => {
       const within = Math.max(least, Math.min(most, to));
@@ -255,7 +262,7 @@ export function RotationSchedule({
   };
 
   const overlap = rotation.days;
-  const overlaps = overlap !== null && overlap >= 1 && overlap < lifetime.days;
+  const overlaps = overlap !== null && overlap >= 1 && overlap < life;
 
   return (
     <div className="pt-1 pb-4">

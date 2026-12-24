@@ -1821,13 +1821,24 @@ function Settings() {
             onChange={() => undefined}
           />
           <DaysSetting
-            label="Lifetime (days)"
-            help="How long each new client secret stays valid."
-            value="200"
-            errors={[
-              "200 days isn’t a Lifetime Lookout offers. Choose 90, 180, 365, 545 or 730 days.",
-            ]}
+            label="Lifetime"
+            unit="days"
+            help="How long a new client secret stays valid, from the day it’s created: 7 to 730 days."
+            value="731"
+            errors={["A Lifetime must be 7 to 730 days. Choose 730 days or less."]}
             warnings={["A saved value an Entra tenant’s policy has since tightened below."]}
+            nested={
+              <div className="mt-2 rounded-md bg-surface-2 px-3 py-2.5">
+                <DaysSetting
+                  label="A setting that belongs to it"
+                  unit="days"
+                  lockColumn={false}
+                  help="Under its errors, in a box."
+                  value="365"
+                  onChange={() => undefined}
+                />
+              </div>
+            }
             onChange={() => undefined}
           />
         </Card>
@@ -1953,12 +1964,7 @@ function TeamScheduleDemo() {
       saving={false}
       lifetime={{
         ...row(lifetime, setLifetime, 180, [false, () => undefined]),
-        days: daysIn(lifetime) ?? 180,
-        options: [
-          { value: "", label: "Organization default (180 days)" },
-          { value: "365", label: "365 days" },
-        ],
-        width: "max-w-64",
+        longest: 730,
       }}
       headsUp={row(headsUp, setHeadsUp, 40, [headsUpLocked, setHeadsUpLocked])}
       threshold={row(rotation, setRotation, 30, [rotationLocked, setRotationLocked])}
@@ -2009,11 +2015,7 @@ function BindingScheduleDemo() {
       lockColumn={false}
       lifetime={{
         ...row(lifetime, setLifetime, 180, "Organization default"),
-        days: Number(lifetime),
-        options: [
-          { value: "180", label: "180 days" },
-          { value: "365", label: "365 days" },
-        ],
+        longest: 365,
       }}
       headsUp={row(headsUp, setHeadsUp, 40, "Organization default")}
       threshold={row(rotation, setRotation, 21, "Payments Team default")}

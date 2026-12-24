@@ -79,7 +79,7 @@ func TestUnknownFieldNamesAreNotEchoed(t *testing.T) {
 	const pasted = "Xq98Q~notARealSecretButShapedLikeOne.ab12"
 	d := builtinDefaults()
 	nested := map[string]any{
-		"lifetime":                      map[string]any{"days": d.Lifetime.Days, "allowedDays": d.Lifetime.AllowedDays, "locked": false, pasted: true},
+		"lifetime":                      map[string]any{"days": d.Lifetime.Days, "maxDays": d.Lifetime.MaxDays, "locked": false, pasted: true},
 		"rotationThreshold":             d.RotationThreshold,
 		"headsUpOffset":                 d.HeadsUpOffset,
 		"deletionWarningOffset":         d.DeletionWarningOffset,
@@ -164,7 +164,7 @@ func TestRequestBodiesRejectNestedUnknownFields(t *testing.T) {
 
 	d := builtinDefaults()
 	body := map[string]any{
-		"lifetime":                      map[string]any{"days": d.Lifetime.Days, "allowedDays": d.Lifetime.AllowedDays, "locked": false, "bogus": true},
+		"lifetime":                      map[string]any{"days": d.Lifetime.Days, "maxDays": d.Lifetime.MaxDays, "locked": false, "bogus": true},
 		"rotationThreshold":             d.RotationThreshold,
 		"headsUpOffset":                 d.HeadsUpOffset,
 		"deletionWarningOffset":         d.DeletionWarningOffset,

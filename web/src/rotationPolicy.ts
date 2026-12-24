@@ -12,7 +12,6 @@ import { plural } from "./labels";
 
 type Schemas = components["schemas"];
 export type OrganizationDefaults = Schemas["OrganizationDefaults"];
-export type LifetimeDays = Schemas["LifetimeDays"];
 export type ViolationRule = Schemas["ViolationRule"];
 export type Violation = Schemas["Violation"];
 export type RotationValue = Schemas["RotationValue"];
@@ -24,8 +23,8 @@ export type LockedBy = RotationValue["lockedBy"];
 /** The longest Lifetime Lookout ever gives a client secret: 24 months. */
 export const MAX_LIFETIME_DAYS = 730;
 
-/** The Lifetimes, in days, that Lookout offers. */
-export const LIFETIMES: readonly LifetimeDays[] = [90, 180, 365, 545, 730];
+/** The shortest: under a week, one failed rotation makes a binding failing. */
+export const MIN_LIFETIME_DAYS = 7;
 
 /** Bounds every notification offset. */
 export const MAX_OFFSET_DAYS = MAX_LIFETIME_DAYS;
@@ -42,7 +41,7 @@ export type RotationDefaults = Omit<
 /** The defaults an Organization starts with, and its starting sync intervals. */
 export function builtinDefaults(): OrganizationDefaults {
   return {
-    lifetime: { days: 180, locked: false, allowedDays: [...LIFETIMES] },
+    lifetime: { days: 180, locked: false, maxDays: MAX_LIFETIME_DAYS },
     rotationThreshold: { days: 30, locked: false },
     headsUpOffset: { days: 40, locked: false },
     deletionWarningOffset: { days: 15, locked: false },
@@ -59,32 +58,15 @@ export function builtinDefaults(): OrganizationDefaults {
  */
 export const POLICY_CAP_RULES: readonly ViolationRule[] = [
   "lifetime_policy_cap",
-  "allowed_lifetimes_policy_cap",
+  "max_lifetime_policy_cap",
 ];
 
-/**
- * Whether a and b are the same Lifetime default, ignoring the order of the
- * allowed Lifetimes.
- */
+/** Whether a and b are the same Lifetime default. */
 export function sameLifetime(
   a: RotationDefaults["lifetime"],
   b: RotationDefaults["lifetime"],
 ): boolean {
-  const sorted = (xs: readonly number[]) => [...xs].sort((x, y) => x - y).join(",");
-  return (
-    a.days === b.days && a.locked === b.locked && sorted(a.allowedDays) === sorted(b.allowedDays)
-  );
-}
-
-/**
- * The Lifetimes a Team or a Rotation binding may choose: the Organization's
- * allowed ones, and the one it has if that's no longer allowed, so that its
- * form shows what's in force, and says why it can't stay.
- */
-export function lifetimeChoices(d: RotationDefaults, chosen: string): number[] {
-  const choices = new Set<number>(d.lifetime.allowedDays);
-  if (chosen !== "") choices.add(Number(chosen));
-  return [...choices].sort((a, b) => a - b);
+  return a.days === b.days && a.locked === b.locked && a.maxDays === b.maxDays;
 }
 
 /** What an Entra tenant's app management policy says about client secrets. */
@@ -171,7 +153,7 @@ const overrideFields: FieldNames = {
   deletionWarning: "deletionWarningOffsetDays",
 };
 
-export const ALLOWED_LIFETIMES_FIELD = "lifetime.allowedDays";
+export const MAX_LIFETIME_FIELD = "lifetime.maxDays";
 export const UNMANAGED_OFFSETS_FIELD = "unmanagedExpiryWarningOffsets.days";
 
 /** What checkValues needs besides the values. */
@@ -182,8 +164,8 @@ interface CheckContext {
   threshold: LockedBy;
   headsUp: LockedBy;
   deletionWarning: LockedBy;
-  /** The Lifetimes to offer. */
-  choices: readonly number[];
+  /** The longest Lifetime to suggest. */
+  maxLifetime: number;
 }
 
 const ASK_ADMIN = "Ask an Organization admin to change the Organization defaults.";
@@ -205,25 +187,27 @@ export function validateDefaults(
     threshold: null,
     headsUp: null,
     deletionWarning: null,
-    choices: LIFETIMES,
+    maxLifetime: MAX_LIFETIME_DAYS,
   });
-  const allowed: number[] = d.lifetime.allowedDays;
-  const invalid = allowed.length === 0 || hasDuplicate(allowed) || allowed.some(notOffered);
-  if (invalid) {
+  // While the Lifetime is Locked, the longest isn't used, but it's still
+  // kept, so it's always a Lifetime.
+  const { days, locked, maxDays: longest } = d.lifetime;
+  if (!inLifetimeRange(longest)) {
     v.push({
-      field: ALLOWED_LIFETIMES_FIELD,
-      rule: "allowed_lifetimes_invalid",
-      message: `Allow one or more of the Lifetimes Lookout offers (${daysList(LIFETIMES, "or")}), each once.`,
+      field: MAX_LIFETIME_FIELD,
+      rule: "max_lifetime_range",
+      message: `The longest Lifetime must be ${String(MIN_LIFETIME_DAYS)} to ${String(MAX_LIFETIME_DAYS)} days.`,
     });
-  } else if (!d.lifetime.locked && !allowed.includes(d.lifetime.days)) {
-    v.push({
-      field: ALLOWED_LIFETIMES_FIELD,
-      rule: "allowed_lifetimes_exclude_default",
-      message: `The allowed Lifetimes don't include the default Lifetime of ${String(d.lifetime.days)} days. Allow it, or choose an allowed Lifetime as the default.`,
-    });
+  } else if (!locked) {
+    if (inLifetimeRange(days) && longest < days) {
+      v.push({
+        field: MAX_LIFETIME_FIELD,
+        rule: "max_lifetime_below_default",
+        message: `The longest Lifetime (${String(longest)} days) is shorter than the default (${String(days)} days). Raise it, or lower the default.`,
+      });
+    }
+    v.push(...checkMaxLifetime(longest, policies));
   }
-  // While the Lifetime is Locked, the allowed Lifetimes are ignored.
-  if (!invalid && !d.lifetime.locked) v.push(...checkAllowedLifetimes(allowed, policies));
 
   const offsets = d.unmanagedExpiryWarningOffsets.days;
   if (offsets.some((x) => x < 1 || x > MAX_OFFSET_DAYS)) {
@@ -244,29 +228,22 @@ export function validateDefaults(
 }
 
 /**
- * Checks an unlocked Lifetime's allowed Lifetimes against each policy,
- * naming the allowed Lifetimes over its limit. The fix it suggests meets
- * every policy, not just that one.
+ * Checks an unlocked Lifetime's longest against each policy. The fix it
+ * suggests meets every policy, not just that one.
  */
-function checkAllowedLifetimes(
-  allowed: readonly number[],
-  policies: readonly TenantPolicy[],
-): Violation[] {
+function checkMaxLifetime(longest: number, policies: readonly TenantPolicy[]): Violation[] {
   const v: Violation[] = [];
   for (const p of policies) {
     const limit = p.maxPasswordLifetimeDays;
-    if (limit === undefined) continue;
-    const over = allowed.filter((d) => d > limit).sort((a, b) => a - b);
-    if (over.length === 0) continue;
+    if (limit === undefined || longest <= limit) continue;
     const strict = Math.min(limit, strictest(policies) ?? limit);
-    const which = over.length > 1 ? "the allowed Lifetimes of " : "the allowed Lifetime of ";
     v.push({
-      field: ALLOWED_LIFETIMES_FIELD,
-      rule: "allowed_lifetimes_policy_cap",
-      message: `${limits(p, limit)}, so it would refuse ${which}${daysList(over, "and")}. ${fixes(
-        // Only if some Lifetime on offer meets every policy.
+      field: MAX_LIFETIME_FIELD,
+      rule: "max_lifetime_policy_cap",
+      message: `${limits(p, limit)}, so it would refuse the longest Lifetime of ${String(longest)} days. ${fixes(
+        // Only if some Lifetime meets every policy.
         fixFor(
-          !LIFETIMES.some((d) => d <= strict),
+          strict < MIN_LIFETIME_DAYS,
           `allow only Lifetimes of ${String(strict)} days or less`,
         ),
         { locked: null, text: "ask an Entra admin to relax the policy" },
@@ -316,8 +293,8 @@ export function policyCaps(d: RotationDefaults, policies: readonly TenantPolicy[
     const limit = p.maxPasswordLifetimeDays;
     if (limit !== undefined) byLimit.set(limit, [...(byLimit.get(limit) ?? []), p]);
   }
-  // A fix is offered only if some Lifetime on offer meets every policy.
-  const unavailable = !LIFETIMES.some((x) => x <= strict);
+  // A fix is offered only if some Lifetime meets every policy.
+  const unavailable = strict < MIN_LIFETIME_DAYS;
   const relax = (n: number) => `ask an Entra admin to relax the ${n === 1 ? "policy" : "policies"}`;
   /** The whole message, from what's refused and the fix that changes the Lifetimes. */
   const capOf = (
@@ -372,21 +349,19 @@ export function policyCaps(d: RotationDefaults, policies: readonly TenantPolicy[
       ),
     );
   }
-  // As validateDefaults: allowed Lifetimes that are invalid, or ignored
-  // while the Lifetime is Locked, aren't checked against the policies.
-  const allowed: number[] = d.lifetime.allowedDays;
-  if (allowed.length === 0 || hasDuplicate(allowed) || allowed.some(notOffered)) return caps;
-  if (d.lifetime.locked) return caps;
+  // As validateDefaults: a longest Lifetime that's out of range, or not used
+  // while the Lifetime is Locked, isn't checked against the policies.
+  const longest = d.lifetime.maxDays;
+  if (d.lifetime.locked || !inLifetimeRange(longest)) return caps;
   for (const [limit, ps] of limitsInOrder) {
-    const over = allowed.filter((x) => x > limit).sort((a, b) => a - b);
-    if (over.length === 0) continue;
-    const which = `${over.length > 1 ? "the allowed Lifetimes of " : "the allowed Lifetime of "}${daysList(over, "and")}`;
+    if (longest <= limit) continue;
+    const which = `the longest Lifetime of ${String(longest)} days`;
     caps.push(
       capOf(
         ps,
         limit,
-        "allowed_lifetimes_policy_cap",
-        ALLOWED_LIFETIMES_FIELD,
+        "max_lifetime_policy_cap",
+        MAX_LIFETIME_FIELD,
         { one: `it would refuse ${which}`, several: which },
         fixFor(unavailable, `allow only Lifetimes of ${String(strict)} days or less`),
       ),
@@ -476,7 +451,7 @@ export function resolve(
  * Organization defaults, by the rule in pick, and checks the result. An
  * override of a Locked value, the Organization's or the Team's, breaks the
  * `locked` rule unless it equals the value. A Lifetime the Organization
- * doesn't Lock must be one of its allowed Lifetimes.
+ * doesn't Lock must be at most the longest it allows.
  */
 export function resolveTeam(
   d: RotationDefaults,
@@ -514,7 +489,6 @@ export function resolveTeam(
     });
   }
 
-  const allowed: number[] = d.lifetime.allowedDays;
   v.push(
     ...checkValues(e, [policy], {
       fields: f,
@@ -522,20 +496,10 @@ export function resolveTeam(
       threshold: values.rotationThresholdDays.lockedBy,
       headsUp: values.headsUpOffsetDays.lockedBy,
       deletionWarning: values.deletionWarningOffsetDays.lockedBy,
-      choices: allowed,
+      maxLifetime: d.lifetime.maxDays,
     }),
   );
-  if (
-    values.lifetimeDays.lockedBy !== "organization" &&
-    !notOffered(e.lifetimeDays) &&
-    !allowed.includes(e.lifetimeDays)
-  ) {
-    v.push({
-      field: f.lifetime,
-      rule: "lifetime_not_allowed",
-      message: `The Organization defaults don't allow a Lifetime of ${String(e.lifetimeDays)} days. Choose ${daysList(allowed, "or")}.`,
-    });
-  }
+  if (values.lifetimeDays.lockedBy !== "organization") v.push(...checkAllowed(e.lifetimeDays, d));
   return v.length > 0 ? { effective: undefined, violations: v } : { effective: e, violations: [] };
 }
 
@@ -577,16 +541,9 @@ export function validateTeamDefaults(
     threshold: values.rotationThresholdDays.lockedBy,
     headsUp: values.headsUpOffsetDays.lockedBy,
     deletionWarning: values.deletionWarningOffsetDays.lockedBy,
-    choices: d.lifetime.allowedDays,
+    maxLifetime: d.lifetime.maxDays,
   });
-  const allowed: number[] = d.lifetime.allowedDays;
-  if (setsLifetime && !notOffered(e.lifetimeDays) && !allowed.includes(e.lifetimeDays)) {
-    v.push({
-      field: f.lifetime,
-      rule: "lifetime_not_allowed",
-      message: `The Organization defaults don't allow a Lifetime of ${String(e.lifetimeDays)} days. Choose ${daysList(allowed, "or")}.`,
-    });
-  }
+  if (setsLifetime) v.push(...checkAllowed(e.lifetimeDays, d));
   // A Lock holds a value the Team sets. One of what the Organization Locks
   // isn't kept, so it holds nothing to check.
   const locks = [
@@ -625,6 +582,23 @@ export function validateTeamDefaults(
   return { lockedByOrganization: [], violations: v };
 }
 
+/**
+ * Checks a Lifetime set below the Organization, which doesn't Lock its own,
+ * against the longest it allows. One out of range breaks `lifetime_range`
+ * instead.
+ */
+function checkAllowed(lifetime: number, d: RotationDefaults): Violation[] {
+  const { maxDays } = d.lifetime;
+  if (!inLifetimeRange(lifetime) || lifetime <= maxDays) return [];
+  return [
+    {
+      field: overrideFields.lifetime,
+      rule: "lifetime_not_allowed",
+      message: `The Organization defaults don't allow a Lifetime of ${String(lifetime)} days. Choose ${String(maxDays)} days or less.`,
+    },
+  ];
+}
+
 function effectiveOf(d: RotationDefaults): Effective {
   return {
     lifetimeDays: d.lifetime.days,
@@ -647,7 +621,7 @@ function fixFor(locked: boolean, text: string): Fix {
 
 /**
  * A fix that changes the Lifetime: Locked by whoever Locks it, and
- * otherwise open unless unavailable, when no Lifetime on offer would do.
+ * otherwise open unless unavailable, when no Lifetime allowed would do.
  */
 function lifetimeFix(locked: LockedBy, unavailable: boolean, text: string): Fix {
   return { locked: locked === null && unavailable ? "organization" : locked, text };
@@ -667,7 +641,7 @@ function fixes(...fs: Fix[]): string {
 
 /**
  * The rules that hold for any set of values, against each policy, each
- * checked on its own.
+ * checked on its own, but nothing is compared with a Lifetime out of range.
  */
 function checkValues(
   e: Effective,
@@ -681,37 +655,34 @@ function checkValues(
   const threshold = e.rotationThresholdDays;
   const headsUp = e.headsUpOffsetDays;
   const deletion = e.deletionWarningOffsetDays;
-  const choose: Fix = { locked: c.lifetime, text: `choose ${daysList(c.choices, "or")}` };
 
-  if (lifetime > MAX_LIFETIME_DAYS) {
+  const validLifetime = inLifetimeRange(lifetime);
+  if (!validLifetime) {
+    const text =
+      lifetime < MIN_LIFETIME_DAYS
+        ? `choose ${n(MIN_LIFETIME_DAYS)} days or more`
+        : `choose ${n(c.maxLifetime)} days or less`;
     v.push({
       field: f.lifetime,
-      rule: "lifetime_max",
-      message: `A Lifetime can't be longer than ${n(MAX_LIFETIME_DAYS)} days (24 months). ${fixes(choose)}`,
-    });
-  } else if (notOffered(lifetime)) {
-    v.push({
-      field: f.lifetime,
-      rule: "lifetime_not_offered",
-      message: `${n(lifetime)} days isn't a Lifetime Lookout offers. ${fixes(choose)}`,
+      rule: "lifetime_range",
+      message: `A Lifetime must be ${n(MIN_LIFETIME_DAYS)} to ${n(MAX_LIFETIME_DAYS)} days. ${fixes({ locked: c.lifetime, text })}`,
     });
   }
-  // The strictest limit of all the policies, so that a fix suggested for
-  // one policy doesn't break another.
-  const limit = strictest(policies);
+  // The longest Lifetime that would do, within the strictest of all the
+  // policies, so that a fix suggested for one policy doesn't break another.
+  const longest = Math.min(c.maxLifetime, strictest(policies) ?? c.maxLifetime);
   for (const p of policies) {
-    const own = p.maxPasswordLifetimeDays;
-    if (own === undefined || lifetime <= own) continue;
-    const strict = Math.min(own, limit ?? own);
+    const limit = p.maxPasswordLifetimeDays;
+    if (limit === undefined || lifetime <= limit) continue;
     v.push({
       field: f.lifetime,
       rule: "lifetime_policy_cap",
-      message: `${limits(p, own)}, so a Lifetime of ${n(lifetime)} days would be refused. ${fixes(
-        // Only if some Lifetime on offer meets every policy.
+      message: `${limits(p, limit)}, so a Lifetime of ${n(lifetime)} days would be refused. ${fixes(
+        // Only if some Lifetime meets every policy.
         lifetimeFix(
           c.lifetime,
-          !c.choices.some((d) => d <= strict),
-          `choose a Lifetime of ${n(strict)} days or less`,
+          longest < MIN_LIFETIME_DAYS,
+          `choose a Lifetime of ${n(longest)} days or less`,
         ),
         { locked: null, text: "ask an Entra admin to relax the policy" },
       )}`,
@@ -731,15 +702,15 @@ function checkValues(
       });
   }
 
-  // A longer Lifetime is a fix only if one on offer, within every policy,
-  // is longer than days.
+  // A longer Lifetime is a fix only if one that would do is longer than
+  // days.
   const longerLifetime = (days: number): Fix =>
     lifetimeFix(
       c.lifetime,
-      !c.choices.some((d) => d > days && (limit === undefined || d <= limit)),
+      longest < MIN_LIFETIME_DAYS || longest <= days,
       "choose a longer Lifetime",
     );
-  if (threshold >= lifetime) {
+  if (validLifetime && threshold >= lifetime) {
     v.push({
       field: f.threshold,
       rule: "threshold_below_lifetime",
@@ -759,7 +730,7 @@ function checkValues(
       )}`,
     });
   }
-  if (headsUp >= lifetime) {
+  if (validLifetime && headsUp >= lifetime) {
     v.push({
       field: f.headsUp,
       rule: "heads_up_below_lifetime",
@@ -782,18 +753,11 @@ function checkValues(
   return v;
 }
 
-function notOffered(days: number): boolean {
-  return !(LIFETIMES as readonly number[]).includes(days);
+/** Whether it's a Lifetime Lookout gives a client secret. */
+export function inLifetimeRange(days: number): boolean {
+  return days >= MIN_LIFETIME_DAYS && days <= MAX_LIFETIME_DAYS;
 }
 
 function hasDuplicate(xs: readonly number[]): boolean {
   return new Set(xs).size !== xs.length;
-}
-
-/** Writes days as "90, 180 or 365 days". */
-export function daysList(days: readonly number[], conj: "or" | "and"): string {
-  const s = days.map(String);
-  if (s.length === 0) return "no days";
-  if (s.length === 1) return `${s[0] ?? ""} days`;
-  return `${s.slice(0, -1).join(", ")} ${conj} ${s[s.length - 1] ?? ""} days`;
 }

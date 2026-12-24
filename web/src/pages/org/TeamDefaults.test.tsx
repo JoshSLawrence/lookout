@@ -127,6 +127,12 @@ function recordWrites() {
   return sent;
 }
 
+/** Types text in a box, over what's in it. */
+async function retype(box: HTMLElement, text: string) {
+  await userEvent.clear(box);
+  await userEvent.type(box, text);
+}
+
 describe("A Team's Defaults tab", () => {
   it("comes before Activity, for the Team's members", async () => {
     await openDefaults(payments, nothingSet());
@@ -188,8 +194,11 @@ describe("A Team's Defaults tab", () => {
     const threshold = within(form).getByRole("textbox", { name: "Rotation" });
     expect(threshold).toHaveValue("");
     expect(threshold).toHaveAttribute("placeholder", "Organization default: 30");
-    expect(within(form).getByLabelText("Lifetime")).toHaveDisplayValue(
-      "Organization default (180 days)",
+    const lifetime = within(form).getByLabelText("Lifetime");
+    expect(lifetime).toHaveValue("");
+    expect(lifetime).toHaveAttribute("placeholder", "Organization default: 180");
+    expect(lifetime).toHaveAccessibleDescription(
+      /from the day it’s created: 7 to 730 days\. Organization default: 180\./,
     );
     // No Save until something changes.
     expect(bar()).toBeNull();
@@ -321,7 +330,7 @@ describe("A Team's Defaults tab", () => {
     expect(within(form).getByRole("textbox", { name: "Rotation" })).toHaveValue("21");
     expect(form).toHaveTextContent("Last changed by Alex Kim");
 
-    await userEvent.selectOptions(within(form).getByLabelText("Lifetime"), "365");
+    await retype(within(form).getByLabelText("Lifetime"), "365");
     await saveAll("1 change");
     // From the version it opened.
     expect(sent[0]).toMatchObject({ version: 3 });
@@ -644,7 +653,7 @@ describe("A Team's Defaults tab", () => {
     );
     const form = await within(panel).findByRole("form");
     const lifetime = within(form).getByLabelText("Lifetime");
-    await userEvent.selectOptions(lifetime, "365");
+    await retype(lifetime, "365");
     await userEvent.click(saveButton());
     expect(await within(form).findByText(/limits client secrets to 180 days/)).toBeInTheDocument();
     expect(lifetime).toHaveAttribute("aria-invalid", "true");
@@ -657,7 +666,7 @@ describe("A Team's Defaults tab", () => {
     within(form).getByRole("textbox", { name: "Rotation" }).focus();
     await userEvent.click(within(alert).getByRole("link", { name: "Lifetime" }));
     expect(lifetime).toHaveFocus();
-    expect(lifetime).toHaveDisplayValue("365 days");
+    expect(lifetime).toHaveValue("365");
   });
 
   it("saves several settings with one Save, as one request, and Discard puts them back, sending nothing", async () => {
@@ -676,13 +685,13 @@ describe("A Team's Defaults tab", () => {
     const lockLifetime = within(form).getByRole("checkbox", { name: "Lock the Lifetime" });
 
     // Three changes, then Discard: nothing is sent, and every setting is back.
-    await userEvent.selectOptions(lifetime, "365");
+    await retype(lifetime, "365");
     await userEvent.type(deletion, "10");
     await userEvent.click(lockLifetime);
     expect(bar()).toHaveTextContent("3 unsaved changes");
     await userEvent.click(within(bar() ?? form).getByRole("button", { name: "Discard" }));
     expect(bar()).toBeNull();
-    expect(lifetime).toHaveDisplayValue("Organization default (180 days)");
+    expect(lifetime).toHaveValue("");
     expect(deletion).toHaveValue("");
     expect(lockLifetime).not.toBeChecked();
     expect(within(form).getByRole("status")).toHaveTextContent("Discarded 3 changes.");
@@ -694,7 +703,7 @@ describe("A Team's Defaults tab", () => {
     expect(bar()).toBeNull();
 
     // Three again, then Save: one request, with all three.
-    await userEvent.selectOptions(lifetime, "365");
+    await retype(lifetime, "365");
     await userEvent.type(deletion, "10");
     await userEvent.click(lockLifetime);
     await saveAll("3 changes");
@@ -713,7 +722,7 @@ describe("A Team's Defaults tab", () => {
         version: 0,
       },
     ]);
-    expect(lifetime).toHaveDisplayValue("365 days");
+    expect(lifetime).toHaveValue("365");
     expect(lockLifetime).toBeChecked();
   });
 
@@ -759,7 +768,7 @@ describe("A Team's Defaults tab", () => {
     );
     const lifetime = within(form).getByLabelText("Lifetime");
     const threshold = within(form).getByRole("textbox", { name: "Rotation" });
-    await userEvent.selectOptions(lifetime, "365");
+    await retype(lifetime, "365");
     await userEvent.click(saveButton());
 
     const alert = await within(form).findByRole("alert");
@@ -770,12 +779,12 @@ describe("A Team's Defaults tab", () => {
     });
     // What the person didn't touch is theirs already; what they did, theirs.
     expect(threshold).toHaveValue("20");
-    expect(lifetime).toHaveDisplayValue("365 days");
+    expect(lifetime).toHaveValue("365");
     expect(within(bar() ?? form).queryByRole("button", { name: "Save" })).toBeNull();
     await userEvent.click(
       within(bar() ?? form).getByRole("button", { name: "Discard mine and show theirs" }),
     );
-    expect(lifetime).toHaveDisplayValue("90 days");
+    expect(lifetime).toHaveValue("90");
     expect(bar()).toBeNull();
     expect(form).toHaveTextContent("Last changed by Sam Rivera");
   });
@@ -811,7 +820,7 @@ describe("A Team's Defaults tab", () => {
               );
         }),
       );
-      await userEvent.selectOptions(within(form).getByLabelText("Lifetime"), "365");
+      await retype(within(form).getByLabelText("Lifetime"), "365");
       await userEvent.click(saveButton());
       await within(form).findByText(/^Sam Rivera changed the Team defaults/);
       return { form, sent };
@@ -830,7 +839,7 @@ describe("A Team's Defaults tab", () => {
       expect(within(form).getByRole("alert")).toHaveTextContent(
         /^Sam Rivera changed the Team defaults/,
       );
-      expect(within(form).getByLabelText(/^Lifetime/)).toHaveDisplayValue("365 days");
+      expect(within(form).getByLabelText(/^Lifetime/)).toHaveValue("365");
     });
 
     it("a further change, then Save, is refused again, until Discard mine and show theirs", async () => {
@@ -847,7 +856,7 @@ describe("A Team's Defaults tab", () => {
       await userEvent.click(
         within(bar() ?? form).getByRole("button", { name: "Discard mine and show theirs" }),
       );
-      expect(within(form).getByLabelText(/^Lifetime/)).toHaveDisplayValue("90 days");
+      expect(within(form).getByLabelText(/^Lifetime/)).toHaveValue("90");
 
       // From theirs, a change saves.
       await userEvent.type(deletion, "10");
@@ -1047,7 +1056,7 @@ describe("A Team's Defaults tab", () => {
       const panel = await openDefaults(payments, nothingSet());
       const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
       const lifetime = within(form).getByLabelText("Lifetime");
-      await userEvent.selectOptions(lifetime, "365");
+      await retype(lifetime, "365");
       await userEvent.click(saveButton());
       // A link while it saves waits for it; the API refuses the Lifetime,
       // which takes focus, and then the question asks.

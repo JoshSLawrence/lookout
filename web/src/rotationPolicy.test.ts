@@ -13,7 +13,6 @@ import {
   validateDefaults,
   validateTeamDefaults,
   type Effective,
-  type LifetimeDays,
   type OrganizationDefaults,
   type Overrides,
   type RotationValue,
@@ -137,20 +136,17 @@ describe("the shared rotation policy vectors", () => {
 });
 
 describe("sameLifetime", () => {
-  const a: OrganizationDefaults["lifetime"] = { days: 180, locked: false, allowedDays: [365, 180] };
-  it("ignores the order of the allowed Lifetimes", () => {
-    const reordered: LifetimeDays[] = [180, 365];
-    expect(sameLifetime(a, { ...a, allowedDays: reordered })).toBe(true);
-  });
-  it("sees a change of days, lock or allowed Lifetimes", () => {
+  it("sees a change of days, lock or the longest", () => {
+    const a: OrganizationDefaults["lifetime"] = { days: 180, locked: false, maxDays: 365 };
+    expect(sameLifetime(a, { ...a })).toBe(true);
     expect(sameLifetime(a, { ...a, days: 365 })).toBe(false);
     expect(sameLifetime(a, { ...a, locked: true })).toBe(false);
-    expect(sameLifetime(a, { ...a, allowedDays: [180] })).toBe(false);
+    expect(sameLifetime(a, { ...a, maxDays: 180 })).toBe(false);
   });
 });
 
 describe("policyCaps", () => {
-  const d = builtinDefaults(); // 180 days, allowing 90 to 730.
+  const d = builtinDefaults(); // 180 days, allowing up to 730.
   const at = (entraTenant: string, maxPasswordLifetimeDays: number): TenantPolicy => ({
     entraTenant,
     maxPasswordLifetimeDays,
@@ -158,7 +154,7 @@ describe("policyCaps", () => {
 
   it("says a limit of one Entra tenant as validateDefaults does", () => {
     const one = [at("Contoso", 365)];
-    const lifetime = { ...d, lifetime: { ...d.lifetime, days: 545 as LifetimeDays } };
+    const lifetime = { ...d, lifetime: { ...d.lifetime, days: 545 } };
     for (const defaults of [d, lifetime]) {
       const caps = policyCaps(defaults, one);
       const violations = validateDefaults(defaults, one).filter((v) =>
@@ -182,24 +178,21 @@ describe("policyCaps", () => {
       [545, ["Fabrikam"]],
     ]);
     expect(caps[0]?.message).toBe(
-      "The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the allowed Lifetimes of 545 and 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policies.",
+      "The app management policies of 2 Entra tenants, Contoso and Northwind Traders, limit client secrets to 365 days, so they would refuse the longest Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policies.",
     );
     expect(caps[1]?.message).toBe(
-      'The app management policy of Entra tenant "Fabrikam" limits client secrets to 545 days (passwordLifetime), so it would refuse the allowed Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policy.',
+      'The app management policy of Entra tenant "Fabrikam" limits client secrets to 545 days (passwordLifetime), so it would refuse the longest Lifetime of 730 days. Allow only Lifetimes of 365 days or less or ask an Entra admin to relax the policy.',
     );
   });
 
   it("counts more than three Entra tenants, and says the Lifetime they'd refuse", () => {
     const four = ["Contoso", "Fabrikam", "Litware", "Northwind Traders"].map((n) => at(n, 365));
-    const [cap, allowed] = policyCaps({ ...d, lifetime: { ...d.lifetime, days: 545 } }, four);
+    const [cap, longest] = policyCaps({ ...d, lifetime: { ...d.lifetime, days: 545 } }, four);
     expect(cap).toMatchObject({ rule: "lifetime_policy_cap", count: "4 Entra tenants" });
     expect(cap?.message).toBe(
       "The app management policies of 4 Entra tenants limit client secrets to 365 days, so they would refuse a Lifetime of 545 days. Choose a Lifetime of 365 days or less or ask an Entra admin to relax the policies.",
     );
-    expect(allowed).toMatchObject({
-      rule: "allowed_lifetimes_policy_cap",
-      count: "4 Entra tenants",
-    });
+    expect(longest).toMatchObject({ rule: "max_lifetime_policy_cap", count: "4 Entra tenants" });
   });
 
   it("says a limit of one day as a day, not 1 days, for one Entra tenant and for several", () => {
@@ -209,8 +202,8 @@ describe("policyCaps", () => {
     expect(two?.message).toContain("limit client secrets to 1 day, so");
   });
 
-  it("offers no Lifetime when none on offer meets every policy, and none while it's Locked", () => {
-    const tight = [at("Contoso", 60), at("Fabrikam", 60)];
+  it("offers no Lifetime when none meets every policy, and none while it's Locked", () => {
+    const tight = [at("Contoso", 6), at("Fabrikam", 6)];
     const locked = { ...d, lifetime: { ...d.lifetime, locked: true } };
     const caps = policyCaps(locked, tight);
     expect(caps.map((c) => c.rule)).toEqual(["lifetime_policy_cap"]);

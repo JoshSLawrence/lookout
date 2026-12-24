@@ -399,6 +399,15 @@ describe("overrides a Lock cleared", () => {
   const list =
     "rotation threshold 21 days on the Rotation binding payroll-client-secret of Contoso Payroll API; Lifetime 90 days on the app registration default of Contoso Payroll API";
 
+  it("says the Lifetime changed in an entry from when it had a list of allowed ones", () => {
+    const lifetime = { days: 180, locked: false, allowedDays: [90, 180, 365] };
+    const from = { lifetime };
+    const to = { lifetime: { ...lifetime, allowedDays: [90, 180] } };
+    expect(describeAuditEntry(entry("organization_defaults.changed", { from, to }))).toBe(
+      "Changed the Organization defaults: Lifetime",
+    );
+  });
+
   it("lists each with its old value, so it can be set again", () => {
     const from = { rotationThreshold: { days: 30, locked: false } };
     const to = { rotationThreshold: { days: 30, locked: true } };

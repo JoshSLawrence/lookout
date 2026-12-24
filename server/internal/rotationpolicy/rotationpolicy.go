@@ -29,8 +29,9 @@ import (
 // secret: 24 months.
 const MaxLifetimeDays = 730
 
-// Lifetimes are the Lifetimes, in days, that Lookout offers.
-var Lifetimes = []int{90, 180, 365, 545, MaxLifetimeDays}
+// MinLifetimeDays is the shortest: under a week, nearly every rotation would
+// happen so near expiry that one failure makes a binding failing.
+const MinLifetimeDays = 7
 
 // MaxOffsetDays bounds every notification offset.
 const MaxOffsetDays = MaxLifetimeDays
@@ -48,13 +49,14 @@ type Defaults struct {
 }
 
 // LifetimeDefault is the default Lifetime. Locked, every Rotation binding
-// uses Days. Unlocked, a Rotation binding may choose any of AllowedDays.
+// uses Days. Unlocked, a Team or a Rotation binding may choose its own, up to
+// MaxDays.
 type LifetimeDefault struct {
 	Days   int  `json:"days"`
 	Locked bool `json:"locked"`
-	// AllowedDays are the Lifetimes a Rotation binding may choose while the
-	// Lifetime isn't Locked. They include Days.
-	AllowedDays []int `json:"allowedDays"`
+	// MaxDays is the longest Lifetime a Team or a Rotation binding may
+	// choose while the Lifetime isn't Locked: Days or more.
+	MaxDays int `json:"maxDays"`
 }
 
 // DaysDefault is a default number of days. Locked, every Rotation binding
@@ -72,7 +74,7 @@ type OffsetsDefault struct {
 // Builtin returns the defaults an Organization starts with.
 func Builtin() Defaults {
 	return Defaults{
-		Lifetime:                      LifetimeDefault{Days: 180, AllowedDays: slices.Clone(Lifetimes)},
+		Lifetime:                      LifetimeDefault{Days: 180, MaxDays: MaxLifetimeDays},
 		RotationThreshold:             DaysDefault{Days: 30},
 		HeadsUpOffset:                 DaysDefault{Days: 40},
 		DeletionWarningOffset:         DaysDefault{Days: 15},
@@ -80,12 +82,9 @@ func Builtin() Defaults {
 	}
 }
 
-// Normalized returns d with its lists in a canonical order: allowed
-// Lifetimes ascending and Expiry warning offsets descending, the order
+// Normalized returns d with its Expiry warning offsets descending, the order
 // they fire in.
 func (d Defaults) Normalized() Defaults {
-	d.Lifetime.AllowedDays = slices.Clone(d.Lifetime.AllowedDays)
-	slices.Sort(d.Lifetime.AllowedDays)
 	d.UnmanagedExpiryWarningOffsets.Days = slices.Clone(d.UnmanagedExpiryWarningOffsets.Days)
 	slices.Sort(d.UnmanagedExpiryWarningOffsets.Days)
 	slices.Reverse(d.UnmanagedExpiryWarningOffsets.Days)
@@ -93,21 +92,14 @@ func (d Defaults) Normalized() Defaults {
 }
 
 // Equal reports whether d and o are the same defaults, ignoring the order
-// of their lists.
+// of their Expiry warning offsets.
 func (d Defaults) Equal(o Defaults) bool {
 	d, o = d.Normalized(), o.Normalized()
-	return d.Lifetime.Equal(o.Lifetime) &&
+	return d.Lifetime == o.Lifetime &&
 		d.RotationThreshold == o.RotationThreshold &&
 		d.HeadsUpOffset == o.HeadsUpOffset &&
 		d.DeletionWarningOffset == o.DeletionWarningOffset &&
 		slices.Equal(d.UnmanagedExpiryWarningOffsets.Days, o.UnmanagedExpiryWarningOffsets.Days)
-}
-
-// Equal reports whether l and o are the same Lifetime default, ignoring the
-// order of the allowed Lifetimes.
-func (l LifetimeDefault) Equal(o LifetimeDefault) bool {
-	return l.Days == o.Days && l.Locked == o.Locked &&
-		slices.Equal(slices.Sorted(slices.Values(l.AllowedDays)), slices.Sorted(slices.Values(o.AllowedDays)))
 }
 
 // TenantPolicy is what an Entra tenant's app management policy says about
@@ -179,27 +171,25 @@ type Rule string
 
 // Rules.
 const (
-	// RuleLifetimeMax: the Lifetime is at most MaxLifetimeDays.
-	RuleLifetimeMax Rule = "lifetime_max"
-	// RuleLifetimeNotOffered: the Lifetime is one of Lifetimes.
-	RuleLifetimeNotOffered Rule = "lifetime_not_offered"
-	// RuleLifetimeNotAllowed: a Rotation binding's Lifetime is one of the
-	// Organization's allowed Lifetimes.
+	// RuleLifetimeRange: the Lifetime is MinLifetimeDays to MaxLifetimeDays.
+	RuleLifetimeRange Rule = "lifetime_range"
+	// RuleLifetimeNotAllowed: a Team's or a Rotation binding's Lifetime is
+	// at most the longest the Organization allows.
 	RuleLifetimeNotAllowed Rule = "lifetime_not_allowed"
 	// RuleLifetimePolicyCap: the Lifetime is at most the Entra tenant's
 	// passwordLifetime policy, when it has one. Organization defaults are
 	// checked against every Entra tenant of the Organization.
 	RuleLifetimePolicyCap Rule = "lifetime_policy_cap"
-	// RuleAllowedLifetimesPolicyCap: while the Lifetime isn't Locked, each
-	// allowed Lifetime is at most the passwordLifetime policy of each of
-	// the Organization's Entra tenants that has one.
-	RuleAllowedLifetimesPolicyCap Rule = "allowed_lifetimes_policy_cap"
-	// RuleAllowedLifetimesInvalid: the allowed Lifetimes are one or more of
-	// Lifetimes, each once.
-	RuleAllowedLifetimesInvalid Rule = "allowed_lifetimes_invalid"
-	// RuleAllowedLifetimesExcludeDefault: an unlocked Lifetime's allowed
-	// Lifetimes include the default Lifetime.
-	RuleAllowedLifetimesExcludeDefault Rule = "allowed_lifetimes_exclude_default"
+	// RuleMaxLifetimeRange: the longest Lifetime allowed is MinLifetimeDays
+	// to MaxLifetimeDays.
+	RuleMaxLifetimeRange Rule = "max_lifetime_range"
+	// RuleMaxLifetimeBelowDefault: while the Lifetime isn't Locked, the
+	// longest Lifetime allowed is at least the default Lifetime.
+	RuleMaxLifetimeBelowDefault Rule = "max_lifetime_below_default"
+	// RuleMaxLifetimePolicyCap: while the Lifetime isn't Locked, the longest
+	// Lifetime allowed is at most the passwordLifetime policy of each of the
+	// Organization's Entra tenants that has one.
+	RuleMaxLifetimePolicyCap Rule = "max_lifetime_policy_cap"
 	// RuleDaysPositive: the rotation threshold and each offset are at least
 	// one day.
 	RuleDaysPositive Rule = "days_positive"
@@ -256,7 +246,7 @@ func (v Violations) err() error {
 // Field names used in violations: ValidateDefaults names fields of
 // Defaults, and Resolve fields of Overrides.
 const (
-	AllowedLifetimesField = "lifetime.allowedDays"
+	MaxLifetimeField      = "lifetime.maxDays"
 	UnmanagedOffsetsField = "unmanagedExpiryWarningOffsets.days"
 )
 
@@ -269,12 +259,12 @@ var (
 
 // checkContext is what checkValues needs besides the values: the field
 // names, who Locks each value (so fixes never ask to change a Locked one,
-// and say whom to ask instead), and the Lifetimes to offer.
+// and say whom to ask instead), and the longest Lifetime to suggest.
 type checkContext struct {
 	fields fieldNames
 	// Who Locks each value, if anyone.
 	lifetime, threshold, headsUp, deletionWarning LockedBy
-	choices                                       []int
+	maxLifetime                                   int
 }
 
 // askAdmin is the fix when every value a rule involves is Locked.
@@ -286,21 +276,21 @@ const askAdmin = "Ask an Organization admin to change the Organization defaults.
 // skipped. An Organization admin can change any of the defaults, Locked or
 // not.
 func ValidateDefaults(d Defaults, policies []TenantPolicy) error {
-	v := checkValues(d.effective(), policies, checkContext{fields: defaultsFields, choices: Lifetimes})
+	v := checkValues(d.effective(), policies, checkContext{fields: defaultsFields, maxLifetime: MaxLifetimeDays})
 
-	allowed := d.Lifetime.AllowedDays
-	invalid := len(allowed) == 0 || hasDuplicate(allowed) || slices.ContainsFunc(allowed, notOffered)
+	// While the Lifetime is Locked, the longest isn't used, but it's still
+	// kept, so it's always a Lifetime.
+	longest := d.Lifetime.MaxDays
 	switch {
-	case invalid:
-		v = append(v, Violation{AllowedLifetimesField, RuleAllowedLifetimesInvalid,
-			"Allow one or more of the Lifetimes Lookout offers (" + daysList(Lifetimes, "or") + "), each once."})
-	case !d.Lifetime.Locked && !slices.Contains(allowed, d.Lifetime.Days):
-		v = append(v, Violation{AllowedLifetimesField, RuleAllowedLifetimesExcludeDefault,
-			fmt.Sprintf("The allowed Lifetimes don't include the default Lifetime of %d days. Allow it, or choose an allowed Lifetime as the default.", d.Lifetime.Days)})
-	}
-	// While the Lifetime is Locked, the allowed Lifetimes are ignored.
-	if !invalid && !d.Lifetime.Locked {
-		v = append(v, checkAllowedLifetimes(allowed, policies)...)
+	case !inLifetimeRange(longest):
+		v = append(v, Violation{MaxLifetimeField, RuleMaxLifetimeRange,
+			fmt.Sprintf("The longest Lifetime must be %d to %d days.", MinLifetimeDays, MaxLifetimeDays)})
+	case !d.Lifetime.Locked:
+		if inLifetimeRange(d.Lifetime.Days) && longest < d.Lifetime.Days {
+			v = append(v, Violation{MaxLifetimeField, RuleMaxLifetimeBelowDefault,
+				fmt.Sprintf("The longest Lifetime (%d days) is shorter than the default (%d days). Raise it, or lower the default.", longest, d.Lifetime.Days)})
+		}
+		v = append(v, checkMaxLifetime(longest, policies)...)
 	}
 
 	offsets := d.UnmanagedExpiryWarningOffsets.Days
@@ -315,34 +305,19 @@ func ValidateDefaults(d Defaults, policies []TenantPolicy) error {
 	return v.err()
 }
 
-// checkAllowedLifetimes checks an unlocked Lifetime's allowed Lifetimes
-// against each policy, naming the allowed Lifetimes over its limit. The fix
-// it suggests meets every policy, not just that one.
-func checkAllowedLifetimes(allowed []int, policies []TenantPolicy) Violations {
+// checkMaxLifetime checks an unlocked Lifetime's longest against each
+// policy. The fix it suggests meets every policy, not just that one.
+func checkMaxLifetime(longest int, policies []TenantPolicy) Violations {
 	var v Violations
 	strict := strictest(policies)
 	for _, p := range policies {
-		limit := p.MaxPasswordLifetimeDays
-		if limit == nil {
+		if limit := p.MaxPasswordLifetimeDays; limit == nil || longest <= *limit {
 			continue
 		}
-		var over []int
-		for _, days := range slices.Sorted(slices.Values(allowed)) {
-			if days > *limit {
-				over = append(over, days)
-			}
-		}
-		if len(over) == 0 {
-			continue
-		}
-		which := "the allowed Lifetime of "
-		if len(over) > 1 {
-			which = "the allowed Lifetimes of "
-		}
-		v = append(v, Violation{AllowedLifetimesField, RuleAllowedLifetimesPolicyCap, fmt.Sprintf(
-			"%s, so it would refuse %s%s. %s", p.limits(), which, daysList(over, "and"), fixes(
-				// Only if some Lifetime on offer meets every policy.
-				fixFor(!slices.ContainsFunc(Lifetimes, func(d int) bool { return d <= *strict }), fmt.Sprintf("allow only Lifetimes of %d days or less", *strict)),
+		v = append(v, Violation{MaxLifetimeField, RuleMaxLifetimePolicyCap, fmt.Sprintf(
+			"%s, so it would refuse the longest Lifetime of %d days. %s", p.limits(), longest, fixes(
+				// Only if some Lifetime meets every policy.
+				fixFor(*strict < MinLifetimeDays, fmt.Sprintf("allow only Lifetimes of %d days or less", *strict)),
 				fix{LockedByNobody, "ask an Entra admin to relax the policy"}))})
 	}
 	return v
@@ -363,7 +338,7 @@ func Resolve(d Defaults, o Overrides, policy TenantPolicy) (Effective, error) {
 //
 // An override of a Locked value, the Organization's or the Team's, fails
 // with RuleLocked unless it equals the value. A Lifetime that nobody Locks
-// must be one of the Organization's allowed Lifetimes.
+// must be at most the longest the Organization allows.
 func ResolveTeam(d Defaults, t TeamDefaults, o Overrides, policy TenantPolicy) (Effective, error) {
 	values := Layer(d, t, o)
 	e := values.Effective()
@@ -400,17 +375,27 @@ func ResolveTeam(d Defaults, t TeamDefaults, o Overrides, policy TenantPolicy) (
 		threshold:       values.RotationThreshold.LockedBy,
 		headsUp:         values.HeadsUpOffset.LockedBy,
 		deletionWarning: values.DeletionWarningOffset.LockedBy,
-		choices:         d.Lifetime.AllowedDays,
+		maxLifetime:     d.Lifetime.MaxDays,
 	}
 	v = append(v, checkValues(e, []TenantPolicy{policy}, ctx)...)
-	if values.Lifetime.LockedBy != LockedByOrganization && !notOffered(e.LifetimeDays) && !slices.Contains(d.Lifetime.AllowedDays, e.LifetimeDays) {
-		v = append(v, Violation{f.lifetime, RuleLifetimeNotAllowed, fmt.Sprintf(
-			"The Organization defaults don't allow a Lifetime of %d days. Choose %s.", e.LifetimeDays, daysList(d.Lifetime.AllowedDays, "or"))})
+	if values.Lifetime.LockedBy != LockedByOrganization {
+		v = append(v, checkAllowed(e.LifetimeDays, d)...)
 	}
 	if len(v) > 0 {
 		return Effective{}, v
 	}
 	return e, nil
+}
+
+// checkAllowed checks a Lifetime set below the Organization, which doesn't
+// Lock its own, against the longest it allows. One out of range breaks
+// RuleLifetimeRange instead.
+func checkAllowed(lifetime int, d Defaults) Violations {
+	if !inLifetimeRange(lifetime) || lifetime <= d.Lifetime.MaxDays {
+		return nil
+	}
+	return Violations{{overrideFields.lifetime, RuleLifetimeNotAllowed, fmt.Sprintf(
+		"The Organization defaults don't allow a Lifetime of %d days. Choose %d days or less.", lifetime, d.Lifetime.MaxDays)}}
 }
 
 func (d Defaults) effective() Effective {
@@ -464,32 +449,35 @@ func fixes(fs ...fix) string {
 // checkValues checks the rules that hold for any set of values, whether
 // Organization defaults or a Rotation binding's effective values, against
 // each policy. Each rule is checked on its own, so one bad value can break
-// more than one rule.
+// more than one rule, but nothing is compared with a Lifetime out of range.
 func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violations {
 	var v Violations
 	f := c.fields
 	lifetime, threshold, headsUp, deletion := e.LifetimeDays, e.RotationThresholdDays, e.HeadsUpOffsetDays, e.DeletionWarningOffsetDays
-	choose := fix{c.lifetime, "choose " + daysList(c.choices, "or")}
 
-	switch {
-	case lifetime > MaxLifetimeDays:
-		v = append(v, Violation{f.lifetime, RuleLifetimeMax,
-			fmt.Sprintf("A Lifetime can't be longer than %d days (24 months). %s", MaxLifetimeDays, fixes(choose))})
-	case notOffered(lifetime):
-		v = append(v, Violation{f.lifetime, RuleLifetimeNotOffered,
-			fmt.Sprintf("%d days isn't a Lifetime Lookout offers. %s", lifetime, fixes(choose))})
+	validLifetime := inLifetimeRange(lifetime)
+	if !validLifetime {
+		choose := fmt.Sprintf("choose %d days or less", c.maxLifetime)
+		if lifetime < MinLifetimeDays {
+			choose = fmt.Sprintf("choose %d days or more", MinLifetimeDays)
+		}
+		v = append(v, Violation{f.lifetime, RuleLifetimeRange,
+			fmt.Sprintf("A Lifetime must be %d to %d days. %s", MinLifetimeDays, MaxLifetimeDays, fixes(fix{c.lifetime, choose}))})
 	}
-	// The strictest limit of all the policies, so that a fix suggested for
-	// one policy doesn't break another.
-	limit := strictest(policies)
+	// The longest Lifetime that would do, within the strictest of all the
+	// policies, so that a fix suggested for one policy doesn't break another.
+	longest := c.maxLifetime
+	if limit := strictest(policies); limit != nil {
+		longest = min(longest, *limit)
+	}
 	for _, p := range policies {
 		if l := p.MaxPasswordLifetimeDays; l == nil || lifetime <= *l {
 			continue
 		}
 		v = append(v, Violation{f.lifetime, RuleLifetimePolicyCap, fmt.Sprintf(
 			"%s, so a Lifetime of %d days would be refused. %s", p.limits(), lifetime, fixes(
-				// Only if some Lifetime on offer meets every policy.
-				lifetimeFix(c.lifetime, !slices.ContainsFunc(c.choices, func(d int) bool { return d <= *limit }), fmt.Sprintf("choose a Lifetime of %d days or less", *limit)),
+				// Only if some Lifetime meets every policy.
+				lifetimeFix(c.lifetime, longest < MinLifetimeDays, fmt.Sprintf("choose a Lifetime of %d days or less", longest)),
 				fix{LockedByNobody, "ask an Entra admin to relax the policy"}))})
 	}
 
@@ -506,15 +494,12 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 		}
 	}
 
-	// A longer Lifetime is a fix only if one on offer, within every
-	// policy, is longer than days.
+	// A longer Lifetime is a fix only if one that would do is longer than
+	// days.
 	longerLifetime := func(days int) fix {
-		longer := slices.ContainsFunc(c.choices, func(d int) bool {
-			return d > days && (limit == nil || d <= *limit)
-		})
-		return lifetimeFix(c.lifetime, !longer, "choose a longer Lifetime")
+		return lifetimeFix(c.lifetime, longest < MinLifetimeDays || longest <= days, "choose a longer Lifetime")
 	}
-	if threshold >= lifetime {
+	if validLifetime && threshold >= lifetime {
 		v = append(v, Violation{f.threshold, RuleThresholdBelowLifetime, fmt.Sprintf(
 			"The rotation must come after the client secret is created: fewer than %d days before expiry, its Lifetime. %s",
 			lifetime, fixes(fix{c.threshold, "rotate later"}, longerLifetime(threshold)))})
@@ -524,7 +509,7 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 			"The Heads-up email must go out before the rotation: more than %s before expiry. %s",
 			inDays(threshold), fixes(fix{c.headsUp, "send the Heads-up email earlier"}, fix{c.threshold, "rotate later"}))})
 	}
-	if headsUp >= lifetime {
+	if validLifetime && headsUp >= lifetime {
 		v = append(v, Violation{f.headsUp, RuleHeadsUpBelowLifetime, fmt.Sprintf(
 			"The Heads-up email must go out after the client secret is created: fewer than %d days before expiry, its Lifetime. %s",
 			lifetime, fixes(fix{c.headsUp, "send the Heads-up email later"}, longerLifetime(headsUp)))})
@@ -538,8 +523,8 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 }
 
 // lifetimeFix is a fix that changes the Lifetime: Locked by whoever Locks
-// it, and otherwise open unless unavailable, when no Lifetime on offer
-// would do and nobody can fix it that way.
+// it, and otherwise open unless unavailable, when no Lifetime allowed would
+// do and nobody can fix it that way.
 func lifetimeFix(locked LockedBy, unavailable bool, text string) fix {
 	if locked == LockedByNobody && unavailable {
 		return fix{LockedByOrganization, text}
@@ -547,7 +532,7 @@ func lifetimeFix(locked LockedBy, unavailable bool, text string) fix {
 	return fix{locked, text}
 }
 
-func notOffered(days int) bool { return !slices.Contains(Lifetimes, days) }
+func inLifetimeRange(days int) bool { return days >= MinLifetimeDays && days <= MaxLifetimeDays }
 
 func hasDuplicate(xs []int) bool {
 	seen := make(map[int]bool, len(xs))
@@ -571,19 +556,4 @@ func inDays(days int) string {
 		return "1 day"
 	}
 	return strconv.Itoa(days) + " days"
-}
-
-// daysList writes days as "90, 180 or 365 days".
-func daysList(days []int, conj string) string {
-	s := make([]string, len(days))
-	for i, d := range days {
-		s[i] = strconv.Itoa(d)
-	}
-	switch len(s) {
-	case 0:
-		return "no days"
-	case 1:
-		return s[0] + " days"
-	}
-	return strings.Join(s[:len(s)-1], ", ") + " " + conj + " " + s[len(s)-1] + " days"
 }

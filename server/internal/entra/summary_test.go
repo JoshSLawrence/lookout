@@ -527,10 +527,10 @@ func generateOrganizations(s *summarySeed, d *dice, now, until time.Time) []gene
 			s.keyVaultConnection(o.id, clientID(), d.maybe())
 		}
 		if d.in(2) {
-			s.add(`INSERT INTO organization_defaults (organization_id, lifetime_days, lifetime_locked, allowed_lifetime_days,
+			s.add(`INSERT INTO organization_defaults (organization_id, lifetime_days, lifetime_locked, max_lifetime_days,
 					rotation_threshold_days, rotation_threshold_locked, heads_up_offset_days, heads_up_offset_locked,
 					deletion_warning_offset_days, deletion_warning_offset_locked, unmanaged_expiry_warning_offset_days)
-				VALUES ($1, 90, false, '{90}', $2, $3, 7, false, 7, false, '{30}')`, o.id, 1+d.roll(90), d.in(2))
+				VALUES ($1, 90, false, 90, $2, $3, 7, false, 7, false, '{30}')`, o.id, 1+d.roll(90), d.in(2))
 		}
 		for range d.roll(25) {
 			tenant := pick(d, tenants...)

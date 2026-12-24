@@ -77,10 +77,10 @@ for (const theme of ["light", "dark"] as const) {
     await test.step("Defaults", async () => {
       await orgTab(page, "Defaults").click();
       const defaults = page.getByRole("form", { name: "Organization defaults" });
-      await expect(defaults.getByRole("textbox", { name: "Rotation" })).toHaveValue("30");
+      await expect(defaults.getByRole("textbox", { name: /^Rotation/ })).toHaveValue("30");
       expect(await pageAxeViolations(page)).toEqual([]);
       // An error and a change waiting to be saved, with the save bar saying so.
-      await page.getByRole("textbox", { name: "Rotation" }).fill("abc");
+      await page.getByRole("textbox", { name: /^Rotation/ }).fill("abc");
       await expect(page.getByText("Enter a whole number of days.")).toBeVisible();
       await defaults.getByRole("button", { name: "Save" }).click();
       await expect(
