@@ -15,8 +15,10 @@ Kubernetes, master key rotation, upgrades and backups.
 
 ## Status
 
-Lookout is pre-release. v0.1.0 isn't tagged yet, so no container images are
-published: build them from source, as the [quick start](#quick-start) does.
+Lookout is young. Until 1.0, a [release](https://github.com/JoshSLawrence/lookout-v3/releases)
+can change settings or the API, so read its notes before you upgrade. Each
+release publishes the container images `ghcr.io/joshslawrence/lookout-server`
+and `ghcr.io/joshslawrence/lookout-web`, for amd64 and arm64.
 To contribute, read [`CONTRIBUTING.md`](CONTRIBUTING.md); to report a
 vulnerability, follow [`SECURITY.md`](SECURITY.md).
 

@@ -12,4 +12,4 @@ You'll get a reply within 7 days. Please give us time to release a fix before yo
 
 ## Supported versions
 
-Lookout is pre-release; fixes go into the next release.
+Only the latest release. Fixes go into the next one.
