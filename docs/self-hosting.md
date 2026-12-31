@@ -669,8 +669,8 @@ POSTGRES_PASSWORD=<random password>
 POSTGRES_OWNER_PASSWORD=<another random password>
 POSTGRES_APP_PASSWORD=<another random password>
 # The image tag to build or pull. Use the release you deploy.
-LOOKOUT_IMAGE_TAG=1.0.0
-LOOKOUT_VERSION=1.0.0
+LOOKOUT_IMAGE_TAG=0.1.0
+LOOKOUT_VERSION=0.1.0
 ```
 
 Then `compose.production.yaml`:
@@ -748,8 +748,18 @@ Notes:
 - **Prebuilt images.** `compose.yaml` builds both images from your checkout,
   so check out the release tag you deploy. To pull the published
   `ghcr.io/joshslawrence/lookout-server` and `lookout-web` images instead, add
-  `build: !reset null` and `pull_policy: missing` to `migrate`, `api`, `worker`
-  and `web` in the override.
+  these two lines to each of `migrate`, `api`, `worker` and `web` in the
+  override. Write them out in each: Compose ignores a `!reset` that a YAML
+  anchor brings in.
+
+  ```yaml
+    build: !reset null
+    pull_policy: missing
+  ```
+
+  Still check out the release's tag, as `compose.yaml` can change with it. To
+  upgrade, check out the new one, set `LOOKOUT_IMAGE_TAG` to it, and run
+  `docker compose pull` before `up`.
 
 ## Running on Kubernetes
 
@@ -826,8 +836,8 @@ secrets:
   signinClientSecret: { name: lookout, key: signin-client-secret }
 image:
   # Pin the images you deploy. The tag defaults to the chart's appVersion.
-  server: { tag: 1.0.0 }
-  web: { tag: 1.0.0 }
+  server: { tag: 0.1.0 }
+  web: { tag: 0.1.0 }
 ingress:
   enabled: true
   className: nginx
