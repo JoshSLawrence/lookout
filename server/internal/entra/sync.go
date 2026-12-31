@@ -18,10 +18,10 @@ import (
 	"github.com/riverqueue/river"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/audit"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
 )
 
 // Sync schedule.

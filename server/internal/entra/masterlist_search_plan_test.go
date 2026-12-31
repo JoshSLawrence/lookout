@@ -9,10 +9,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout/server/internal/entra"
+	"github.com/JoshSLawrence/lookout/server/internal/search"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // searchPlanNode is a node of a plan as it ran, from EXPLAIN (ANALYZE,

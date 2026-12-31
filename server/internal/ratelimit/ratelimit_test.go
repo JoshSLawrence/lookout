@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
+	"github.com/JoshSLawrence/lookout/server/internal/ratelimit"
 )
 
 var start = time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)

@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/bindings"
 )
 
 // interruptedOrg is a binding that has rotated, then had a rotation die

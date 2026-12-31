@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
 )
 
 // An Entra connection's health has three parts. Its syncs and, while vaults are

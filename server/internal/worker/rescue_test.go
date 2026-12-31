@@ -9,7 +9,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
+	"github.com/JoshSLawrence/lookout/server/internal/vaulthealth"
 )
 
 // TestCrashedWorkersChecksAreRescued covers a worker that died while it

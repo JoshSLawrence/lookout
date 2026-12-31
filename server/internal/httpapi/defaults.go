@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/rotationpolicy"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // GetOrganizationDefaults implements GET /api/v1/orgs/{orgSlug}/defaults.

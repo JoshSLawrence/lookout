@@ -15,7 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
 )
 
 // Scopes are the only scopes Lookout requests: the sign-in app registration

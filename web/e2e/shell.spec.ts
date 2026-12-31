@@ -369,7 +369,7 @@ for (const colorScheme of ["light", "dark"] as const) {
           await expect(menu).toBeVisible();
           await expect(menu.getByRole("menuitem", { name: /^Report a bug/ })).toHaveAttribute(
             "href",
-            `https://github.com/JoshSLawrence/lookout-v3/issues/new?template=bug_report.yml&version=${encodeURIComponent(version)}`,
+            `https://github.com/JoshSLawrence/lookout/issues/new?template=bug_report.yml&version=${encodeURIComponent(version)}`,
           );
           expect(await scrollWidth(page)).toBe(width);
           expect(await partAxeViolations(page, '[role="menu"]')).toEqual([]);

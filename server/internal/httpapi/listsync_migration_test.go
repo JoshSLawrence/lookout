@@ -8,8 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/audit"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
 )
 
 // TestListSyncIntervalMigration rolls migration 00056 back and applies it

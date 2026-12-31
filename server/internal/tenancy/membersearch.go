@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
+	"github.com/JoshSLawrence/lookout/server/internal/search"
 )
 
 // Member search (lists-at-scale.md §5.2, §6.5): the picker every form uses

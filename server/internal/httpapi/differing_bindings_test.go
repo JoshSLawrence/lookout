@@ -12,9 +12,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/rotationpolicy"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // schedule5 is a Rotation schedule's five values, in its order: Lifetime,

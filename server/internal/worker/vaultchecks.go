@@ -10,9 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
+	"github.com/JoshSLawrence/lookout/server/internal/keyvaults"
+	"github.com/JoshSLawrence/lookout/server/internal/kvconn"
+	"github.com/JoshSLawrence/lookout/server/internal/vaulthealth"
 )
 
 // VaultCheckTimeout bounds the job of one health check, whose calls are each

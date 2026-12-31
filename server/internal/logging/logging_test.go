@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
 )
 
 const value = "s3cr3t-value"

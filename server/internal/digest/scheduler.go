@@ -12,8 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
 )
 
 // Interval is how often the worker runs the Scheduler, so a digest goes out

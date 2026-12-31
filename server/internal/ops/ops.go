@@ -13,7 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/version"
+	"github.com/JoshSLawrence/lookout/server/internal/version"
 )
 
 // ReadyFunc reports whether the process can serve traffic.

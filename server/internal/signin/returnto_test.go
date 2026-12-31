@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout/server/internal/signin"
 )
 
 func TestReturnToAcceptsPagesOfTheWebApp(t *testing.T) {

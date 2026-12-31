@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/clientip"
+	"github.com/JoshSLawrence/lookout/server/internal/httpapi"
 )
 
 // browserAccept is the Accept header a browser sends when it navigates.

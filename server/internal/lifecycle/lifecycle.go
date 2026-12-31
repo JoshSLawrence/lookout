@@ -70,9 +70,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/rotationpolicy"
 )
 
 const (

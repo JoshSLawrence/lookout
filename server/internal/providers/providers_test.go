@@ -6,11 +6,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
+	"github.com/JoshSLawrence/lookout/server/internal/auth"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/providers"
 )
 
 func TestFakeModeSelectsFakes(t *testing.T) {

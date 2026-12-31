@@ -1,4 +1,4 @@
-module github.com/JoshSLawrence/lookout-v3/server
+module github.com/JoshSLawrence/lookout/server
 
 go 1.27.5
 

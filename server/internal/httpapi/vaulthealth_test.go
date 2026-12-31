@@ -13,15 +13,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout/server/internal/kvconn"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/selfrotation"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/vaulthealth"
 )
 
 // Health checks of Registered vaults and Key Vault connections: what the worker

@@ -2,7 +2,7 @@
 // page. This module imports nothing, so nothing about this deployment, its
 // Organizations or the open page can find its way into them.
 
-const repo = "https://github.com/JoshSLawrence/lookout-v3";
+const repo = "https://github.com/JoshSLawrence/lookout";
 
 export const projectLinks = {
   docs: `${repo}/tree/main/docs`,

@@ -7,7 +7,7 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout/server/internal/entra"
 )
 
 // DropDeletedInterval is how often the worker drops app registrations

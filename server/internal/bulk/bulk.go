@@ -51,13 +51,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/audit"
+	"github.com/JoshSLawrence/lookout/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout/server/internal/claims"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/entra"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // Action is what a bulk action does, named for its list.

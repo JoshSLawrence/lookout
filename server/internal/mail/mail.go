@@ -14,9 +14,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
 )
 
 // Connection is what a Mailer needs from a Mail connection to send as its

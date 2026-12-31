@@ -17,17 +17,17 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/riverqueue/river/rivertest"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/entra"
+	"github.com/JoshSLawrence/lookout/server/internal/kvconn"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout/server/internal/reseal"
+	"github.com/JoshSLawrence/lookout/server/internal/selfrotation"
 )
 
 // The previous client secret a self-rotation leaves, which Lookout falls back

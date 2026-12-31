@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
 )
 
 // maxLifetimeMigration is the migration that replaces the list of Lifetimes

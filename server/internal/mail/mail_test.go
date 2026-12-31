@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
-	lmail "github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
+	lmail "github.com/JoshSLawrence/lookout/server/internal/mail"
 )
 
 // canary stands in for a client secret; it must never appear in errors or

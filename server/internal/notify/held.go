@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
 )
 
 // A bulk action must not turn into a hundred emails (bulk-actions.md §8.7).

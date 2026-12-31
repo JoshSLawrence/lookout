@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/mail"
 )
 
 // TestDigestTemplates renders a Team digest and an Organization digest:

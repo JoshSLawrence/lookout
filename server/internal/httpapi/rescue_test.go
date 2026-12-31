@@ -13,8 +13,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/riverqueue/river"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
+	"github.com/JoshSLawrence/lookout/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout/server/internal/worker"
 )
 
 // How long River's maintenance takes to run a job again that it rescued, at

@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/azure/graphtest"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
 )
 
 // bearerEchoServer is Entra's token endpoint, which issues token, and a vault and

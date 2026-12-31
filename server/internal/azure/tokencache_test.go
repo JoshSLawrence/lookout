@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
+	"github.com/JoshSLawrence/lookout/server/internal/azure/graphtest"
 )
 
 // testClock is a clock that stands still until tests move it on.

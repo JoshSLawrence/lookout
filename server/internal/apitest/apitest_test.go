@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
+	"github.com/JoshSLawrence/lookout/server/internal/apitest"
 )
 
 // recorder is an apitest.TB that collects failures instead of failing.

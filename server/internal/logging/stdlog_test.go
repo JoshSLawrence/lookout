@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
 )
 
 // What net/http quotes is dropped, and nothing else.

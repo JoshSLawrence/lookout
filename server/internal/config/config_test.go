@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
 )
 
 func env(vars map[string]string) func(string) string {

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
 )
 
 // teamKinds are the kinds a Team's members get (Event.TeamMembersOf), and

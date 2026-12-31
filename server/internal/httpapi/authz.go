@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/session"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // The authorization layer. Every route under OrgPrefix is scoped to the

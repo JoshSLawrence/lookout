@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
 )
 
 // optOut records that account opted out of group for team.

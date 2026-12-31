@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout/server/internal/audit"
 )
 
 // TestWithoutKeys covers what's left out of an entry's details for a reader

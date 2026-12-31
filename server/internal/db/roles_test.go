@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout/server/internal/db"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbtest"
 )
 
 // insufficientPrivilege is Postgres's SQLSTATE for a missing privilege,

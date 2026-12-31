@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/ratelimit"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // Member search returns at most 20 members at a time, but a member who

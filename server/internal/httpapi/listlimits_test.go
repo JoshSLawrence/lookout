@@ -8,12 +8,12 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/subscriptions"
+	"github.com/JoshSLawrence/lookout/server/internal/apitest"
+	"github.com/JoshSLawrence/lookout/server/internal/audit"
+	"github.com/JoshSLawrence/lookout/server/internal/bulk"
+	"github.com/JoshSLawrence/lookout/server/internal/claims"
+	"github.com/JoshSLawrence/lookout/server/internal/extraaddress"
+	"github.com/JoshSLawrence/lookout/server/internal/subscriptions"
 )
 
 // The guard on lists (lists-at-scale.md §7, §9, slice 9): no endpoint

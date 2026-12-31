@@ -3,7 +3,7 @@ package entra
 import (
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
 )
 
 // Management is an app registration's management status (GLOSSARY): how

@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/optout"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/extraaddress"
+	"github.com/JoshSLawrence/lookout/server/internal/optout"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // The Team email handlers: Opt-outs. authorize lets any Organization member

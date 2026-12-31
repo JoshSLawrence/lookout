@@ -15,7 +15,7 @@ Kubernetes, master key rotation, upgrades and backups.
 
 ## Status
 
-Lookout is young. Until 1.0, a [release](https://github.com/JoshSLawrence/lookout-v3/releases)
+Lookout is young. Until 1.0, a [release](https://github.com/JoshSLawrence/lookout/releases)
 can change settings or the API, so read its notes before you upgrade. Each
 release publishes the container images `ghcr.io/joshslawrence/lookout-server`
 and `ghcr.io/joshslawrence/lookout-web`, for amd64 and arm64.
@@ -27,8 +27,8 @@ vulnerability, follow [`SECURITY.md`](SECURITY.md).
 You need [mise](https://mise.jdx.dev/getting-started.html) and Docker.
 
 ```sh
-git clone --filter=blob:none https://github.com/JoshSLawrence/lookout-v3.git
-cd lookout-v3
+git clone --filter=blob:none https://github.com/JoshSLawrence/lookout.git
+cd lookout
 mise trust              # once per clone: lets mise run this repo's tasks
 mise install            # installs the pinned Go, Node, pnpm and tooling
 mise run setup          # installs dependencies, pre-commit hooks and .env

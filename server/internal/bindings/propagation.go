@@ -12,13 +12,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/entra"
+	"github.com/JoshSLawrence/lookout/server/internal/orphans"
+	"github.com/JoshSLawrence/lookout/server/internal/rescue"
+	"github.com/JoshSLawrence/lookout/server/internal/vaultcreds"
 )
 
 // The propagation wait (ADR-0002). Entra accepts a new client secret at some

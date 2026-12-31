@@ -10,12 +10,12 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/auth"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/session"
+	"github.com/JoshSLawrence/lookout/server/internal/signin"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // signInPagePath is the web app's sign-in page, which explains each

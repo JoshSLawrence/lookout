@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
-	lmail "github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/azure/graphtest"
+	lmail "github.com/JoshSLawrence/lookout/server/internal/mail"
 )
 
 // bearerEchoGraph is Entra's token endpoint, which issues token, and sendMail,

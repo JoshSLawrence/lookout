@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/paralleltest"
+	"github.com/JoshSLawrence/lookout/server/internal/paralleltest"
 )
 
 // serialTests run one at a time, before the parallel ones.

@@ -8,7 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
 )
 
 // answering is Entra's answers to token requests, one after the other, the last

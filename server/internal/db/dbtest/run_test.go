@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
+	"github.com/JoshSLawrence/lookout/server/internal/db"
 )
 
 func TestMain(m *testing.M) { Main(m) }

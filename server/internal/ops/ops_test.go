@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
+	"github.com/JoshSLawrence/lookout/server/internal/ops"
 )
 
 func serve(t *testing.T, ready ops.ReadyFunc) *httptest.Server {

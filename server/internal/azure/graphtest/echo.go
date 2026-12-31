@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
 )
 
 // EchoAnswer is how a token endpoint, or a proxy before it, answers a token

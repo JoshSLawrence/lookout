@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
+	"github.com/JoshSLawrence/lookout/server/internal/claims"
+	"github.com/JoshSLawrence/lookout/server/internal/ratelimit"
 )
 
 // The phrase is the verb, the count and the noun, and matching it forgives

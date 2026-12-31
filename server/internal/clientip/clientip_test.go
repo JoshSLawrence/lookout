@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
+	"github.com/JoshSLawrence/lookout/server/internal/clientip"
 )
 
 func TestResolve(t *testing.T) {

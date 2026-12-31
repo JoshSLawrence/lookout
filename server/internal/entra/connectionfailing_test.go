@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
 )
 
 // A re-read stops at the first app registration that fails because of the

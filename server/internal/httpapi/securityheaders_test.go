@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout/server/internal/session"
 )
 
 // wantAPISecurityHeaders are the headers every API response carries.

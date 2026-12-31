@@ -15,7 +15,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
+	"github.com/JoshSLawrence/lookout/server/internal/ops"
 )
 
 // repo is the repository, from this package.

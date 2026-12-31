@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath \
-      -ldflags "-s -w -X github.com/JoshSLawrence/lookout-v3/server/internal/version.Version=${VERSION}" \
+      -ldflags "-s -w -X github.com/JoshSLawrence/lookout/server/internal/version.Version=${VERSION}" \
       -o /out/lookout ./cmd/lookout
 # The licences of every package the binary links, for the same target, so
 # the notices always match the binary they ship with.
