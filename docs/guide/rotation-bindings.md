@@ -28,9 +28,9 @@ On the app registration's page, choose **Create a Rotation binding**, then:
 1. **The client secret.** Start from an existing one, which the new one
    supersedes, or from a new one, which leaves the others as they are.
 2. **The Key Vault and the Key Vault secret's name.** Lookout checks it can reach
-   the vault before saving. It refuses a Key Vault secret that holds another app
-   registration's client secret, and asks you to confirm overwriting one it didn't
-   write.
+   the vault before saving. It refuses a Key Vault secret tagged as another app
+   registration's, and asks you to confirm overwriting one with no such tag. Check
+   what uses it before you do: Lookout can't tell.
 3. **The schedule**, which starts from the defaults.
 
 Lookout then rotates at once
@@ -67,6 +67,7 @@ changes a binding that exists
 - The Organization sets the **longest Lifetime** a Team or binding may choose.
 - To move existing bindings to the current defaults, an Organization admin opens
   **Defaults**, chooses **Review them**, and updates as many as they like at once.
+  A Team owner does the same for their Team, from the Team's **Defaults** tab.
 - A Team can also have a default Key Vault, where its new bindings start.
 
 ## What a rotation does
@@ -76,7 +77,8 @@ changes a binding that exists
    ([ADR-0002](../adr/0002-client-secret-values-only-in-memory.md)).
 2. If the Key Vault secret has a version already, it waits about 12 minutes, as
    Entra takes a while to accept a new client secret everywhere. **Write now**
-   skips the wait.
+   skips the wait, and Lookout skips it itself if the current client secret is
+   gone, has expired or is about to.
 3. It writes the value to the Key Vault secret, expiring with the client secret and
    tagged with the app, tenant and key IDs.
 4. The previous client secret is superseded: it works until it expires, and is
@@ -96,9 +98,9 @@ has the details, and the exceptions.
 
 | State | What it means | What to do |
 | --- | --- | --- |
-| **Failing** | Five rotations failed in a row, one failed within 3 days of the current client secret's expiry, or something else wrote the Key Vault secret. The current client secret, if there is one, still works, and Lookout keeps trying | Fix what the binding's page says is wrong, then force a rotation |
+| **Failing** | Five rotations failed in a row, one failed within 3 days of the current client secret's expiry, or something else wrote the Key Vault secret. The current client secret, if there is one, works until it expires, and Lookout keeps trying | Check when it expires, as applications can't sign in after that. Fix what the binding's page says is wrong, then force a rotation |
 | **Broken** | The current client secret no longer exists in Entra: something outside Lookout removed it | Repair it from the binding's page |
-| **Paused** | The app registration was deleted in Entra | Restore it in Entra, and the binding resumes |
+| **Paused** | The app registration was deleted in Entra | Restore it in Entra within 30 days of its deletion, and the binding resumes. After that, Lookout drops the binding |
 
 An **orphaned client secret** is one Lookout created but no longer has the value
 of. Lookout deletes it, or only reports it, as the Organization's **Orphan
@@ -114,3 +116,11 @@ the binding's client secrets become unmanaged, so Lookout no longer rotates them
 Lookout also rotates the client secrets of its own Entra, Mail and Key Vault
 connections. This **self-rotation** is on unless an Organization admin turns it
 off. The new value goes into Lookout's own encrypted store, not a Key Vault.
+
+It works only where Lookout may write to the connection's own app registration:
+that app registration's Entra tenant must be registered in the same Organization,
+with a [write mode](../setup/entra-connection.md#2-choose-a-write-mode) that allows
+it. With Owned-only, the Entra connection must also
+[be one of its owners](../setup/entra-connection.md#3-make-the-connection-an-owner-of-its-own-app-registration).
+The connection's page says what's stopping it. Until that's fixed, replace the
+client secret yourself before it expires.

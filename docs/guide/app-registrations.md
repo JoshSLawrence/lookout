@@ -10,8 +10,9 @@ Entra tenants, to every member of the Organization.
 
 Search, filter and sort it to find, say, those with an unmanaged client secret
 that expires within 30 days. The filters are in the page's address, so you can
-share a filtered list. **Subscribe to this filter** emails you about what's in it
-([Subscriptions](notifications.md#subscriptions)).
+share a filtered list. **Subscribe to this filter** starts a
+[Subscription](notifications.md#subscriptions) from the filters that one can
+follow, and says which it can't.
 
 The **Overview** counts what needs attention, and each count opens the list
 behind it.
@@ -25,7 +26,7 @@ behind it.
 
 Lookout keeps a copy of each Entra tenant's app registrations, client secrets and
 certificates in its own database. The copy never holds a client secret's value,
-as Entra doesn't show it. Lookout asks Entra for changes every 60 seconds, and
+as Entra doesn't show it. Lookout asks Entra for changes every 60 seconds by default, and
 reads everything again each night
 ([ADR-0001](../adr/0001-postgres-mirror-of-entra.md)). Azure AD B2C tenants
 [sync differently](../setup/entra-connection.md#azure-ad-b2c-tenants).
@@ -57,7 +58,8 @@ to that Team alone until it's released or transferred.
 The **Requests** page lists the requests you can decide, those you sent and those
 already decided.
 
-**Releasing** it ends the claim, and deletes its Rotation bindings. Nothing
+**Releasing** it ends the claim, deletes its Rotation bindings and ends its
+exemptions. Nothing
 changes in Entra or Key Vault: the client secrets they managed stay, unmanaged.
 
 ## Transferring
@@ -72,7 +74,7 @@ Transfer request.
 
 | Management | What it means |
 | --- | --- |
-| **Managed** | A Team has claimed it, and it has no unmanaged client secret that still works |
+| **Managed** | A Team has claimed it, it has no unmanaged client secret that still works, and it isn't Exempt |
 | **Partially managed** | A Team has claimed it, but at least one client secret that still works has no Rotation binding and no exemption |
 | **Exempt** | A Team has claimed it, and decided that Lookout manages nothing on it |
 | **Unmanaged** | No Team has claimed it |
@@ -88,6 +90,6 @@ warns before an exempt client secret expires, unless the exemption turns that of
 An **Expired client secret** that nothing manages can be cleaned up from Lookout
 once a Team has claimed its app registration: by a Team owner or an Organization
 admin, where the Entra tenant's write mode allows, and on many app registrations
-at once.
+at once. Exempt ones are left alone, as is any that expired less than 5 minutes ago.
 
 Next: [rotate its client secrets](rotation-bindings.md).

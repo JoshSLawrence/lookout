@@ -174,6 +174,11 @@ off), and Lookout says **"vault firewall/public access blocks Lookout"**.
 
 ## 5. Register the vault and share it
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/key-vaults-dark.webp">
+  <img src="../images/key-vaults-light.webp" alt="The Key Vaults page: the Registered vaults, and how Lookout reaches each one.">
+</picture>
+
 Registering a vault says once how Lookout reaches it, and which Teams may
 bind to it. Only Organization admins can, under **Administration › Key
 Vaults**:

@@ -25,6 +25,9 @@ Replace them with your own.
 
 **The rest of the guide**
 
+If a message from Lookout sent you here for a section that isn't on this page,
+it's on one of these.
+
 | Page | Read it to |
 | --- | --- |
 | [Running with Docker Compose](self-hosting/docker-compose.md) | Run Lookout on one host |
@@ -40,7 +43,9 @@ Replace them with your own.
 
 Lookout ships as two images. `lookout-server` holds one Go binary that runs
 as one of three commands, chosen by the container's argument. `lookout-web`
-is nginx serving the React app.
+is nginx serving the React app. Each release publishes both, as
+`ghcr.io/joshslawrence/lookout-server` and `ghcr.io/joshslawrence/lookout-web`, for
+amd64 and arm64.
 
 | Container | Image and command                | What it does                                                                                                                                                                         | Port                               |
 | --------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |

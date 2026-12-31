@@ -19,7 +19,8 @@ docker compose up
 The first start builds the images. Then open:
 
 - <http://localhost:8080>, Lookout;
-- <http://localhost:8025>, Mailpit, which catches the email Lookout sends.
+- <http://localhost:8025>, Mailpit, which catches the email Lookout sends, once
+  you've [set up a Mail connection](#try-more).
 
 ## Take a tour
 
@@ -49,17 +50,23 @@ The first start builds the images. Then open:
 
 ## Try more
 
+- **Email.** Open **Email** and enter a Mail connection. Any tenant ID and client
+  ID in the form of a GUID will do, such as the two above, with any mailbox
+  address, such as `lookout@contoso.example`, and any client secret. From then on,
+  Lookout's email arrives in [Mailpit](http://localhost:8025).
 - **Other people.** Open <http://localhost:8080/api/v1/auth/login> to pick
   another identity: a Platform operator, someone whose Entra tenant isn't
   registered, two people from another Entra tenant to invite
   (`dana@fabrikam.example` and `robin@fabrikam.example`), someone whose email
   claim copies Dana's address but whose UPN doesn't, and a personal Microsoft
-  account.
+  account. Someone you invite can accept on their Account page, with or without
+  the email.
 - **More Entra tenants.** [Fake mode](setup/entra-connection.md#fake-mode) lists
   the others, with different write modes.
-- **Vaults that fail.** Vaults named `lookout-fake-unreachable`,
+- **Vaults that fail.** The name in the vault URI decides:
+  `https://lookout-fake-unreachable.vault.azure.net/` can't be reached, and
   `lookout-fake-firewall`, `lookout-fake-forbidden` and
-  `lookout-fake-write-fails` fail as their names say. A Key Vault connection
+  `lookout-fake-write-fails` fail as their names say too. A Key Vault connection
   gets a token with any client secret but `lookout-fake-rejected-secret`.
 - **A large Organization.** The
   [scale demo](../CONTRIBUTING.md#see-the-ui-at-scale) has thousands of app
@@ -67,7 +74,11 @@ The first start builds the images. Then open:
 
 ## Stop it
 
-`docker compose down` keeps your data; `docker compose down --volumes` deletes
-it.
+`docker compose down` keeps Lookout's database; `docker compose down --volumes`
+deletes it. The fake Entra and Key Vault are only in memory, so they start over
+whenever the containers restart, and no longer match what Lookout rotated before.
 
-Ready to run it for real? Follow [Self-hosting Lookout](self-hosting.md).
+Ready to run it for real? Delete the sample data first, with
+`docker compose down --volumes`: its database has the sample passwords and master
+key, so a real deployment can't start on it. Then follow
+[Self-hosting Lookout](self-hosting.md).

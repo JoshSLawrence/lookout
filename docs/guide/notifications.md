@@ -10,7 +10,8 @@ sends from its own mailbox, once an Organization admin has
 </picture>
 
 The **Notifications** page gathers everything Lookout emails *you* about the
-Organization: your Organization digest, your Teams' email and your Subscriptions.
+Organization: your Organization digest, your Teams' email, your Subscriptions and,
+if you're an Organization admin, Organization admin email.
 
 ## What Lookout emails about
 
@@ -33,8 +34,8 @@ more than a day before it first saw the client secret.
   Routine updates or Needs attention, on the Notifications page or from the link in
   an email's footer.
 - **Organization admins** also get email about connections, Registered vaults and
-  Rotation bindings with problems, and about Claim requests, and can opt out of
-  each group too.
+  Rotation bindings with problems, connections whose client secret Lookout has
+  rotated, and Claim requests, and can opt out of each group too.
 - **Extra addresses** are mailboxes with no Account, such as a distribution list.
   Add one to a Team, a Rotation binding, the Organization digest or Organization
   admin email. It must be in one of the Organization's **Allowed domains**.
@@ -81,7 +82,9 @@ attention.
 - Changing a digest's schedule or time zone never sends one straight away for a
   time that has already passed. The next goes out at the first send time after the
   change, and covers everything since the last one. A send time that the old and new
-  schedules share still sends its digest, once.
+  schedules share still sends its digest, once. The exception is a change to the
+  Organization's time zone: it always skips a Team digest that's due but not yet
+  sent.
 - A Team digest counts an event for the Team that claimed the app registration when
   it happened.
 

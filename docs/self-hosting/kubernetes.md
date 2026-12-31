@@ -64,7 +64,7 @@ config:
   signinClientId: 00000000-0000-0000-0000-000000000000
   platformOperators: 00000000-0000-0000-0000-000000000000:00000000-0000-0000-0000-000000000000
   # The cluster's pod CIDR, which web reaches api from, plus any proxy in
-  # front of web that isn't in it. See "Client IPs".
+  # front of web that isn't in it. See "Client IPs" in configuration.md.
   trustedProxies: 10.244.0.0/16
 secrets:
   databaseUrl: { name: lookout, key: database-url }
