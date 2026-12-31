@@ -669,8 +669,8 @@ POSTGRES_PASSWORD=<random password>
 POSTGRES_OWNER_PASSWORD=<another random password>
 POSTGRES_APP_PASSWORD=<another random password>
 # The image tag to build or pull. Use the release you deploy.
-LOOKOUT_IMAGE_TAG=0.1.0
-LOOKOUT_VERSION=0.1.0
+LOOKOUT_IMAGE_TAG=0.1.1
+LOOKOUT_VERSION=0.1.1
 ```
 
 Then `compose.production.yaml`:
@@ -762,7 +762,7 @@ Notes:
   change with it:
 
   ```sh
-  version=0.1.0
+  version=0.1.1
   for file in compose.yaml compose/postgres/init-roles.sh; do
     curl -fsSL --create-dirs -o "$file" \
       "https://raw.githubusercontent.com/JoshSLawrence/lookout/v$version/$file"
@@ -848,8 +848,8 @@ secrets:
   signinClientSecret: { name: lookout, key: signin-client-secret }
 image:
   # Pin the images you deploy. The tag defaults to the chart's appVersion.
-  server: { tag: 0.1.0 }
-  web: { tag: 0.1.0 }
+  server: { tag: 0.1.1 }
+  web: { tag: 0.1.1 }
 ingress:
   enabled: true
   className: nginx
