@@ -25,10 +25,16 @@ vulnerability, follow [`SECURITY.md`](SECURITY.md).
 You need [mise](https://mise.jdx.dev/getting-started.html) and Docker.
 
 ```sh
+git clone --filter=blob:none https://github.com/JoshSLawrence/lookout-v3.git
+cd lookout-v3
 mise trust              # once per clone: lets mise run this repo's tasks
 mise install            # installs the pinned Go, Node, pnpm and tooling
 mise run setup          # installs dependencies, pre-commit hooks and .env
 ```
+
+`--filter=blob:none` leaves old versions of files, mostly screenshots, on
+GitHub until a command needs them. That makes the download about a tenth of the
+size.
 
 Then run the stack, in fake mode, for development, either way:
 
