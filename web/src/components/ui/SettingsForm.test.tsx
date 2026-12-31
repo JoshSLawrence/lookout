@@ -1211,6 +1211,18 @@ describe("SettingsForm, in the browser's history", () => {
   });
 });
 
+it("saves when Enter is pressed in a setting", async () => {
+  const { sent, parts } = partsFor();
+  renderSample({ saved, parts });
+  await screen.findByRole("form", { name: "Sample settings" });
+  await change("B", "2");
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => {
+    expect(theBar()).toHaveTextContent("Saved 1 change.");
+  });
+  expect(sent.map((s) => s.part)).toEqual(["b"]);
+});
+
 describe("SettingsForm, giving focus back as a save ends", () => {
   /** A changed, then saved from the bar, its save held until release is called. */
   async function savingA(fails = false) {
@@ -1266,9 +1278,12 @@ describe("SettingsForm's question, giving focus back as it closes", () => {
     const { router } = renderSample({ saved, parts });
     await screen.findByRole("form", { name: "Sample settings" });
     await change("B", "2");
-    // Enter in B saves, and B keeps focus as the save disables it.
-    await userEvent.keyboard("{Enter}");
+    // B, with focus, saves, and the save disables it. It keeps focus only
+    // until the next frame, when the browser, and jsdom, takes it away: so
+    // nothing here waits until the question is on its way.
+    fireEvent.submit(screen.getByRole("form", { name: "Sample settings" }));
     expect(theBar()).toHaveTextContent("Saving 1 change…");
+    expect(input("B")).toBeDisabled();
     expect(input("B")).toHaveFocus();
     act(() => {
       router.history.push("/elsewhere");
