@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/mail"
 )
 
 // leakSweep collects every place a credential could end up while a test

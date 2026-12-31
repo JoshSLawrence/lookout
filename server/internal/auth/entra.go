@@ -16,9 +16,9 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/tokenerr"
 )
 
 const (

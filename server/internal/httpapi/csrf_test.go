@@ -14,9 +14,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout/server/internal/apitest"
+	"github.com/JoshSLawrence/lookout/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout/server/internal/session"
 )
 
 // CSRF protection (httpapi.sessions): every request that isn't GET, HEAD

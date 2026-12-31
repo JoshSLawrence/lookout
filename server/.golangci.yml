@@ -28,4 +28,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/JoshSLawrence/lookout-v3/server
+        - github.com/JoshSLawrence/lookout/server

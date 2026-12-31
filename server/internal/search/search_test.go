@@ -14,8 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout/server/internal/search"
 )
 
 // casesFile is the cases that this package and web/src/search.ts are both

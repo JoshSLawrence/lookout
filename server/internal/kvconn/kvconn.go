@@ -34,16 +34,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
+	"github.com/JoshSLawrence/lookout/server/internal/audit"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/entra"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/ratelimit"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/vaulthealth"
 )
 
 // Errors. The HTTP API turns each into a status and a message saying what

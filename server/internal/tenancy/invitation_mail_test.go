@@ -10,8 +10,8 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // failingMailer records the Invitation email through the real pipeline,

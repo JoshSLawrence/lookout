@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
 )
 
 // FakeKeyVault is an in-memory KeyVault for development and tests. Every

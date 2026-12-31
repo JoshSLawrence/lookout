@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/mail"
 )
 
 // textMaxWidth is the widest a text line may be, but for a line that's

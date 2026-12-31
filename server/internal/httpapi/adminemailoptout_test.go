@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/optout"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/optout"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // Organization admins' Opt-outs of Organization admin email: each admin

@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/httpapi"
 )
 
 // jsonNames are the JSON names of a struct type's fields.

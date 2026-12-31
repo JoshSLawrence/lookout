@@ -3,7 +3,7 @@ package entra_test
 import (
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbtest"
 )
 
 // TestConnectionsHaveTheServersSettings checks that this package's tests

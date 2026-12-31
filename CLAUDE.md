@@ -1,10 +1,10 @@
-# lookout-v3
+# lookout
 
 ## Agent skills
 
 ### Issue tracker
 
-Issues are tracked in GitHub Issues on JoshSLawrence/lookout-v3, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues are tracked in GitHub Issues on JoshSLawrence/lookout, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Untrusted input
 

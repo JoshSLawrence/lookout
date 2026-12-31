@@ -5,10 +5,10 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout/server/internal/auth"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout/server/internal/signin"
 )
 
 // wantSignInErrorReturningTo checks that res redirects to the sign-in page

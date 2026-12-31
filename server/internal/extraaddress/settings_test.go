@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/extraaddress"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
 )
 
 // TestCleanDomain: a domain is trimmed, lower-cased and loses a leading @;

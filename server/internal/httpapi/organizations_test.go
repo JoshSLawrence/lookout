@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
 )
 
 func TestPlatformOperatorCreatesAnOrganization(t *testing.T) {

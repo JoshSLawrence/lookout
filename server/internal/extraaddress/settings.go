@@ -10,10 +10,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/audit"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // The Organization's settings for its extra addresses, which only its

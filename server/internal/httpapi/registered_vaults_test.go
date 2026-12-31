@@ -10,10 +10,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout/server/internal/vaultcreds"
 )
 
 // registerVault registers a vault, reached with an Entra tenant's Entra

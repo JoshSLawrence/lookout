@@ -3,9 +3,9 @@ package httpapi_test
 import (
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/rotationpolicy"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // builtinSchedule is the Rotation schedule of a new Rotation binding in an

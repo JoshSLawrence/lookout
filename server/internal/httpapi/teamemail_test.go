@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
 )
 
 // Opt-outs: each Team member's choice of which groups of a Team's email

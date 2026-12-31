@@ -757,9 +757,21 @@ Notes:
     pull_policy: missing
   ```
 
-  Still check out the release's tag, as `compose.yaml` can change with it. To
-  upgrade, check out the new one, set `LOOKOUT_IMAGE_TAG` to it, and run
-  `docker compose pull` before `up`.
+  You don't need a checkout then, only two files from the release, next to
+  your `.env`, `secrets/` and override. Take them from its tag, as they can
+  change with it:
+
+  ```sh
+  version=0.1.0
+  for file in compose.yaml compose/postgres/init-roles.sh; do
+    curl -fsSL --create-dirs -o "$file" \
+      "https://raw.githubusercontent.com/JoshSLawrence/lookout/v$version/$file"
+  done
+  chmod +x compose/postgres/init-roles.sh
+  ```
+
+  To upgrade, fetch both files again for the new version, set
+  `LOOKOUT_IMAGE_TAG` to it, and run `docker compose pull` before `up`.
 
 ## Running on Kubernetes
 

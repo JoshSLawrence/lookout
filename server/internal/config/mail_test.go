@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
 )
 
 func TestLoadMailRealModeRequiresMasterKey(t *testing.T) {

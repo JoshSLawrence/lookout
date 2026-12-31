@@ -17,7 +17,7 @@ body:
 
         Use placeholders such as `contoso` and `00000000-0000-0000-0000-000000000000`.
 
-        Found a security problem? Don't file it here. [Report it privately](https://github.com/JoshSLawrence/lookout-v3/security/advisories/new).
+        Found a security problem? Don't file it here. [Report it privately](https://github.com/JoshSLawrence/lookout/security/advisories/new).
   - type: input
     id: version
     attributes:

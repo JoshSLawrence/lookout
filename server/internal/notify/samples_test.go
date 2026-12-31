@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
+	"github.com/JoshSLawrence/lookout/server/internal/vaulthealth"
 )
 
 // The email sample set: one sample per Kind, plus the variants a Kind's

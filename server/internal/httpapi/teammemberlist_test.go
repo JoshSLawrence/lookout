@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
 )
 
 // A Team's members, a page at a time (lists-at-scale.md §6.2, §9): GET

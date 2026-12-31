@@ -19,10 +19,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
-	lmail "github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/azure/graphtest"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
+	lmail "github.com/JoshSLawrence/lookout/server/internal/mail"
 )
 
 // The client secrets of a Mail connection a self-rotation has just switched.

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/azure/graphtest"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
 )
 
 // holds reports whether v, or anything it reaches, holds secret. A function

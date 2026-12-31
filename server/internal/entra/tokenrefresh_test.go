@@ -9,12 +9,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/azure/graphtest"
+	"github.com/JoshSLawrence/lookout/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout/server/internal/entra"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // Test connection, in api, and a sync, in worker, recover once permissions

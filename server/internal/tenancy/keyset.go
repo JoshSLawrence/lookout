@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/cursor"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
+	"github.com/JoshSLawrence/lookout/server/internal/cursor"
+	"github.com/JoshSLawrence/lookout/server/internal/search"
 )
 
 // The flow every searched, keyset-paged list here shares (lists-at-scale.md

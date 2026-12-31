@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/search"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout/server/internal/search"
 )
 
 // With 2,000 pending and 2,000 decided requests of each kind in one

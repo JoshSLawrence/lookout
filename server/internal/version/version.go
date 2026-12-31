@@ -2,6 +2,6 @@
 package version
 
 // Version is set at build time with
-// -ldflags "-X github.com/JoshSLawrence/lookout-v3/server/internal/version.Version=<v>".
+// -ldflags "-X github.com/JoshSLawrence/lookout/server/internal/version.Version=<v>".
 // Local builds report "dev".
 var Version = "dev"

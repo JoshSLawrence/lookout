@@ -19,16 +19,16 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout/server/internal/keyvaults"
+	"github.com/JoshSLawrence/lookout/server/internal/kvconn"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/mailconn"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/vaulthealth"
+	"github.com/JoshSLawrence/lookout/server/internal/worker"
 )
 
 // vaultsScene is a database with an Organization, and a fake Key Vault that the

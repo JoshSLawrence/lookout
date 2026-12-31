@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/mail"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/golden from the templates")

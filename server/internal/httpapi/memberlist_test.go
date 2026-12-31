@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
 )
 
 // The member directory, a page at a time (lists-at-scale.md §6.1, §9):

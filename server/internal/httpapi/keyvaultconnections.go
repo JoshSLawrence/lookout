@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/kvconn"
+	"github.com/JoshSLawrence/lookout/server/internal/logging"
+	"github.com/JoshSLawrence/lookout/server/internal/selfrotation"
 )
 
 // The Key Vault connection handlers. Only Organization admins reach them

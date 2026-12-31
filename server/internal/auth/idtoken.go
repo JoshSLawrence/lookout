@@ -10,7 +10,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
+	"github.com/JoshSLawrence/lookout/server/internal/tokenerr"
 )
 
 // PersonalAccountTenantID is the tenant ID that every personal Microsoft

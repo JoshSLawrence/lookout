@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/migrations"
+	"github.com/JoshSLawrence/lookout/server/internal/db/migrations"
 )
 
 // skipped are the numbers main never had, and why, so no deployment can

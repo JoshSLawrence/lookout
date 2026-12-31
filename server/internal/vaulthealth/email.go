@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
 )
 
 // Emails to Organization admins about what's checked: one when it becomes

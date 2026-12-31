@@ -77,17 +77,17 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/bulk"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
+	"github.com/JoshSLawrence/lookout/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout/server/internal/bulk"
+	"github.com/JoshSLawrence/lookout/server/internal/claims"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout/server/internal/digest"
+	"github.com/JoshSLawrence/lookout/server/internal/entra"
+	"github.com/JoshSLawrence/lookout/server/internal/lifecycle"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/selfrotation"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/vaulthealth"
 )
 
 // RescueStuckJobsAfter is how long a job may stay running before River takes

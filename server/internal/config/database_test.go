@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout/server/internal/config"
 )
 
 const ownerDB = "postgres://lookout_owner@localhost:5432/lookout?sslmode=disable"

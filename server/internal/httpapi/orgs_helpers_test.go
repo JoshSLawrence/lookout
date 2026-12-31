@@ -10,9 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/auth"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/auth"
+	"github.com/JoshSLawrence/lookout/server/internal/session"
 )
 
 var invitee = fakeIdentity("invitee")

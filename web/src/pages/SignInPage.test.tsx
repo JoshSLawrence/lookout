@@ -202,11 +202,11 @@ describe("SignInPage", () => {
     renderApp("/sign-in?signedOut=true");
     const source = await screen.findByRole("link", { name: "Source code (opens in a new tab)" });
     const bug = screen.getByRole("link", { name: "Report a bug (opens in a new tab)" });
-    expect(source).toHaveAttribute("href", "https://github.com/JoshSLawrence/lookout-v3");
+    expect(source).toHaveAttribute("href", "https://github.com/JoshSLawrence/lookout");
     // Nobody is signed in, so the version stays out of the link too.
     expect(bug).toHaveAttribute(
       "href",
-      "https://github.com/JoshSLawrence/lookout-v3/issues/new?template=bug_report.yml",
+      "https://github.com/JoshSLawrence/lookout/issues/new?template=bug_report.yml",
     );
     for (const link of [source, bug]) {
       expect(link).toHaveAttribute("target", "_blank");

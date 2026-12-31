@@ -13,8 +13,8 @@ import (
 	texttemplate "text/template"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // InvitationData is what an Invitation email says.

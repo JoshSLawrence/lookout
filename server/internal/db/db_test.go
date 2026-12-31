@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout/server/internal/db"
+	"github.com/JoshSLawrence/lookout/server/internal/db/dbtest"
 )
 
 // CheckSchema tells a database `lookout migrate` never ran against, or

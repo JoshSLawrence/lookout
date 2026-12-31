@@ -16,9 +16,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/runtime"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/apitest"
+	"github.com/JoshSLawrence/lookout/server/internal/session"
 )
 
 // Every request schema in openapi.yaml sets additionalProperties: false, so

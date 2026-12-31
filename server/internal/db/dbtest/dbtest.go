@@ -23,7 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
+	"github.com/JoshSLawrence/lookout/server/internal/db"
 )
 
 // EnvURL names the variable holding the test Postgres server's URL. Its

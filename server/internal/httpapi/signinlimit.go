@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/clientip"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/clientip"
+	"github.com/JoshSLawrence/lookout/server/internal/ratelimit"
+	"github.com/JoshSLawrence/lookout/server/internal/signin"
 )
 
 // Each sign-in start saves a sign-in attempt in Postgres, and anyone can

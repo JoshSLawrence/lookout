@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/cursor"
+	"github.com/JoshSLawrence/lookout/server/internal/cursor"
 )
 
 type page struct {

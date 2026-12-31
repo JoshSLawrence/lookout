@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/cursor"
+	"github.com/JoshSLawrence/lookout/server/internal/cursor"
 )
 
 // A cursor a browser holds outlives a deploy: each list must still read

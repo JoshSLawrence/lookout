@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	lmail "github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	lmail "github.com/JoshSLawrence/lookout/server/internal/mail"
 )
 
 // mailTenant is Entra and Graph, as a transport, for tests whose clock only

@@ -26,7 +26,7 @@ import (
 
 // splitPackage is the package that takes as long as the rest together, so has
 // its tests split between shards.
-const splitPackage = "github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+const splitPackage = "github.com/JoshSLawrence/lookout/server/internal/httpapi"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

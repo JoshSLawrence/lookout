@@ -15,7 +15,7 @@ function queryKeys(url: string) {
 describe("bugReportURL", () => {
   it("opens the bug report form with the version filled in", () => {
     expect(bugReportURL("0.4.1")).toBe(
-      "https://github.com/JoshSLawrence/lookout-v3/issues/new?template=bug_report.yml&version=0.4.1",
+      "https://github.com/JoshSLawrence/lookout/issues/new?template=bug_report.yml&version=0.4.1",
     );
   });
 
@@ -23,7 +23,7 @@ describe("bugReportURL", () => {
     expect(queryKeys(bugReportURL("0.4.1"))).toEqual(["template", "version"]);
     expect(queryKeys(bugReportURL(undefined))).toEqual(["template"]);
     expect(bugReportURL(undefined)).toBe(
-      "https://github.com/JoshSLawrence/lookout-v3/issues/new?template=bug_report.yml",
+      "https://github.com/JoshSLawrence/lookout/issues/new?template=bug_report.yml",
     );
   });
 
@@ -85,7 +85,7 @@ describe("the bug report form", () => {
 describe("projectLinks", () => {
   it("point at the Lookout repository on GitHub", () => {
     for (const url of Object.values(projectLinks)) {
-      expect(url.startsWith("https://github.com/JoshSLawrence/lookout-v3")).toBe(true);
+      expect(url.startsWith("https://github.com/JoshSLawrence/lookout")).toBe(true);
     }
   });
 });

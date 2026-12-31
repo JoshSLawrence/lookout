@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout/server/internal/crypto/secretbox"
 )
 
 func newKey(t *testing.T) string {

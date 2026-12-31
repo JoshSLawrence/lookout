@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
 )
 
 // TestQuiet pins how long what flaps is quiet for, as decided (#255).

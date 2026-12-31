@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // The Requests view's list and counts (lists-at-scale.md §6.4). Every

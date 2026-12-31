@@ -3,7 +3,7 @@ package audit
 import (
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
 )
 
 // GraphDetails adds to d, the details of an entry about a failure, what

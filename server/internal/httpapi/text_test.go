@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
+	"github.com/JoshSLawrence/lookout/server/internal/session"
 )
 
 // TestInvalidTextIsABadRequest sends text Postgres can't store, invalid

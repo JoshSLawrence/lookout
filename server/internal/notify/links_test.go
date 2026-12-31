@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout/server/internal/mail"
 )
 
 // buttonTo is the HTML of an email's button labelled label, to url.

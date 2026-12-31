@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/orphans"
 )
 
 // The Organization's Orphan handling: any member reads it, and only

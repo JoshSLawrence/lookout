@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout/server/internal/notify"
 )
 
 func TestSomeOf(t *testing.T) {

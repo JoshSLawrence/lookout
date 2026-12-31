@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
+	"github.com/JoshSLawrence/lookout/server/internal/azure"
+	"github.com/JoshSLawrence/lookout/server/internal/tokenerr"
 )
 
 // Graph is the real Mailer. It gets an app-only token for the Mail

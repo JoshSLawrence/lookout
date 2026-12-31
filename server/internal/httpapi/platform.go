@@ -3,9 +3,9 @@ package httpapi
 import (
 	"context"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/session"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/session"
+	"github.com/JoshSLawrence/lookout/server/internal/tenancy"
 )
 
 // The Platform operator console. authorize has already checked that the

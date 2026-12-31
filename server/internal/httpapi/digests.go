@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
+	"github.com/JoshSLawrence/lookout/server/internal/api"
+	"github.com/JoshSLawrence/lookout/server/internal/digest"
 )
 
 // The digest handlers. authorize lets any Organization member read Team
