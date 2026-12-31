@@ -6,7 +6,7 @@ description: >-
   upgrade.
 type: application
 # The chart's own version. Bump it with any change to the chart.
-version: 0.1.1
+version: 0.1.2
 # The Lookout release whose images the chart runs by default.
 appVersion: "0.1.1"
 kubeVersion: ">=1.29.0-0"

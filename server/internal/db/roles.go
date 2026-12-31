@@ -22,8 +22,8 @@ import (
 // rolesDoc and upgradeDoc point to where the self-hosting guide explains the
 // roles, and how to move a deployment that predates them onto them.
 const (
-	upgradeDoc = `see "Upgrading to separate database roles" in docs/self-hosting.md`
-	rolesDoc   = `see "Database roles" in docs/self-hosting.md, and "Upgrading to separate database roles" there if this deployment predates them`
+	upgradeDoc = `see "Upgrading to separate database roles" in docs/self-hosting/upgrading.md`
+	rolesDoc   = `see docs/self-hosting/database.md, and "Upgrading to separate database roles" in docs/self-hosting/upgrading.md if this deployment predates them`
 )
 
 // ErrAppRoleTooPrivileged means api or worker connected as a role that could

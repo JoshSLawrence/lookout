@@ -89,7 +89,7 @@ func TestCheckAppRole(t *testing.T) {
 	if !errors.Is(err, db.ErrAppRoleTooPrivileged) {
 		t.Fatalf("owner role: CheckAppRole = %v, want ErrAppRoleTooPrivileged", err)
 	}
-	for _, want := range []string{"can alter audit_entries", "owns", "docs/self-hosting.md"} {
+	for _, want := range []string{"can alter audit_entries", "owns", "docs/self-hosting/database.md"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("owner role: CheckAppRole error doesn't say %q: %v", want, err)
 		}
@@ -207,7 +207,7 @@ func TestMigrateRefusesAMissingOrOwnerAppRole(t *testing.T) {
 		{owner, "the role migrate connects as"},
 	} {
 		err := db.Migrate(ctx, d.Owner, tc.role, log)
-		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "docs/self-hosting.md") {
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "docs/self-hosting/database.md") {
 			t.Errorf("Migrate with app role %q = %v, want an error saying %q and pointing to the guide", tc.role, err, tc.want)
 		}
 	}

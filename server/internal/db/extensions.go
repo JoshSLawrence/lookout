@@ -14,7 +14,7 @@ import (
 // (lists-at-scale.md §5.8), in the order they're created. Each setup's
 // bootstrap creates them as the database superuser, as the owner role may
 // not: compose/postgres/init-roles.sh, the Helm chart's role setup Job, and
-// "Database roles" in docs/self-hosting.md.
+// docs/self-hosting/database.md.
 var SearchExtensions = []string{"pg_trgm", "unaccent"}
 
 // CreateSearchExtensionsSQL is the one command that creates them, in schema
@@ -67,10 +67,10 @@ func (e *SearchExtensionsError) Error() string {
 	b.WriteString("With Docker Compose:\n")
 	fmt.Fprintf(&b, "  docker compose exec -T postgres psql -U lookout -d lookout -c '%s'\n\n", e.Commands())
 	if len(e.Missing) > 0 {
-		b.WriteString(`On a managed PostgreSQL, allow both extensions first. See docs/self-hosting.md, "Upgrading to the search extensions".`)
+		b.WriteString(`On a managed PostgreSQL, allow both extensions first. See docs/self-hosting/upgrading.md, "Upgrading to the search extensions".`)
 		fmt.Fprintf(&b, "\n\nMissing: %s. PostgreSQL said: %v", strings.Join(e.Missing, ", "), e.Err)
 	} else {
-		b.WriteString(`See docs/self-hosting.md, "Upgrading to the search extensions".`)
+		b.WriteString(`See docs/self-hosting/upgrading.md, "Upgrading to the search extensions".`)
 	}
 	return b.String()
 }

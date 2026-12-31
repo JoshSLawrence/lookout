@@ -79,7 +79,7 @@ func Migrated(t testing.TB) *DB {
 
 // New creates an empty database, an owner role that may create objects in
 // its public schema, and an app role that may only use it, as the setup SQL
-// in docs/self-hosting.md does. It applies no migrations.
+// in docs/self-hosting/database.md does. It applies no migrations.
 func New(t testing.TB) *DB {
 	t.Helper()
 	r := testRun(t)

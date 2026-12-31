@@ -3,7 +3,7 @@
 {{- $rs := .Values.database.roleSetup -}}
 # Creates the owner role and the app role, and the extensions search needs,
 # pg_trgm and unaccent, as a Postgres administrator, before the migrate Job:
-# the same SQL as "Database roles" in docs/self-hosting.md. It creates only
+# the same SQL as docs/self-hosting/database.md. It creates only
 # the roles and extensions that don't exist, and sets both roles' passwords
 # from their Secrets. It runs on every install and upgrade while it's on, so
 # turning it on for one upgrade also creates the extensions on a release

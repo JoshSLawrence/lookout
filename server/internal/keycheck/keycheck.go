@@ -159,7 +159,7 @@ func check(ctx context.Context, q *dbq.Queries, keys *secretbox.Keyring, v32 int
 }
 
 // recoveryDoc is where the guide says what to do about a mismatched key.
-const recoveryDoc = "see \"api or worker exits with isn't the key this deployment recorded\" in docs/self-hosting.md"
+const recoveryDoc = "see \"api or worker exits with isn't the key this deployment recorded\" in docs/self-hosting/troubleshooting.md"
 
 // tally counts the stored values that open with keys, and those that
 // don't, by the master key version that sealed them.
