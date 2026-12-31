@@ -90,7 +90,7 @@ func TestRefusedStartRecordsNothing(t *testing.T) {
 	}
 	err := verify(t, pool, keyring(t, "2:"+newKey(t)+",1:"+newKey(t)))
 	wantMismatch(t, err, "1")
-	for _, want := range []string{"recorded for master key version 1 at", "don't discard it", "docs/self-hosting.md"} {
+	for _, want := range []string{"recorded for master key version 1 at", "don't discard it", "docs/self-hosting/troubleshooting.md"} {
 		if err != nil && !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q doesn't say %q", err, want)
 		}

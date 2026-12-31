@@ -150,10 +150,10 @@ deployment.
 {{- define "lookout.validate" -}}
 {{- $v := .Values -}}
 {{- if not $v.secrets.databaseUrl.name -}}
-{{- fail "secrets.databaseUrl.name is empty: create a Secret holding the app role's database URL and name it here. See \"Running on Kubernetes\" in docs/self-hosting.md." -}}
+{{- fail "secrets.databaseUrl.name is empty: create a Secret holding the app role's database URL and name it here. See docs/self-hosting/kubernetes.md." -}}
 {{- end -}}
 {{- if not $v.secrets.migrateDatabaseUrl.name -}}
-{{- fail "secrets.migrateDatabaseUrl.name is empty: create a Secret holding the owner role's database URL and name it here. See \"Running on Kubernetes\" in docs/self-hosting.md." -}}
+{{- fail "secrets.migrateDatabaseUrl.name is empty: create a Secret holding the owner role's database URL and name it here. See docs/self-hosting/kubernetes.md." -}}
 {{- end -}}
 {{- if and (eq $v.secrets.databaseUrl.name $v.secrets.migrateDatabaseUrl.name) (eq $v.secrets.databaseUrl.key $v.secrets.migrateDatabaseUrl.key) -}}
 {{- fail "secrets.databaseUrl and secrets.migrateDatabaseUrl name the same Secret key: api and worker connect as the app role and migrate as the owner role, so give each its own URL, preferably in its own Secret." -}}

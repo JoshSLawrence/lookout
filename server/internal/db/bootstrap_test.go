@@ -34,7 +34,7 @@ var bootstraps = []struct {
 }{
 	{"Compose's init script", "compose/postgres/init-roles.sh", heredoc},
 	{"the Helm chart's role setup Job", "charts/lookout/templates/role-setup-job.yaml", heredoc},
-	{`"Database roles" in the self-hosting guide`, "docs/self-hosting.md", guideSQL},
+	{"the self-hosting guide's Database roles page", "docs/self-hosting/database.md", guideSQL},
 }
 
 // heredoc returns the SQL between <<'SQL' and the line SQL, with the
@@ -52,13 +52,13 @@ func heredoc(t *testing.T, file string) string {
 	return strings.Join(lines, "\n")
 }
 
-// guideSQL returns the SQL that "Database roles" asks someone with their own
+// guideSQL returns the SQL that the Database roles page asks someone with their own
 // PostgreSQL to run: its first sql block after "With your own Postgres".
 func guideSQL(t *testing.T, file string) string {
 	t.Helper()
-	m := regexp.MustCompile("(?s)\n## Database roles\n.*?\\*\\*With your own Postgres\\*\\*.*?```sql\n(.*?)```").FindStringSubmatch(read(t, file))
+	m := regexp.MustCompile("(?s)^# Database roles\n.*?\\*\\*With your own Postgres\\*\\*.*?```sql\n(.*?)```").FindStringSubmatch(read(t, file))
 	if m == nil {
-		t.Fatalf(`%s has no sql block after "With your own Postgres" in "Database roles"`, file)
+		t.Fatalf(`%s has no sql block after "With your own Postgres"`, file)
 	}
 	return m[1]
 }
@@ -285,14 +285,14 @@ Run this once, as a database superuser, then run migrate again:
 With Docker Compose:
   docker compose exec -T postgres psql -U lookout -d lookout -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public; CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA public;'
 
-On a managed PostgreSQL, allow both extensions first. See docs/self-hosting.md, "Upgrading to the search extensions".
+On a managed PostgreSQL, allow both extensions first. See docs/self-hosting/upgrading.md, "Upgrading to the search extensions".
 
 Missing: pg_trgm, unaccent. PostgreSQL said: `, owner)
 			if !strings.HasPrefix(ext.Error(), want) || !strings.Contains(ext.Error(), `permission denied to create extension "pg_trgm"`) {
 				t.Errorf("Migrate's error:\n%s\nwant:\n%s…permission denied to create extension \"pg_trgm\"…", ext.Error(), want)
 			}
-			if !strings.Contains(read(t, "docs/self-hosting.md"), "\n### Upgrading to the search extensions\n") {
-				t.Error(`docs/self-hosting.md has no "Upgrading to the search extensions", which the error names`)
+			if !strings.Contains(read(t, "docs/self-hosting/upgrading.md"), "\n### Upgrading to the search extensions\n") {
+				t.Error(`docs/self-hosting/upgrading.md has no "Upgrading to the search extensions", which the error names`)
 			}
 			if now := snapshot(t, d.Admin); now != was {
 				t.Errorf("Migrate changed the database. Before:\n%s\nAfter:\n%s", was, now)
@@ -367,7 +367,7 @@ Run this once, as a database superuser, then run migrate again:
 With Docker Compose:
   docker compose exec -T postgres psql -U lookout -d lookout -c 'ALTER EXTENSION unaccent SET SCHEMA public;'
 
-See docs/self-hosting.md, "Upgrading to the search extensions".`
+See docs/self-hosting/upgrading.md, "Upgrading to the search extensions".`
 	if ext.Error() != want {
 		t.Errorf("Migrate's error:\n%s\nwant:\n%s", ext.Error(), want)
 	}

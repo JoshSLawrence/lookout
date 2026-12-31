@@ -234,7 +234,7 @@ func (q Query) closeMatch(searchText, name string, args pgx.NamedArgs) (cond, ne
 func PinCloseMatchThreshold(ctx context.Context, tx pgx.Tx) error {
 	err := dbq.New(tx).PinCloseMatchThreshold(ctx, strconv.FormatFloat(CloseMatchThreshold, 'f', -1, 64))
 	if err != nil {
-		return fmt.Errorf("set the close-match threshold: check that the database has the pg_trgm extension (docs/self-hosting.md, \"Upgrading to the search extensions\"): %w", err)
+		return fmt.Errorf("set the close-match threshold: check that the database has the pg_trgm extension (docs/self-hosting/upgrading.md, \"Upgrading to the search extensions\"): %w", err)
 	}
 	return nil
 }

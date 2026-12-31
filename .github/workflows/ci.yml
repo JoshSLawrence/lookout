@@ -84,11 +84,11 @@ jobs:
             # config/doc_test.go, db/bootstrap_test.go). Patterns here must
             # all match, so they're one, in braces. config/doc_test.go also
             # scans the whole repository but docs and Markdown for the
-            # LOOKOUT_* names that docs/self-hosting.md lists; each is also
+            # LOOKOUT_* names that the self-hosting guide lists; each is also
             # named outside web/, so only the nightly run would catch one
             # that comes to be named in web/ alone and is then removed there.
             go-reads:
-              - "{web/src/index.css,web/Dockerfile,docs/self-hosting.md,docs/design/email.md}"
+              - "{web/src/index.css,web/Dockerfile,docs/self-hosting.md,docs/self-hosting/*.md,docs/design/email.md}"
       # What can change the vulnerability checks' answers, but for the
       # advisories themselves. A step of its own, as a file must match any one
       # of these patterns, and every one of those above. Go code isn't here,

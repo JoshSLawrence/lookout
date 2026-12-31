@@ -354,7 +354,7 @@ func (r *run) nextDatabase() *database {
 }
 
 // newDatabase creates an empty database and its roles, with the privileges
-// the setup SQL in docs/self-hosting.md gives them.
+// the setup SQL in docs/self-hosting/database.md gives them.
 func (r *run) newDatabase(ctx context.Context) *database {
 	b := r.nextDatabase()
 	b.err = r.create(ctx, b)
@@ -393,7 +393,7 @@ func (r *run) createRoles(ctx context.Context, b *database) error {
 
 // setUpSchema gives the roles their privileges on the schema, and creates
 // the search extensions as the administrator, as the setup SQL in
-// docs/self-hosting.md does. A copy of the template has the extensions
+// docs/self-hosting/database.md does. A copy of the template has the extensions
 // already.
 func setUpSchema(ctx context.Context, admin *pgxpool.Pool, b *database) error {
 	stmts := []string{

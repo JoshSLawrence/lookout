@@ -1,6 +1,6 @@
-# Values for the Lookout chart. docs/self-hosting.md ("Running on
-# Kubernetes") walks through an install, and its configuration reference
-# describes each server setting.
+# Values for the Lookout chart. docs/self-hosting/kubernetes.md walks
+# through an install, and docs/self-hosting/configuration.md describes each
+# server setting.
 #
 # The chart never renders a secret value. Each secret comes from a
 # Kubernetes Secret you create beforehand, and is mounted as a file that a
@@ -87,12 +87,12 @@ database:
   # An optional Job that creates the owner role and the app role, and the
   # extensions pg_trgm and unaccent, before the migrate Job, with a Postgres
   # administrator's URL. Leave it off when the roles exist already, as when
-  # you ran the SQL in docs/self-hosting.md ("Database roles"). It never
+  # you ran the SQL in docs/self-hosting/database.md. It never
   # changes an existing role except to set its password, so it's safe to
   # leave on, but turn it off once the roles exist and delete the
   # administrator's Secret. Turning it on for one upgrade is one way to
-  # create the extensions on a release that predates them (docs/self-hosting.md,
-  # "Upgrading to the search extensions"). It sets both roles' passwords on
+  # create the extensions on a release that predates them
+  # (docs/self-hosting/upgrading.md, "Upgrading to the search extensions"). It sets both roles' passwords on
   # every run, so ownerPassword and appPassword must hold their current
   # passwords, the ones in the two database URLs.
   roleSetup:

@@ -5,16 +5,80 @@ needs, and where to report a security issue.
 
 ## Set up
 
-Follow the [quick start](README.md#quick-start): install
-[mise](https://mise.jdx.dev/getting-started.html) and Docker, then run
-`mise trust`, `mise install` and `mise run setup`. Setup installs the
-dependencies, the pre-commit hooks and a `.env`. The [Tasks](README.md#tasks)
-table lists what you can run; `mise tasks` lists everything.
+You need [mise](https://mise.jdx.dev/getting-started.html) and Docker.
+
+```sh
+git clone --filter=blob:none https://github.com/JoshSLawrence/lookout.git
+cd lookout
+mise trust              # once per clone: lets mise run this repo's tasks
+mise install            # installs the pinned Go, Node, pnpm and tooling
+mise run setup          # installs dependencies, pre-commit hooks and .env
+```
+
+`--filter=blob:none` leaves old versions of files, mostly screenshots, on
+GitHub until a command needs them. That makes the download about a tenth of the
+size.
+
+Then run the stack, in [fake mode](docs/try-it.md), either way:
+
+- **From source:** `mise run dev` starts Postgres and Mailpit in Docker,
+  applies migrations, and runs the API, worker and Vite dev server with
+  reloading.
+- **In containers:** `docker compose up` builds and runs everything.
+  Stop it with `docker compose down`.
+
+Either way, open <http://localhost:8080>. Mailpit's inbox is at
+<http://localhost:8025>. In a linked Git worktree, `mise run dev` uses ports of
+the worktree's own, and prints them
+([several checkouts at once](#several-checkouts-at-once)). `.env.example` lists
+the settings for local development, and the
+[configuration reference](docs/self-hosting/configuration.md) every setting.
 
 Read [`GLOSSARY.md`](GLOSSARY.md) before naming things, and use its terms in
 code, API paths, UI text and tests. [`docs/adr/`](docs/adr) records the
 decisions behind the design; if a change goes against one, say so in the pull
 request.
+
+## Layout
+
+| Path            | What's there                                                      |
+| --------------- | ----------------------------------------------------------------- |
+| `openapi.yaml`  | The API contract, and the source of truth for generated code      |
+| `server/`       | The Go server: one binary with `api`, `worker` and `migrate` modes |
+| `web/`          | The React web app (Vite, TanStack Router and Query, Tailwind)     |
+| `compose.yaml`  | Postgres, migrate, api, worker, web and Mailpit                   |
+| `compose.test.yaml` | Test-only override that publishes the API for Schemathesis     |
+| `compose.scale.yaml` | Override for the scale demo, a fake-mode stack with a large Organization |
+| `charts/lookout/` | The Helm chart, for Kubernetes                                  |
+| `mise.toml`     | Pinned tool versions and every task                               |
+| `mise-tasks/`   | The scripts behind the longer tasks                               |
+
+## Tasks
+
+Run `mise tasks` for the full list. The main ones:
+
+| Task                    | What it does                                                        |
+| ----------------------- | ------------------------------------------------------------------- |
+| `mise run dev`          | Run the stack from source                                           |
+| `mise run gen`          | Regenerate the Go server, TypeScript client and sqlc code           |
+| `mise run lint`         | golangci-lint, ESLint, Prettier, Redocly, actionlint, zizmor, shellcheck, and helm lint and kubeconform on the chart |
+| `mise run fmt`          | Format Go, web and shell code                                       |
+| `mise run test`         | Go tests (with Postgres from Compose), web unit tests, shell helper tests and Compose hardening checks |
+| `mise run audit`        | Known vulnerabilities: govulncheck, `pnpm audit` of the production dependencies and a Trivy scan of the built images |
+| `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |
+| `mise run test:e2e:update-snapshots` | Re-render the screenshot baselines in the pinned Playwright container; name spec files to re-render only theirs |
+| `mise run test:e2e --update-snapshots --all` | Re-render every screenshot baseline, as after a deliberate change to the colour tokens |
+| `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
+| `mise run test:emails`  | Axe-check every email sample and screenshot a representative set, in the pinned Playwright container |
+| `mise run email:samples`| Render every email sample, and a gallery page of them all, into `email-samples/` |
+| `mise run demo:scale`   | Start the scale demo, a fake-mode stack with a large fake Organization, on <http://localhost:18600> ([see the UI at scale](#see-the-ui-at-scale)) |
+| `mise run secret-scan`  | Scan the whole commit history for secrets                           |
+| `mise run notices`      | Write the third-party notices the images ship, into `third-party-notices/` |
+
+Each image ships the licences of the third-party code it contains at
+`/usr/share/doc/lookout/THIRD_PARTY_NOTICES`: the server image for the Go
+modules in the binary, the web image for the packages in the bundle. The
+image builds generate them, so they always match what's inside.
 
 ## Before you open a pull request
 
@@ -127,6 +191,75 @@ that's waiting for another isn't stuck: it prints a line each minute, so run it 
 background if your commands time out. Stop your worktree's stacks when you've
 finished: `docker compose down --volumes`, and
 `docker compose --file compose.go-test.yaml down`.
+
+### How the suites run
+
+`mise run test:go` runs every Go test under the race detector, against a
+Postgres of its own (`compose.go-test.yaml`) that doesn't wait for the disk, then
+the performance tests again without it, when their budgets count. It leaves that
+Postgres running, for the next time: stop it with
+`docker compose --file compose.go-test.yaml down`, as `docker compose down` doesn't. CI runs it in
+parts, as `mise run test:go --shard 1/3` and so on does locally; each part checks
+that together they run every test once. Packages, and `go test`'s flags after
+`--`, run only what they name, and `--changed` only what your changes could
+affect ([run tests while you work](#run-tests-while-you-work)).
+
+`mise run test:emails` renders the email samples, runs axe on every one,
+and compares a representative set, at 600 and 375 px in light and dark,
+with the baselines in `web/e2e/__screenshots__/emails.spec.ts`, in the same
+pinned Playwright container (linux/amd64) that renders them.
+`mise run test:e2e` runs it last; in CI it's a job of its own, emails. After a
+deliberate template change, run `mise run test:emails --update-snapshots`
+and review the changed images before committing them.
+
+The Playwright screenshot tests, tagged `@visual`, compare the key pages
+with the baselines in `web/e2e/__screenshots__`. Their browser runs in a
+pinned Playwright container as linux/amd64, locally and in CI, so the
+baselines match everywhere. After a deliberate UI change, run
+`mise run test:e2e:update-snapshots` and review the changed images before
+committing them. After a deliberate change to the colour tokens, run
+`mise run test:e2e --update-snapshots --all`, which rewrites every baseline:
+a small change to every colour can stay inside the screenshots' tolerance.
+
+CI runs the Playwright tests in four shards, each that needs one with a stack
+of its own: a shard of only the component gallery's tests starts none.
+`mise run test:e2e --shard 2/4` runs the second one, and `--workers` sets how
+many tests run at once. Spec files, as in `mise run test:e2e key-vaults`, or
+`--grep` run only what they match. `web/e2e/shard-seconds.json` says how long each spec
+file takes, in seconds, to balance the shards. A file that isn't in it counts
+by its number of tests, so it's safe to leave out, and no entry decides whether
+a test runs: the e2e check fails unless the shards ran every test between them.
+Update the entries when the shards' times drift apart, from CI's own runs,
+with `mise run ci:shard-seconds`. Tests run beside each
+other, in one file too, so each must make what it uses, with names from
+`unique()`, or be in the visual project, whose tests run one after another.
+
+### Tests against real Azure
+
+These are off unless you turn them on, and CI never runs them.
+
+`LOOKOUT_TEST_LIVE_ENTRA=1 mise run test:go ./internal/auth` also checks the
+real Entra authority's discovery document and signing keys; it needs network
+access to login.microsoftonline.com but no credentials.
+
+`LOOKOUT_TEST_LIVE_GRAPH=1 mise run test:go ./internal/entra ./internal/httpapi`
+syncs a real Entra tenant through a real connection, read from
+`LOOKOUT_DEV_TENANT_ID`, `LOOKOUT_DEV_CONN_CLIENT_ID` and
+`LOOKOUT_DEV_CONN_CLIENT_SECRET`, then checks the master list's expiry filters
+and refresh against it, the second time through the API. It changes nothing in
+Entra.
+
+`LOOKOUT_TEST_LIVE_GRAPH=1 LOOKOUT_TEST_LIVE_ROTATION=1 mise run test:go -- -run '^TestLiveRotation$' -timeout 30m ./internal/httpapi`
+binds `lookout-test-03` to the vault in `LOOKOUT_DEV_KEY_VAULT_URI` and
+rotates for real, checks the result in Entra and Key Vault, and removes what
+it created.
+
+`LOOKOUT_TEST_LIVE_SELF_ROTATION=1 mise run test:go ./internal/httpapi` creates
+a temporary app registration, `lookout-e2e-selfrot-<random>`, in the tenant in
+`LOOKOUT_DEV_TENANT_ID`, as the account the az CLI is signed in with (it must
+be able to create app registrations and grant admin consent), registers it as an Owned-only Entra connection,
+self-rotates its client secret, checks the new one works and a sync uses it,
+and deletes the app registration again however the test ends.
 
 ## Web UI
 

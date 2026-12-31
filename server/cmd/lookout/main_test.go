@@ -332,7 +332,7 @@ func TestAPIAndWorkerRefuseTheOwnerRole(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := run([]string{cmd}, func(name string) string { return env[name] }, &stdout, &stderr)
 		out := stdout.String() + stderr.String()
-		if code != 1 || !strings.Contains(out, "has more privileges than api and worker need") || !strings.Contains(out, "docs/self-hosting.md") {
+		if code != 1 || !strings.Contains(out, "has more privileges than api and worker need") || !strings.Contains(out, "docs/self-hosting/database.md") {
 			t.Errorf("%s as the owner role: exit %d, output:\n%s\nwant exit 1 refusing the role and pointing to the guide", cmd, code, out)
 		}
 	}

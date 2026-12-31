@@ -3,7 +3,7 @@
 .env.*
 !.env.example
 mise.local.toml
-# Secret files for a Compose deployment (docs/self-hosting.md).
+# Secret files for a Compose deployment (docs/self-hosting/docker-compose.md).
 /secrets/
 # Key and certificate files, and database dumps, wherever they land.
 *.pem
