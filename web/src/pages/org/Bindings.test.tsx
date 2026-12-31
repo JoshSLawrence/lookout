@@ -59,6 +59,9 @@ const tenant: EntraTenant = {
   createdAt: "2026-11-01T00:00:00Z",
 };
 
+/** n days from now: a fixed date passes, and what the page says of it changes. */
+const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
+
 const secretId = "5c5c5c5c-0000-4000-8000-000000000001";
 const payrollProd: ClientSecret = {
   id: secretId,
@@ -66,7 +69,7 @@ const payrollProd: ClientSecret = {
   displayName: "payroll-prod",
   hint: "abc",
   startAt: null,
-  endAt: "2027-01-01T00:00:00Z",
+  endAt: days(45),
   cleanupAt: null,
   managed: false,
   superseded: false,
@@ -101,7 +104,7 @@ const app: AppRegistration = {
   refreshedAt: null,
   clientSecretCount: 1,
   rotationBindings: { total: 0, needingAttention: 0, rotating: 0 },
-  nextExpiryAt: "2027-01-01T00:00:00Z",
+  nextExpiryAt: days(45),
   clientSecrets: [payrollProd],
   certificates: [],
 };
@@ -113,8 +116,8 @@ const superseded: ManagedClientSecret = {
   clientSecretId: secretId,
   displayName: "payroll-prod",
   hint: "abc",
-  endAt: "2027-01-01T00:00:00Z",
-  cleanupAt: "2027-01-01T00:00:00Z",
+  endAt: days(45),
+  cleanupAt: days(45),
   addedAt: "2026-11-16T09:59:00Z",
   supersededAt: "2026-11-16T10:00:00Z",
   cleanupQueued: false,
@@ -146,7 +149,7 @@ const binding: RotationBinding = {
     clientSecretId: "5c5c5c5c-0000-4000-8000-000000000002",
     displayName: "Lookout: contoso-payroll-api-client-secret 2026-11-16",
     hint: "xyz",
-    endAt: "2027-05-15T10:00:00Z",
+    endAt: days(180),
     cleanupAt: null,
     addedAt: "2026-11-16T10:00:00Z",
     supersededAt: null,
@@ -200,7 +203,6 @@ const kvName = binding.keyVaultSecretName;
 // on an unregistered vault (ui-review-at-scale.md §5.8).
 const kvHost = "contoso-payments.vault.azure.net";
 const kvLabel = `${kvHost} / contoso-payroll-api-client-secret`;
-const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
 
 /** The five numbers a new binding has under the built-in defaults. */
 const builtin = bindingValues().schedule;
